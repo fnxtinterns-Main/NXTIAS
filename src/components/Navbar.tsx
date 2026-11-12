@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ShieldCheck, Cpu, UserCheck, LogIn, Menu, X, Landmark, Compass } from 'lucide-react';
+import { Cpu, UserCheck, LogIn, Menu, X, Landmark } from 'lucide-react';
 
 interface NavbarProps {
   openAuthModal?: () => void;
@@ -22,23 +22,6 @@ export default function Navbar({ openAuthModal }: NavbarProps) {
 
   return (
     <header className="sticky top-0 z-50 bg-[#35060F]/95 backdrop-blur-md border-b border-[#D4AF37]/30 text-white shadow-xl">
-      {/* Top micro banner for Indian statutory compliance & academy prestige */}
-      <div className="bg-[#24040A] text-[11px] py-1.5 px-4 sm:px-8 border-b border-[#D4AF37]/20 flex justify-between items-center text-[#F4EDE1]">
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-[#FF7722] animate-pulse"></span>
-          <span className="font-medium tracking-wide">
-            NXT IAS ACADEMY — India's Premier Civil Services Mentorship (UPSC CSE 2026–2027)
-          </span>
-        </div>
-        <div className="hidden sm:flex items-center gap-4 text-xs">
-          <span className="inline-flex items-center gap-1.5 text-[#D4AF37]">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#FF7722]" /> DPDPA 2023 Compliant
-          </span>
-          <span className="text-gray-400">|</span>
-          <span className="text-gray-300">New Delhi Centers: Rajinder Nagar & Mukherjee Nagar</span>
-        </div>
-      </div>
-
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-20">
           
