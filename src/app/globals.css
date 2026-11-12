@@ -1,0 +1,63 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --primary-maroon: #520d1b;
+  --dark-maroon: #380f1a;
+  --deep-maroon: #260710;
+  --ivory-base: #faf7f2;
+  --ivory-card: #ffffff;
+  --ivory-alt: #f4ede1;
+  --gold-accent: #d4af37;
+  --gold-light: #f5eed3;
+  --gold-deep: #b3891d;
+  --saffron-pop: #ff7722;
+}
+
+body {
+  background-color: var(--ivory-base);
+  color: #241416;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overflow-x: hidden;
+}
+
+/* Elegant gold borders & accents */
+.gold-border {
+  border-color: rgba(212, 175, 55, 0.4);
+}
+
+.gold-gradient-text {
+  background: linear-gradient(135deg, #f5efd3 0%, #d4af37 50%, #aa7c1d 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.gold-gradient-bg {
+  background: linear-gradient(135deg, #f5efd3 0%, #d4af37 60%, #b3891d 100%);
+}
+
+.maroon-gradient-bg {
+  background: linear-gradient(145deg, #3d0a15 0%, #520d1b 50%, #29060e 100%);
+}
+
+.saffron-badge {
+  background-color: #ff7722;
+  color: #ffffff;
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #f4ede1;
+}
+::-webkit-scrollbar-thumb {
+  background: #c59f3d;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #520d1b;
+}
