@@ -17,10 +17,10 @@ import { SAMPLE_PRELIMS_QUESTIONS } from '@/lib/mock-data';
 import { PrelimsQuestion } from '@/lib/types';
 
 interface PrelimsSectionProps {
-  openAwsModal: () => void;
+  openAwsModal?: () => void;
 }
 
-export default function PrelimsSection({ openAwsModal }: PrelimsSectionProps) {
+export default function PrelimsSection({ openAwsModal }: PrelimsSectionProps = {}) {
   const [questions, setQuestions] = useState<PrelimsQuestion[]>(SAMPLE_PRELIMS_QUESTIONS);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
@@ -114,13 +114,10 @@ export default function PrelimsSection({ openAwsModal }: PrelimsSectionProps) {
           </div>
 
           <div className="mt-4 md:mt-0 flex items-center gap-2">
-            <button
-              onClick={openAwsModal}
-              className="px-3 py-1.5 rounded-lg border border-[#d4af37] bg-white text-xs font-semibold text-[#520d1b] hover:bg-[#faf7f2] flex items-center gap-1.5 shadow-sm"
-            >
-              <Server className="w-3.5 h-3.5 text-[#ff7722]" />
-              <span>AWS SQS CBT Buffer Live</span>
-            </button>
+            <span className="px-3.5 py-1.5 rounded-lg border border-[#d4af37]/40 bg-white text-xs font-semibold text-[#520d1b] shadow-sm flex items-center gap-1.5">
+              <Compass className="w-3.5 h-3.5 text-[#ff7722]" />
+              <span>Real-Time Conceptual Simulator</span>
+            </span>
           </div>
         </div>
 
@@ -254,25 +251,24 @@ export default function PrelimsSection({ openAwsModal }: PrelimsSectionProps) {
                   onClick={handleCbtBufferSubmit}
                   disabled={!isAnswered || cbtSubmitLoading}
                   className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#d4af37] to-[#c49a26] text-[#380f1a] font-bold text-xs sm:text-sm hover:brightness-105 transition flex items-center gap-1.5 shadow disabled:opacity-50"
-                  title="Test AWS SQS Queue Ingestion Buffer"
                 >
-                  <Server className="w-4 h-4" />
-                  <span>{cbtSubmitLoading ? 'Pushing to AWS SQS...' : 'Submit via SQS Buffer'}</span>
+                  <Check className="w-4 h-4" />
+                  <span>{cbtSubmitLoading ? 'Saving Submission...' : 'Submit & Review AI Pilot'}</span>
                 </button>
               </div>
             </div>
 
-            {/* Live CBT Buffer Feedback Toast */}
+            {/* Response Saved Feedback Toast */}
             {cbtResult && (
               <div className="mt-4 p-3 bg-emerald-50 border border-emerald-300 rounded-lg text-xs text-emerald-900 flex items-center justify-between animate-fadeIn">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
                   <span>
-                    <strong>AWS SQS Decoupled Ingestion:</strong> Enqueued message in <strong>{cbtResult.p95LatencyMs}ms</strong> (Protected Aurora Postgres DB).
+                    <strong>Response Recorded:</strong> Submission validated instantly ({cbtResult.p95LatencyMs}ms). AI Pilot analysis unlocked below.
                   </span>
                 </div>
                 <span className="text-[11px] font-mono text-emerald-700 bg-white px-2 py-0.5 rounded border border-emerald-200">
-                  Queue Depth: {cbtResult.queueDepth}
+                  Verified
                 </span>
               </div>
             )}
