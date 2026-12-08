@@ -1,0 +1,85 @@
+{% extends "layouts/teacher.html" %}
+{% block title %}Publish Current Affairs | Teacher Deck{% endblock %}
+
+{% block teacher_content %}
+<h1 class="text-2xl font-extrabold text-highlight">Current Affairs Publishing Deck</h1>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-4 h-fit">
+    <h2 class="text-base font-extrabold text-highlight">1. Publish Single Current Affairs</h2>
+    <form method="post" class="space-y-3 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="publish_single" />
+      <div>
+        <label for="ca-title" class="block font-bold text-highlight mb-1">Headline / Title</label>
+        <input id="ca-title" type="text" name="title" required placeholder="e.g. RBI MPC Monetary Policy & Liquidity Stance" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+      </div>
+      <div>
+        <label for="ca-cat" class="block font-bold text-highlight mb-1">Category</label>
+        <input id="ca-cat" type="text" name="category" required placeholder="e.g. Indian Polity, Economy, Environment, IR" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+      </div>
+      <div>
+        <label for="ca-sum" class="block font-bold text-highlight mb-1">Short Summary</label>
+        <textarea id="ca-sum" name="summary" rows="2" required placeholder="2-3 line summary shown on feed card..." class="w-full px-3 py-2 rounded-lg border border-line"></textarea>
+      </div>
+      <div>
+        <label for="ca-body" class="block font-bold text-highlight mb-1">Full UPSC Prelims &amp; Mains Relevance Note</label>
+        <textarea id="ca-body" name="content" rows="4" placeholder="Detailed editorial analysis, statutory context, and way forward..." class="w-full px-3 py-2 rounded-lg border border-line"></textarea>
+      </div>
+      <button type="submit" class="btn btn-secondary w-full">Publish Article</button>
+    </form>
+  </div>
+
+  <div class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-3 h-fit">
+    <h2 class="text-base font-extrabold text-highlight">Recently Published ({{ articles|length }})</h2>
+    <div class="space-y-2.5 text-xs max-h-[420px] overflow-y-auto pr-1">
+      {% for art in articles %}
+        <div class="p-3 rounded-lg bg-surface-hover border border-line flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="text-[11px] font-bold text-highlight">{{ art.category }} • {{ art.published_date|date:"d M Y" }}</div>
+            <div class="font-bold text-highlight truncate">{{ art.title }}</div>
+            <p class="text-body mt-0.5 line-clamp-3">{{ art.summary }}</p>
+          </div>
+          <form method="post" class="shrink-0">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="delete_article" />
+            <input type="hidden" name="article_id" value="{{ art.id }}" />
+            <button type="submit" class="px-2.5 py-1 rounded bg-error-bg text-error border border-error font-bold">Delete</button>
+          </form>
+        </div>
+      {% empty %}
+        {% include "components/_empty_state.html" with message="No Current Affairs articles published yet." %}
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-4">
+  <div>
+    <h2 class="text-base font-extrabold text-highlight">2. Bulk Upload Current Affairs (Word / Pipe Table Format)</h2>
+    <p class="text-xs text-body mt-0.5">Upload a Word (<code>.docx</code>) / <code>.md</code> / <code>.txt</code> file or paste rows using <code>Title</code>, <code>Category</code>, <code>Summary</code>, and <code>Content</code>. Published articles appear immediately on the Current Affairs feed.</p>
+  </div>
+
+  <form method="post" enctype="multipart/form-data" class="space-y-4 text-xs">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="bulk_upload" />
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div>
+        <label for="ca-bulk-cat" class="block font-bold text-highlight mb-1">Default Category (used if row has no Category)</label>
+        <input id="ca-bulk-cat" type="text" name="default_category" placeholder="e.g. Economy, Polity, Environment, Science & Tech" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+      </div>
+      <div>
+        <label for="ca-bulk-file" class="block font-bold text-highlight mb-1">Upload Word / Text File (.docx, .txt, .md — optional if pasting below)</label>
+        <input id="ca-bulk-file" type="file" name="bulk_file" accept=".docx,.txt,.md" class="w-full text-xs text-body py-1.5" />
+      </div>
+    </div>
+
+    <div>
+      <label for="ca-bulk-text" class="block font-bold text-highlight mb-1">Or Paste Current Affairs Table</label>
+      <textarea id="ca-bulk-text" name="bulk_text" rows="8" placeholder="| Title | India's First E-Waste-Free District: Wayanad |&#10;| Category | Environment &amp; Governance |&#10;| Summary | Wayanad achieved 100% scientific e-waste collection and recycling. |&#10;| Content | Prelims &amp; Mains Relevance: E-Waste (Management) Rules, 2022 and Extended Producer Responsibility (EPR). |&#10;| Title | 49th ASEAN Summit in Manila |&#10;| Category | International Relations |&#10;| Summary | Focus on regional trade and maritime security in the Indo-Pacific. |&#10;| Content | India-ASEAN Act East Policy and Supply Chain Resilience Initiative. |" class="w-full px-3 py-2.5 rounded-lg border border-line font-mono text-xs"></textarea>
+    </div>
+
+    <button type="submit" class="btn btn-primary w-full sm:w-auto">Bulk Publish Current Affairs</button>
+  </form>
+</div>
+{% endblock %}

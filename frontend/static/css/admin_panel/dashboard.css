@@ -1,0 +1,5 @@
+/* Admin deck local analytics canvas */
+.admin-chart-canvas {
+  max-width: 100%;
+  height: auto;
+}

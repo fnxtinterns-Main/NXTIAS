@@ -1,0 +1,120 @@
+{% extends "layouts/public.html" %}
+{% load i18n static %}
+
+{% block title %}{% trans "Enroll Now" %} — {{ course.title }} | NXT IAS{% endblock %}
+{% block meta_description %}Complete your UPSC CSE enrollment for {{ course.title }} via Razorpay with instant GST Tax Invoice.{% endblock %}
+{% block extra_js %}<script src="{% static 'js/public/enroll.js' %}" defer></script>{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+  <nav aria-label="Breadcrumb" class="text-xs text-body mb-4">
+    <a href="/" class="hover:text-highlight">{% trans "Home" %}</a> /
+    <a href="/courses" class="hover:text-highlight">{% trans "Courses" %}</a> /
+    <a href="/courses/{{ course.slug }}" class="hover:text-highlight">{{ course.title }}</a> /
+    <span class="text-highlight font-semibold">Enroll</span>
+  </nav>
+
+  <!-- 4-Step Enrollment Progress -->
+  <ol aria-label="Enrollment steps" class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-6 text-xs font-bold">
+    <li class="p-2.5 rounded-lg border {% if user.is_authenticated %}bg-success-bg border-success text-success{% else %}bg-secondary text-on-secondary border-secondary{% endif %}">1. Account</li>
+    <li class="p-2.5 rounded-lg border {% if user.is_authenticated %}bg-success-bg border-success text-success{% else %}bg-background border-line text-body{% endif %}">2. Profile</li>
+    <li class="p-2.5 rounded-lg border {% if checkout_success %}bg-success-bg border-success text-success{% else %}bg-secondary text-on-secondary border-secondary{% endif %}">3. Batch & Coupon</li>
+    <li class="p-2.5 rounded-lg border {% if checkout_success %}bg-success-bg border-success text-success{% else %}bg-background border-line text-body{% endif %}">4. Pay & Invoice</li>
+  </ol>
+
+  {% if checkout_success %}
+    <div class="bg-background rounded-2xl border border-line p-8 shadow-lg text-center space-y-4">
+      <div class="inline-flex h-14 w-14 items-center justify-center rounded-full bg-success-bg text-success text-2xl font-bold">✓</div>
+      <h1 class="text-2xl font-extrabold text-highlight">Enrollment Confirmed!</h1>
+      <p class="text-sm text-body">
+        You are now enrolled in <strong>{{ course.title }}</strong> ({{ enrollment.batch.name }}).
+      </p>
+      <div class="bg-surface-hover border border-line rounded-xl p-4 text-left text-xs space-y-1 max-w-md mx-auto">
+        <div><strong>Invoice Number:</strong> {{ payment.invoice_number }}</div>
+        <div><strong>Razorpay Order ID:</strong> {{ payment.razorpay_order_id }}</div>
+        <div><strong>Razorpay Payment ID:</strong> {{ payment.razorpay_payment_id }}</div>
+        <div><strong>Amount Paid:</strong> ₹{{ payment.amount }} {% if payment.coupon_code %}(Coupon: {{ payment.coupon_code }}){% endif %}</div>
+      </div>
+      <div class="flex flex-wrap justify-center gap-3 pt-2">
+        <a href="/student/payments/{{ payment.id }}/invoice" class="btn btn-secondary text-sm shadow">
+          Download Invoice PDF
+        </a>
+        <a href="/student/dashboard" class="btn btn-primary text-sm shadow">
+          Go to My Classes →
+        </a>
+      </div>
+    </div>
+  {% else %}
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-6">
+      <div class="md:col-span-7 bg-background rounded-xl border border-line p-6 shadow-sm">
+        <h1 class="text-xl font-extrabold text-highlight mb-1">Complete Your Enrollment</h1>
+        <p class="text-xs text-body mb-5">Razorpay Checkout • DPDPA 2023 Protected</p>
+
+        <form method="get" class="flex flex-wrap gap-2 mb-4">
+          <label for="coupon-input" class="sr-only">Coupon Code</label>
+          <input id="coupon-input" type="text" name="coupon" value="{{ applied_coupon }}" placeholder="Have a coupon? Try IAS2026" class="flex-1 min-w-[160px] px-3 py-2 rounded-lg border border-line text-sm uppercase" />
+          <button type="submit" class="btn btn-outline text-xs">Apply Coupon</button>
+        </form>
+        {% if coupon_msg %}
+          <p class="text-xs mb-4 font-semibold {% if discount_amount %}text-success{% else %}text-error{% endif %}">{{ coupon_msg }}</p>
+        {% endif %}
+
+        <div id="enroll-toast" class="hidden mb-4 p-3.5 rounded-xl border border-error bg-error-bg text-error text-xs font-medium" role="alert"></div>
+
+        <form class="space-y-4"
+              data-razorpay-form
+              data-razorpay-key="{{ razorpay_key_id }}"
+              data-create-url="/courses/{{ course.slug }}/enroll/create-order"
+              data-verify-url="/courses/{{ course.slug }}/enroll/verify"
+              data-success-url="/student/dashboard"
+              data-course-title="{{ course.title|escape }}">
+          {% csrf_token %}
+          <input type="hidden" name="coupon_code" value="{{ applied_coupon }}" />
+          <div>
+            <label for="batch-select" class="block text-xs font-bold text-highlight mb-1">Select Batch</label>
+            {% if batches %}
+              <select id="batch-select" name="batch_id" class="w-full px-3 py-2.5 rounded-lg border border-line text-sm bg-background">
+                {% for b in batches %}
+                  <option value="{{ b.id }}" {% if selected_batch_id == b.id %}selected{% endif %}>{{ b.name }} — {{ b.start_date|date:"d M Y" }} ({{ b.timing }})</option>
+                {% endfor %}
+              </select>
+            {% else %}
+              <div class="p-3 rounded-lg border border-error bg-error-bg text-error text-xs font-semibold">
+                No batches are currently open for this course. Please contact counselling at {{ company.phone }}.
+              </div>
+            {% endif %}
+          </div>
+          <div>
+            <label for="referral-input" class="block text-xs font-bold text-highlight mb-1">Referral Code (Optional)</label>
+            <input id="referral-input" type="text" name="referral_code" placeholder="e.g. MENTOR10" class="w-full px-3 py-2 rounded-lg border border-line text-sm uppercase" />
+          </div>
+          <label class="flex items-start gap-2.5 text-xs text-body">
+            <input type="checkbox" name="dpdpa_consent" required class="mt-0.5 accent-highlight" />
+            <span>I am 18+ and give explicit, unbundled consent under DPDPA 2023 for educational coaching & test evaluation.</span>
+          </label>
+          <button type="button" id="rzp-pay-btn" class="btn btn-primary w-full shadow" {% if not batches %}disabled{% endif %}>
+            Pay ₹{{ final_amount }} via Razorpay
+          </button>
+        </form>
+        {% if razorpay_key_id %}
+          <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
+        {% endif %}
+      </div>
+
+      <aside class="md:col-span-5 bg-background rounded-xl border border-line p-6 shadow-sm h-fit space-y-3">
+        <h2 class="font-bold text-highlight text-base">Order Summary</h2>
+        <div class="text-xs text-body">{{ course.title }} ({{ course.mode }} • {{ course.medium }})</div>
+        <div class="border-t border-line pt-3 space-y-2 text-xs">
+          <div class="flex justify-between"><span>Course Fee (Incl. GST)</span><span>₹{{ course.fee }}</span></div>
+          {% if discount_amount %}
+            <div class="flex justify-between text-success font-semibold"><span>Coupon ({{ applied_coupon }})</span><span>−₹{{ discount_amount }}</span></div>
+          {% endif %}
+          <div class="flex justify-between font-extrabold text-base text-highlight border-t border-line pt-2">
+            <span>Total Payable</span><span>₹{{ final_amount }}</span>
+          </div>
+        </div>
+      </aside>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

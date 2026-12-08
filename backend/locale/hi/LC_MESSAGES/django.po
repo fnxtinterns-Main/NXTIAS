@@ -1,0 +1,299 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: hi\n"
+
+msgid "Learn • Lead • Serve"
+msgstr "सीखें • नेतृत्व करें • सेवा करें"
+
+msgid "UPSC CSE 2026–2027 Admissions Open"
+msgstr "UPSC CSE 2026–2027 प्रवेश प्रारंभ"
+
+msgid "Home"
+msgstr "होम"
+
+msgid "Courses"
+msgstr "कोर्सेस"
+
+msgid "Classes"
+msgstr "क्लासेस"
+
+msgid "Current Affairs"
+msgstr "करेंट अफेयर्स"
+
+msgid "Prelims AI Pilot"
+msgstr "प्रिलिम्स AI पायलट"
+
+msgid "Mains & Mentors"
+msgstr "मेन्स और मेंटर्स"
+
+msgid "More"
+msgstr "अधिक"
+
+msgid "Free Resources"
+msgstr "फ्री स्टडी मटेरियल"
+
+msgid "About Us"
+msgstr "हमारे बारे में"
+
+msgid "Contact & Counselling"
+msgstr "संपर्क और काउंसलिंग"
+
+msgid "Counselling"
+msgstr "काउंसलिंग"
+
+msgid "Login"
+msgstr "लॉगिन"
+
+msgid "Logout"
+msgstr "लॉगआउट"
+
+msgid "My Account"
+msgstr "मेरा अकाउंट"
+
+msgid "My Classes"
+msgstr "मेरी क्लासेस"
+
+msgid "Teacher Deck"
+msgstr "टीचर डेक"
+
+msgid "Admin Deck"
+msgstr "एडमिन डेक"
+
+msgid "Skip to main content"
+msgstr "मुख्य सामग्री पर जाएं"
+
+msgid "UPSC CSE 2026–2027 • Hybrid Classroom & Online"
+msgstr "UPSC CSE 2026–2027 • हाइब्रिड क्लासरूम और ऑनलाइन"
+
+msgid "Crack IAS Today — AI Precision Meets Ex-Bureaucrat Mentorship"
+msgstr "IAS क्रैक करें — AI सटीकता और पूर्व-अधिकारियों का मार्गदर्शन"
+
+msgid "India's Premier UPSC CSE Hybrid Academy blending deep AI Pilot intelligence with seasoned Ex-Bureaucrats."
+msgstr "भारत की अग्रणी UPSC CSE हाइब्रिड अकादमी: AI पायलट और अनुभवी पूर्व-IAS मेंटर्स का संगम।"
+
+msgid "Explore Courses"
+msgstr "कोर्स देखें"
+
+msgid "Book Free Demo"
+msgstr "फ्री डेमो बुक करें"
+
+msgid "CBT Attempts Recorded"
+msgstr "CBT टेस्ट प्रयास"
+
+msgid "Active UPSC Programs"
+msgstr "सक्रिय UPSC प्रोग्राम"
+
+msgid "Faculty & Mentors"
+msgstr "फैकल्टी और मेंटर्स"
+
+msgid "Privacy & Data Security"
+msgstr "गोपनीयता और डेटा सुरक्षा"
+
+msgid "Academic Pillars of NXT IAS"
+msgstr "NXT IAS के प्रमुख स्तंभ"
+
+msgid "Structured preparation across Prelims, Mains, and Personality Test"
+msgstr "प्रिलिम्स, मेन्स और इंटरव्यू की सुव्यवस्थित तैयारी"
+
+msgid "Prelims AI Pilot & CBT"
+msgstr "प्रिलिम्स AI पायलट और CBT"
+
+msgid "Conceptual deconstruction, elimination heuristics, examiner trap alerts, and standard book citations."
+msgstr "अवधारणात्मक विश्लेषण, एलिमिनेशन तकनीक, परीक्षक ट्रैप अलर्ट और मानक पुस्तकों के संदर्भ।"
+
+msgid "Mains Evaluation & Mentorship"
+msgstr "मेन्स मूल्यांकन और मेंटरशिप"
+
+msgid "4-part UPSC rubric evaluation paired with senior faculty margin feedback and 1-on-1 reviews."
+msgstr "4-भाग UPSC रूब्रिक मूल्यांकन के साथ वरिष्ठ फैकल्टी द्वारा व्यक्तिगत फीडबैक।"
+
+msgid "Personality Test & DAF Board"
+msgstr "पर्सनालिटी टेस्ट और DAF बोर्ड"
+
+msgid "Mock interview panels chaired by retired IAS/IPS officers with DAF-specific question banks."
+msgstr "सेवानिवृत्त IAS/IPS अधिकारियों के पैनल द्वारा DAF आधारित मॉक इंटरव्यू।"
+
+msgid "Featured UPSC Programs"
+msgstr "प्रमुख UPSC प्रोग्राम"
+
+msgid "Foundation, Prelims, Mains & Optional batches"
+msgstr "फाउंडेशन, प्रिलिम्स, मेन्स और वैकल्पिक विषय बैच"
+
+msgid "View All Courses"
+msgstr "सभी कोर्स देखें"
+
+msgid "How NXT IAS Works"
+msgstr "NXT IAS कैसे काम करता है"
+
+msgid "Three focused steps from foundation to final selection"
+msgstr "फाउंडेशन से अंतिम चयन तक तीन प्रभावी चरण"
+
+msgid "Enroll & Join Live Batch"
+msgstr "बैच में प्रवेश लें और लाइव जुड़ें"
+
+msgid "Practice Prelims AI Pilot"
+msgstr "प्रिलिम्स AI पायलट अभ्यास करें"
+
+msgid "Write Mains & Get Mentor Review"
+msgstr "मेन्स लिखें और मेंटर समीक्षा पाएं"
+
+msgid "Distinguished Faculty & Ex-Bureaucrats"
+msgstr "अनुभवी फैकल्टी और पूर्व-अधिकारी"
+
+msgid "Aspirant Voices"
+msgstr "अभ्यर्थियों के अनुभव"
+
+msgid "Frequently Asked Questions"
+msgstr "अक्सर पूछे जाने वाले प्रश्न"
+
+msgid "Ready to Begin Your UPSC CSE Journey?"
+msgstr "क्या आप अपनी UPSC CSE यात्रा शुरू करने के लिए तैयार हैं?"
+
+msgid "Speak with our academic counsellors in Old Rajinder Nagar or online."
+msgstr "ओल्ड राजिंदर नगर या ऑनलाइन हमारे शैक्षणिक सलाहकारों से बात करें।"
+
+msgid "Enroll Now"
+msgstr "अभी जुड़ें"
+
+msgid "Free Demo Class"
+msgstr "फ्री डेमो क्लास"
+
+msgid "Filters"
+msgstr "फ़िल्टर"
+
+msgid "Search courses..."
+msgstr "कोर्स खोजें..."
+
+msgid "All Stages"
+msgstr "सभी चरण"
+
+msgid "All Modes"
+msgstr "सभी माध्यम"
+
+msgid "All Mediums"
+msgstr "सभी भाषाएं"
+
+msgid "Course Syllabus"
+msgstr "पाठ्यक्रम विवरण"
+
+msgid "Upcoming Batches"
+msgstr "आगामी बैच"
+
+msgid "Fee & EMI Options"
+msgstr "शुल्क और EMI विकल्प"
+
+msgid "Daily Current Affairs"
+msgstr "दैनिक करेंट अफेयर्स"
+
+msgid "Privacy Policy"
+msgstr "गोपनीयता नीति"
+
+msgid "Terms of Use"
+msgstr "उपयोग की शर्तें"
+
+msgid "Refund Policy"
+msgstr "रिफंड नीति"
+
+msgid "Grievance Officer"
+msgstr "शिकायत निवारण अधिकारी"
+
+
+msgid "Academics & Support"
+msgstr "अकादमिक और सहायता"
+
+msgid "Book Free Academic Counselling / Demo"
+msgstr "मुफ़्त अकादमिक काउंसलिंग / डेमो बुक करें"
+
+msgid "Book a free UPSC CSE academic counselling session or demo class with NXT IAS mentors in New Delhi or online."
+msgstr "नई दिल्ली या ऑनलाइन NXT IAS मेंटर्स के साथ मुफ़्त UPSC CSE अकादमिक काउंसलिंग या डेमो क्लास बुक करें।"
+
+msgid "Classroom (Mukherjee Nagar)"
+msgstr "क्लासरूम (मुखर्जी नगर)"
+
+msgid "Classroom (Old Rajinder Nagar)"
+msgstr "क्लासरूम (ओल्ड राजिंदर नगर)"
+
+msgid "Course Fee"
+msgstr "कोर्स शुल्क"
+
+msgid "Courses & Resources"
+msgstr "कोर्स और संसाधन"
+
+msgid "Email (Optional)"
+msgstr "ईमेल (वैकल्पिक)"
+
+msgid "Free Demo"
+msgstr "मुफ़्त डेमो"
+
+msgid "Full Name"
+msgstr "पूरा नाम"
+
+msgid "Futurenxt Edutech Pvt. Ltd. • Structured UPSC Civil Services preparation combining academic rigor, AI analytics, and mentorship."
+msgstr "Futurenxt Edutech Pvt. Ltd. • अकादमिक गुणवत्ता, AI एनालिटिक्स और मेंटरशिप के साथ संरचित UPSC सिविल सेवा तैयारी।"
+
+msgid "Futurenxt Edutech Pvt. Ltd., Old Rajinder Nagar, New Delhi 110060 • Grievance Officer: grievance@nxtias.in"
+msgstr "Futurenxt Edutech Pvt. Ltd., ओल्ड राजिंदर नगर, नई दिल्ली 110060 • शिकायत अधिकारी: grievance@nxtias.in"
+
+msgid "GS Foundation"
+msgstr "GS फाउंडेशन"
+
+msgid "General UPSC Counselling"
+msgstr "सामान्य UPSC काउंसलिंग"
+
+msgid "Legal & Compliance"
+msgstr "कानूनी और अनुपालन"
+
+msgid "Menu"
+msgstr "मेनू"
+
+msgid "Mobile (+91)"
+msgstr "मोबाइल (+91)"
+
+msgid "NXT IAS Legal & Compliance"
+msgstr "NXT IAS कानूनी और अनुपालन"
+
+msgid "Next Batch:"
+msgstr "अगला बैच:"
+
+msgid "Old Rajinder Nagar Campus"
+msgstr "ओल्ड राजिंदर नगर कैंपस"
+
+msgid "Online Live"
+msgstr "ऑनलाइन लाइव"
+
+msgid "Payments secured by Razorpay"
+msgstr "Razorpay द्वारा सुरक्षित भुगतान"
+
+msgid "Practice Prelims CBT"
+msgstr "प्रिलिम्स CBT अभ्यास"
+
+msgid "Preferred Mode"
+msgstr "पसंदीदा माध्यम"
+
+msgid "Prelims Practice"
+msgstr "प्रिलिम्स अभ्यास"
+
+msgid "Prelims Practice & CBT"
+msgstr "प्रिलिम्स अभ्यास और CBT"
+
+msgid "Prelims Test Series"
+msgstr "प्रिलिम्स टेस्ट सीरीज़"
+
+msgid "Speak with our UPSC mentors for batch selection, optional guidance, or scholarship details."
+msgstr "बैच चयन, वैकल्पिक विषय मार्गदर्शन या छात्रवृत्ति विवरण के लिए हमारे UPSC मेंटर्स से बात करें।"
+
+msgid "Take timed CBT mock tests with +2 / -0.66 UPSC negative marking and instant trap diagnostics."
+msgstr "+2 / -0.66 UPSC नेगेटिव मार्किंग और त्वरित विश्लेषण के साथ समयबद्ध CBT मॉक टेस्ट दें।"
+
+msgid "Target Course"
+msgstr "लक्षित कोर्स"
+
+msgid "WhatsApp"
+msgstr "व्हाट्सएप"
+
+msgid "WhatsApp Counselling"
+msgstr "व्हाट्सएप काउंसलिंग"
+
+msgid "seats left"
+msgstr "सीटें शेष"

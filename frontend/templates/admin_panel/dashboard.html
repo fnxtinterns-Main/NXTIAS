@@ -1,0 +1,70 @@
+{% extends "layouts/admin_panel.html" %}
+{% load static %}
+{% block title %}Admin Control Deck | NXT IAS Academy{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/admin_panel/dashboard.css' %}" />{% endblock %}
+{% block extra_js %}<script src="{% static 'js/admin_panel/charts.js' %}" defer></script>{% endblock %}
+
+{% block admin_content %}
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-line pb-4">
+  <div>
+    <span class="text-xs font-bold text-highlight uppercase tracking-wider">Institute Management</span>
+    <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">NXT IAS Admin Deck</h1>
+    <p class="text-xs text-body">Revenue analytics, enrollments, and quick shortcuts to management modules.</p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'manage:create_course' %}" class="btn btn-primary text-xs w-fit">+ Manage Courses (Create / Delete)</a>
+    <a href="{% url 'admin:index' %}" class="btn btn-outline text-xs w-fit">Django DB Admin ↗</a>
+  </div>
+</div>
+
+<div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+  {% include "components/_stat_card.html" with label="Revenue" value="₹"|add:total_revenue|stringformat:"s" %}
+  {% include "components/_stat_card.html" with label="Enrollments" value=total_enrollments %}
+  {% include "components/_stat_card.html" with label="Conversion" value=conversion_rate|stringformat:"s"|add:"%" %}
+  {% include "components/_stat_card.html" with label="Courses" value=total_courses %}
+  {% include "components/_stat_card.html" with label="Batches" value=total_batches %}
+  {% include "components/_stat_card.html" with label="CBT Buffered" value=total_cbt %}
+</div>
+
+<section class="bg-background rounded-xl border border-line p-6 shadow-sm">
+  <h2 class="text-base font-extrabold text-highlight mb-2">Programs by UPSC Stage (Local Analytics)</h2>
+  <div class="overflow-x-auto">
+    <canvas data-chart-canvas data-labels="{{ chart_labels_json|escape }}" data-values="{{ chart_values_json|escape }}" width="560" height="180" aria-label="Courses distribution by stage chart" class="max-w-full"></canvas>
+  </div>
+</section>
+
+<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+  <a href="{% url 'manage:create_course' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-sm">Courses (Create &amp; Delete)</h2>
+    <p class="text-xs text-body mt-1">Create, feature, or delete UPSC programs.</p>
+  </a>
+  <a href="{% url 'manage:create_batch' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-sm">Batches</h2>
+    <p class="text-xs text-body mt-1">Configure batch dates, timings & seats.</p>
+  </a>
+  <a href="{% url 'manage:create_session' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-sm">Sessions</h2>
+    <p class="text-xs text-body mt-1">Schedule live & recorded classes.</p>
+  </a>
+  <a href="{% url 'manage:create_coupon' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-sm">Coupons</h2>
+    <p class="text-xs text-body mt-1">Manage discount codes & limits.</p>
+  </a>
+  <a href="{% url 'manage:process_refund' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-sm">Refunds</h2>
+    <p class="text-xs text-body mt-1">Review payments & process Razorpay refunds.</p>
+  </a>
+  <a href="{% url 'manage:publish_article' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-sm">Current Affairs CMS</h2>
+    <p class="text-xs text-body mt-1">Publish daily UPSC editorial briefs.</p>
+  </a>
+  <a href="{% url 'manage:update_role' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-sm">Roles</h2>
+    <p class="text-xs text-body mt-1">Assign student, faculty, or admin roles.</p>
+  </a>
+  <a href="{% url 'manage:audit_logs' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-sm">Audit Logs</h2>
+    <p class="text-xs text-body mt-1">Filter security events & export CSV.</p>
+  </a>
+</section>
+{% endblock %}

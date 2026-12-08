@@ -1,0 +1,21 @@
+/* NXT IAS Design Tokens — the ONLY file where hex colours are defined */
+:root {
+  --color-background: #FFFFFF;
+  --color-secondary: #253746;
+  --color-accent: #D9AC52;
+  --color-highlight: #142B4A;
+  --color-text: #475569;
+  --color-border: #E5E7EB;
+  --color-accent-hover: #C99A3F;
+  /* derived tints of the 7 colours above (no new hue) */
+  --color-surface-hover: color-mix(in srgb, var(--color-secondary) 5%, var(--color-background));
+  --color-secondary-hover: color-mix(in srgb, var(--color-background) 10%, var(--color-secondary));
+  --color-on-secondary: var(--color-background);
+  --color-on-secondary-muted: color-mix(in srgb, var(--color-background) 75%, var(--color-secondary));
+  --color-divider-on-secondary: color-mix(in srgb, var(--color-background) 15%, var(--color-secondary));
+  /* functional status colours ONLY (forms, paid/failed). Not part of the theme. */
+  --color-success: #15803D;
+  --color-error: #B91C1C;
+  --color-success-bg: color-mix(in srgb, var(--color-success) 10%, var(--color-background));
+  --color-error-bg: color-mix(in srgb, var(--color-error) 10%, var(--color-background));
+}

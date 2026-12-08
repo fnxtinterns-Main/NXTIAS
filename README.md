@@ -1,165 +1,48 @@
-# NXT IAS — Civil Services Academy Platform
+# NXT IAS — UPSC CSE Hybrid Coaching & LMS Platform
 
 > **Learn • Lead • Serve**  
-> India's Premier UPSC CSE Hybrid Academy blending deep AI Pilot intelligence with seasoned Ex-Bureaucrats and Senior Faculty.
+> Production-ready **Django 5.2 + Tailwind CSS + HTMX** UPSC Civil Services coaching platform (Futurenxt Edutech Pvt. Ltd., New Delhi).
 
 ---
 
-## 🏛️ Brand & Aesthetic Identity
-
-| Ratio | Palette | Hex Code | Usage |
-| :--- | :--- | :--- | :--- |
-| **60%** | **Royal Maroon & Warm Ivory** | `#520d1b`, `#380f1a` / `#faf7f2`, `#ffffff` | Backgrounds, typography contrast, canvas base |
-| **30%** | **Antique Gold** | `#d4af37`, `#c49a26`, `#f5ebd4` | Borders, laurels, dividers, badges, card accents |
-| **10%** | **Indian Saffron** | `#ff7722`, `#ea580c` | Small pops, live status pings, CTA buttons, alerts |
-
-### Visual Identity Assets:
-1. **Official Logo** (`public/images/nxt-ias-logo.jpg`): The golden torch of wisdom, quill pen of governance, open book of law, and laurel wreath with the motto *LEARN • LEAD • SERVE*.
-2. **Hero Marketing Model** (`public/images/nxt-ias-hero-banner.jpg`): Re-engineered from the medical NEET reference into an elite Indian Administrative Service model:
-   - **Center:** Bold golden 3D title **"CRACK IAS TODAY / TOP RANK"**, Ashoka Lion emblem, and the four-fold academy pillar (*Discipline • Practice • Consistency • Success*).
-   - **Left:** Male civil services aspirant in formal executive attire with Samvidhan Sadan / North Block motif.
-   - **Right:** Female civil services officer/aspirant in elegant formal attire with Rashtrapati Bhavan backdrop.
-   - **Bottom Strip:** Quick-access dock for Expert Mentors, Structured Courses, CBT & Mains Test Series, and 1-on-1 Guidance.
+## Architecture & Tech Stack
+- **Backend & Web Framework:** Python 3.11+, Django 5.2.20 (`nxtias/settings/{base,dev,prod}.py`), role-wise packages (`academy/{public,student,teacher,admin_panel,api,shared,models,tests}/`)
+- **Frontend:** Django Templates (`templates/{public,student,teacher,admin_panel,partials,errors,components,layouts}/`) + Compiled Tailwind CSS (`static/css/tokens.css`, `static/css/app.min.css`) + HTMX + role-wise deferred JS (`static/js/`)
+- **Theme:** 60-30-10 Palette — White (`#FFFFFF`), Midnight Slate (`#253746`), Golden Accent (`#D9AC52`), Navy Highlight (`#142B4A`) • Fonts: Playfair Display, Inter, Noto Sans Devanagari (Hindi i18n)
+- **Database & Cache:** SQLite (dev) / PostgreSQL + Redis (prod via `DATABASE_URL` & `REDIS_URL`)
+- **Payments, AI & PDF:** Razorpay (HMAC-SHA256 + idempotent webhook), async Gemini 2.5 Flash + Pydantic validation (`ThreadPoolExecutor` worker + HTMX polling), ReportLab GST Tax Invoices (`SAC 999293`)
+- **Security:** Database-backed RBAC (`@student_required`, `@teacher_required`, `@admin_required`), protected media (`X-Accel-Redirect` / `FileResponse`) + magic-byte upload validation, IDOR-protected invoices/notes/essays/CBT attempts, CSP (`django-csp`), per-IP & per-account rate limiting + lockout, email verification, `AuditLog`, DPDPA 2023 consent & Section 12 erasure
 
 ---
 
-## ⚡ The Three Core Pillars
-
-### 1. Prelims AI Pilot
-- **Conceptual Deconstruction:** The AI Pilot analyzes the constitutional, economic, or environmental premise behind each MCQ.
-- **AIR 1–50 Elimination Strategy:** Exposes heuristics for ruling out extreme words (*"only", "all", "strictly"*).
-- **Examiner Trap Alerts:** Identifies subtle UPSC phrasing differences between statutory texts and judicial doctrines.
-- **Standard Citations:** Points to M. Laxmikanth, NCERTs, Economic Survey, and landmark Supreme Court rulings.
-
-### 2. Mains & Essay Writing (AI Report + Human Teacher)
-- **Handwriting Upload & OCR Vision:** Aspirants can upload photos/scans of their handwritten answer sheets or draft typed answers.
-- **Instant AI Rubric Evaluation (UPSC Standard):**
-  - *Structure, Intro & Conclusion* (25 Marks)
-  - *Content Depth & PESTLE Framework* (25 Marks)
-  - *Constitutional, Legal & Factual Accuracy* (25 Marks)
-  - *Presentation, Flow & Margin Diagrams* (25 Marks)
-- **Human Teacher Intervention:**
-  - Dedicated Senior Evaluator assigned (e.g. Dr. V. K. Ramanathan, IAS Retd.).
-  - Qualitative margin notes and recommendations.
-  - Integrated 1-on-1 feedback session booking.
-
-### 3. Personality Test & Interview Round
-- **DAF AI Simulator:** Evaluates candidate reflexes on their graduation degree, home state, hobbies, and optional subject.
-- **Human Mock Board:** Real UPSC simulation panel featuring retired IAS, IPS, and IFS officers in New Delhi (Old Rajinder Nagar & Mukherjee Nagar) and high-definition encrypted online streams.
+## Key Routes
+- **Public (`public:`):** `/`, `/courses/`, `/courses/<slug>/`, `/courses/<slug>/enroll/`, `/classes/`, `/current-affairs/`, `/resources/`, `/ai-pilot/` (Prelims Practice), `/human-intervention/`, `/about/`, `/contact/`, `/login/`, `/verify-email/<token>/`, `/privacy-policy/`, `/terms/`, `/refund-policy/`, `/grievance/`
+- **Student (`student:`):** `/student/dashboard/`, `/student/tests/`, `/student/tests/<id>/take/`, `/student/invoices/`, `/student/doubts/`, `/student/profile/`
+- **Teacher (`teacher:`):** `/teacher/dashboard/` (Go Live, Recordings, Notes, Bulk Attendance, Mains Review, Doubts, CBT Test Builder)
+- **Admin (`manage:`):** `/manage/dashboard/` (Analytics, Courses/Batches/Sessions/Coupons CRUD, Razorpay Refunds, Current Affairs CMS, Roles, Audit Logs + CSV export)
+- **API & Ops (`api:`):** `/api/auth/*`, `/api/otp/*`, `/healthz/`, `/sitemap.xml`, `/robots.txt`
 
 ---
 
-## 📜 Indian Law & Statutory Compliance
+## Local Setup & Commands
 
-- **Digital Personal Data Protection Act (DPDPA), 2023:**
-  - Explicit purpose specification for educational coaching and test evaluation.
-  - Unbundled, affirmative consent checkboxes (never pre-ticked).
-  - Age eligibility confirmation (18+ as per Indian Contract Act, 1872).
-  - 72-hour right to data correction and erasure under Section 12.
-- **Information Technology Act, 2000 & IT Rules 2021:**
-  - Designated Grievance Redressal Officer in New Delhi (`grievance@nxtias.in`).
-  - Strict data localization and end-to-end TLS 1.3 / AES-256 encryption.
-- **Dual Authentication Mode:**
-  - Indian Mobile Number (+91) OTP authentication compliant with TRAI DLT regulations.
-  - Alternative email-based authentication.
+```powershell
+# 1. Create virtual environment & install dependencies
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r backend\requirements\dev.txt
 
----
+# 2. Apply migrations & seed sample data (from backend/)
+cd backend
+..\.venv\Scripts\python.exe manage.py migrate
+..\.venv\Scripts\python.exe manage.py seed_nxtias
 
-## 🚀 High-Concurrency AWS Cloud Architecture
-
-```
-[ Aspirant Browser (Next.js) ]
-               │
-               ▼  (HTTP POST /api/cbt-buffer)
-[ AWS API Gateway / Serverless Compute ]
-               │
-               ▼  (Instant Enqueue - Zero DB Writes)
-┌────────────────────────────────────────────────────────┐
-│             AWS SQS (Simple Queue Service)             │
-│        ★ FIFO Queue: nxtias-cbt-submissions.fifo        │
-│    52,000 concurrent submissions in 30 mins (p95: 410ms)│
-└────────────────────────────────────────────────────────┘
-               │
-               ▼  (Smooth Rate-Limited Batching)
-┌────────────────────────────────────────────────────────┐
-│     Asynchronous Evaluation Worker (AWS Lambda)        │
-└────────────────────────────────────────────────────────┘
-               │
-               ▼  (Protected Write - Zero Lock Contention)
-┌────────────────────────────────────────────────────────┐
-│       Amazon Aurora Serverless v2 (PostgreSQL)         │
-│          + Amazon ElastiCache (Redis Tier)             │
-└────────────────────────────────────────────────────────┘
-```
-
-- **Why SQS for CBT?** Direct synchronous database writes under 50k+ simultaneous submissions cause connection pool exhaustion, database CPU spikes, and lost exam attempts. AWS SQS acts as a lossless buffer, absorbing traffic spikes with 410ms p95 latency while asynchronous workers persist grades smoothly.
-- **Aurora Serverless v2:** Dynamically scales ACUs (Aurora Capacity Units) up during mock exam windows and scales down to near-zero post-exam, delivering enterprise reliability at fraction of typical RDS costs.
-
----
-
-## 🌐 Deploying on Hostinger via GitHub
-
-### Repository:
-```bash
-https://github.com/fnxtinterns-Main/NXTIAS.git
-```
-
-### Option A: Hostinger Node.js Web Application Manager
-1. Log in to **Hostinger hPanel** → navigate to **Websites** → **Node.js**.
-2. Select **Git Deployment**:
-   - Repository URL: `https://github.com/fnxtinterns-Main/NXTIAS.git`
-   - Branch: `main`
-3. Node.js Version: Select `Node.js 18.x` or `20.x`.
-4. Application root: `/public_html` or `/NXTIAS`.
-5. Application startup file: `server.js` (produced by Next.js standalone build) or `npm run start`.
-6. Configure Environment Variables in Hostinger hPanel:
-   ```env
-   NODE_ENV=production
-   PORT=3000
-   NEXT_PUBLIC_APP_URL=https://yourdomain.com
-   AWS_REGION=ap-south-1
-   AWS_SQS_CBT_BUFFER_QUEUE_URL=https://sqs.ap-south-1.amazonaws.com/...
-   DATABASE_URL=postgresql://...
-   GRIEVANCE_OFFICER_NAME=Advocate R. C. Mathur
-   GRIEVANCE_OFFICER_EMAIL=grievance@nxtias.in
-   ```
-7. Click **Deploy**. Hostinger will automatically run `npm install`, build the project, and launch the PM2/Passenger daemon.
-
-### Option B: Hostinger VPS / Docker / PM2
-```bash
-# Clone repository
-git clone https://github.com/fnxtinterns-Main/NXTIAS.git
-cd NXTIAS
-
-# Install dependencies
+# 3. Build Tailwind CSS (from repo root, optional when editing templates/CSS)
 npm install
+npm run build:css
 
-# Build Next.js standalone application
-npm run build
-
-# Copy static assets to standalone folder
-cp -r public .next/standalone/
-cp -r .next/static .next/standalone/.next/
-
-# Run with PM2
-pm2 start .next/standalone/server.js --name "nxt-ias-web"
-pm2 save
+# 4. Run development server & test suite (from backend/)
+..\.venv\Scripts\python.exe manage.py runserver 8001
+..\.venv\Scripts\pytest.exe -q
 ```
 
----
-
-## 🛠️ Local Development
-
-```bash
-# Install dependencies
-npm install
-
-# Start local Next.js development server
-npm run dev
-
-# Open http://localhost:3000 in your browser
-```
-
----
-
-© 2026 Futurenxt Edutech Pvt. Ltd. (NXT IAS Academy). All rights reserved.
+See [deploy/README_DEPLOY.md](deploy/README_DEPLOY.md) for Docker Compose & Ubuntu 22.04 VPS deployment (`Nginx + Gunicorn + PostgreSQL + Redis`).

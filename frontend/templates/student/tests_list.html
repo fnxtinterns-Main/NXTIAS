@@ -1,0 +1,36 @@
+{% extends "layouts/student.html" %}
+{% block title %}Prelims CBT Test Series | NXT IAS{% endblock %}
+
+{% block student_content %}
+<div>
+  <span class="text-xs font-bold text-highlight uppercase">Timed UPSC Mock Portal</span>
+  <h1 class="text-2xl font-extrabold text-highlight">Prelims CBT Test Series</h1>
+  <p class="text-xs text-body mt-1">Official UPSC marking scheme: +2.00 for correct, −0.66 for wrong answers.</p>
+</div>
+
+<div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+  {% for t in tests %}
+    <div class="bg-background rounded-xl border border-line p-6 shadow-sm flex flex-col justify-between gap-4">
+      <div>
+        <span class="px-2.5 py-0.5 rounded-full bg-surface-hover text-highlight text-xs font-bold">{{ t.subject }}</span>
+        <h2 class="text-lg font-bold text-highlight mt-2">{{ t.title }}</h2>
+        <p class="text-xs text-body mt-1">{{ t.duration_minutes }} mins • {{ t.test_questions.count }} Questions • +{{ t.positive_marks }} / −{{ t.negative_marks }}</p>
+      </div>
+      {% if t.is_unlocked %}
+        <a href="/student/tests/{{ t.id }}/take" class="btn btn-secondary text-xs w-fit">
+          Start Timed CBT →
+        </a>
+      {% else %}
+        <a href="/courses" class="btn btn-primary text-xs w-fit gap-1.5">
+          <svg class="w-4 h-4" aria-hidden="true"><use href="#icon-shield-check"/></svg>
+          <span>Enroll to Unlock</span>
+        </a>
+      {% endif %}
+    </div>
+  {% empty %}
+    <div class="col-span-2">
+      {% include "components/_empty_state.html" with message="No published CBT tests available right now." %}
+    </div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,28 @@
+{% extends "layouts/public.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "About Us" %} | NXT IAS Academy{% endblock %}
+{% block meta_description %}Learn about NXT IAS Academy (Futurenxt Edutech Pvt. Ltd.), our Ex-IAS mentors, and our hybrid UPSC CSE pedagogy.{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-10">
+  <div class="bg-secondary text-on-secondary rounded-2xl p-8 sm:p-10">
+    <span class="text-xs font-bold text-accent uppercase">Our Mission</span>
+    <h1 class="text-3xl font-extrabold mt-1 mb-3">{% trans "Learn • Lead • Serve" %}</h1>
+    <p class="text-on-secondary-muted max-w-3xl text-sm sm:text-base">
+      NXT IAS (Futurenxt Edutech Pvt. Ltd.) blends structured classroom rigor, retired civil servant mentorship, and data-driven test analytics to guide UPSC aspirants across India.
+    </p>
+  </div>
+
+  <section>
+    <h2 class="text-2xl font-extrabold text-highlight mb-5">{% trans "Distinguished Faculty & Ex-Bureaucrats" %}</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      {% for mentor in mentors %}
+        {% include "components/_faculty_card.html" with mentor=mentor %}
+      {% empty %}
+        <div class="col-span-2">{% include "components/_empty_state.html" with message="Faculty profiles updating soon." %}</div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

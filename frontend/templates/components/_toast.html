@@ -1,0 +1,9 @@
+{% if messages %}
+<div class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 space-y-2" role="status" aria-live="polite">
+  {% for message in messages %}
+    <div class="p-3.5 rounded-xl border text-sm font-medium {% if message.tags == 'error' %}bg-error-bg border-error text-error{% else %}bg-success-bg border-success text-success{% endif %}">
+      {{ message }}
+    </div>
+  {% endfor %}
+</div>
+{% endif %}

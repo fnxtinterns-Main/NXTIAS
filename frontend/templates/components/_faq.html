@@ -1,0 +1,24 @@
+{% load i18n %}
+<section class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+  <h2 class="text-2xl font-extrabold text-highlight mb-6 text-center">{% trans "Frequently Asked Questions" %}</h2>
+  <div class="space-y-3">
+    <div class="bg-background rounded-xl border border-line overflow-hidden">
+      <button type="button" data-accordion-btn aria-expanded="false" aria-controls="faq-1" class="w-full px-5 py-4 text-left font-bold text-sm text-highlight flex items-center justify-between">
+        <span>Does NXT IAS offer both Offline (Delhi) and Online Live classes?</span>
+        <span aria-hidden="true">+</span>
+      </button>
+      <div id="faq-1" class="hidden px-5 pb-4 text-xs text-body">
+        Yes. Batches run in hybrid mode from Old Rajinder Nagar, New Delhi and live online with full recording playback.
+      </div>
+    </div>
+    <div class="bg-background rounded-xl border border-line overflow-hidden">
+      <button type="button" data-accordion-btn aria-expanded="false" aria-controls="faq-2" class="w-full px-5 py-4 text-left font-bold text-sm text-highlight flex items-center justify-between">
+        <span>How does Mains AI + Ex-Bureaucrat Human Intervention work?</span>
+        <span aria-hidden="true">+</span>
+      </button>
+      <div id="faq-2" class="hidden px-5 pb-4 text-xs text-body">
+        Your answer is evaluated on the 4-part UPSC rubric and queued for senior faculty mentor review when assigned.
+      </div>
+    </div>
+  </div>
+</section>

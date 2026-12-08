@@ -1,0 +1,35 @@
+{% extends "layouts/teacher.html" %}
+{% block title %}Upload Recordings | Teacher Deck{% endblock %}
+
+{% block teacher_content %}
+<h1 class="text-2xl font-extrabold text-highlight">Upload Recorded Class</h1>
+<div class="bg-background rounded-xl border border-line p-6 shadow-sm max-w-xl">
+  <p class="text-xs text-body mb-4">Upload an MP4/WebM file (max 100 MB) or paste a video link for your session.</p>
+  <form method="post" enctype="multipart/form-data" class="space-y-3 text-xs">
+    {% csrf_token %}
+    <div>
+      <label for="rec-session" class="block font-bold text-highlight mb-1">Session</label>
+      <select id="rec-session" name="session_id" required class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+        {% for s in sessions %}
+          <option value="{{ s.id }}">{{ s.session_date|date:"d M" }} — {{ s.title }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="grid grid-cols-2 gap-2">
+      <div>
+        <label for="rec-url" class="block font-bold text-highlight mb-1">Video URL</label>
+        <input id="rec-url" type="text" name="video_url" placeholder="Video URL" class="w-full px-3 py-2 rounded-lg border border-line" />
+      </div>
+      <div>
+        <label for="rec-dur" class="block font-bold text-highlight mb-1">Duration (mins)</label>
+        <input id="rec-dur" type="number" name="duration_minutes" value="120" class="w-full px-3 py-2 rounded-lg border border-line" />
+      </div>
+    </div>
+    <div>
+      <label for="rec-file" class="block font-bold text-highlight mb-1">Video File</label>
+      <input id="rec-file" type="file" name="video_file" accept=".mp4,.webm,.mkv" class="w-full text-xs text-body" />
+    </div>
+    <button type="submit" class="btn btn-secondary w-full shadow">Upload Recording</button>
+  </form>
+</div>
+{% endblock %}

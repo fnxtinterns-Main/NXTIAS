@@ -1,0 +1,101 @@
+{% extends "layouts/admin_panel.html" %}
+{% block title %}Manage Courses | Admin Deck{% endblock %}
+
+{% block admin_content %}
+<h1 class="text-2xl font-extrabold text-highlight">Manage Courses</h1>
+
+<div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+  <div class="xl:col-span-5 bg-background rounded-xl border border-line p-6 shadow-sm h-fit">
+    <h2 class="text-base font-extrabold text-highlight mb-4">+ Create New Course</h2>
+    <form method="post" enctype="multipart/form-data" class="space-y-3 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_course" />
+      <div>
+        <label for="adm-c-title" class="block font-bold text-highlight mb-1">Course Title</label>
+        <input id="adm-c-title" type="text" name="title" required placeholder="Course Title" class="w-full px-3 py-2 rounded-lg border border-line" />
+      </div>
+      <div class="grid grid-cols-3 gap-2">
+        <select aria-label="Course Stage" name="stage" class="px-2 py-2 rounded-lg border border-line bg-background"><option>Foundation</option><option>Prelims</option><option>Mains</option><option>Optional</option><option>Interview</option></select>
+        <select aria-label="Course Mode" name="mode" class="px-2 py-2 rounded-lg border border-line bg-background"><option>Online</option><option>Classroom</option></select>
+        <select aria-label="Course Medium" name="medium" class="px-2 py-2 rounded-lg border border-line bg-background"><option>English</option><option>Hindi</option></select>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <input aria-label="Duration" type="text" name="duration" value="6 Months" class="px-3 py-2 rounded-lg border border-line" />
+        <input aria-label="Fee in INR" type="number" name="fee" value="15000" class="px-3 py-2 rounded-lg border border-line" />
+      </div>
+      <div>
+        <label for="adm-c-poster" class="block font-bold text-highlight mb-1">Course Poster (PNG/JPG/WEBP, optional)</label>
+        <input id="adm-c-poster" type="file" name="poster" accept=".png,.jpg,.jpeg,.webp" class="w-full text-xs text-body" />
+      </div>
+      <textarea aria-label="Course description" name="description" rows="2" placeholder="Course description..." class="w-full px-3 py-2 rounded-lg border border-line"></textarea>
+      <label class="flex items-center gap-2"><input type="checkbox" name="is_featured" class="accent-highlight" /> Feature on Home Page</label>
+      <button type="submit" class="btn btn-secondary w-full">Create Course</button>
+    </form>
+  </div>
+
+  <div class="xl:col-span-7 bg-background rounded-xl border border-line p-6 shadow-sm overflow-x-auto h-fit">
+    <h2 class="text-base font-extrabold text-highlight mb-4">All Courses ({{ courses|length }})</h2>
+    <table class="w-full text-left text-xs border-collapse responsive-table">
+      <thead>
+        <tr class="bg-secondary text-on-secondary">
+          <th class="p-3">Course</th>
+          <th class="p-3">Details</th>
+          <th class="p-3">Fee</th>
+          <th class="p-3">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in courses %}
+          <tr class="border-b border-line">
+            <td data-label="Course" class="p-3 font-bold text-highlight">
+              <div class="flex items-center gap-2.5">
+                {% if c.poster %}
+                  <img src="{% url 'public:course_poster' c.slug %}" alt="{{ c.title }}" width="44" height="32" class="h-8 w-11 rounded object-cover border border-line shrink-0" />
+                {% endif %}
+                <div>
+                  {{ c.title }}
+                  {% if c.is_featured %}<span class="ml-1 px-2 py-0.5 rounded-full bg-surface-hover border border-accent text-[10px] font-bold">Featured</span>{% endif %}
+                </div>
+              </div>
+            </td>
+            <td data-label="Details" class="p-3 text-body">
+              {{ c.stage }} • {{ c.mode }} • {{ c.medium }} ({{ c.batches.count }} batches)
+            </td>
+            <td data-label="Fee" class="p-3 font-bold text-highlight">₹{{ c.fee }}</td>
+            <td data-label="Action" class="p-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <details class="relative">
+                  <summary class="cursor-pointer list-none px-3 py-1.5 rounded-lg bg-surface-hover text-highlight border border-line font-bold">Edit</summary>
+                  <form method="post" enctype="multipart/form-data" class="mt-2 p-3 rounded-lg bg-surface-hover border border-line space-y-2 w-56">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="edit_course" />
+                    <input type="hidden" name="course_id" value="{{ c.id }}" />
+                    <input type="text" name="title" value="{{ c.title }}" required class="w-full px-2 py-1 rounded border border-line text-xs" />
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <input type="number" name="fee" value="{{ c.fee }}" class="px-2 py-1 rounded border border-line text-xs" />
+                      <input type="text" name="duration" value="{{ c.duration }}" class="px-2 py-1 rounded border border-line text-xs" />
+                    </div>
+                    <input type="file" name="poster" accept=".png,.jpg,.jpeg,.webp" class="w-full text-[11px]" />
+                    <label class="flex items-center gap-1.5 text-[11px]"><input type="checkbox" name="is_featured" {% if c.is_featured %}checked{% endif %} /> Featured</label>
+                    <button type="submit" class="btn btn-primary text-xs w-full py-1">Save</button>
+                  </form>
+                </details>
+                <form method="post" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="delete_course" />
+                  <input type="hidden" name="course_id" value="{{ c.id }}" />
+                  <button type="submit" class="px-3 py-1.5 rounded-lg bg-error-bg text-error border border-error font-bold hover:opacity-90 transition">
+                    Delete
+                  </button>
+                </form>
+              </div>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4" class="p-4">{% include "components/_empty_state.html" with message="No courses created yet." %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

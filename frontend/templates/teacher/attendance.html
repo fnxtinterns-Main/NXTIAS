@@ -1,0 +1,46 @@
+{% extends "layouts/teacher.html" %}
+{% load static %}
+{% block title %}Mark Attendance | Teacher Deck{% endblock %}
+{% block extra_js %}<script src="{% static 'js/teacher/attendance.js' %}" defer></script>{% endblock %}
+
+{% block teacher_content %}
+<h1 class="text-2xl font-extrabold text-highlight">Mark Student Attendance</h1>
+<div class="bg-background rounded-xl border border-line p-6 shadow-sm max-w-xl">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <p class="text-xs text-body">Record Present/Absent status for your sessions.</p>
+    <div class="flex gap-1.5 text-xs">
+      <button type="button" data-bulk-attendance="Present" class="px-2.5 py-1 rounded border border-line bg-surface-hover font-bold text-highlight">Preset Present</button>
+      <button type="button" data-bulk-attendance="Absent" class="px-2.5 py-1 rounded border border-line bg-surface-hover font-bold text-error">Preset Absent</button>
+    </div>
+  </div>
+  <form method="post" class="space-y-3 text-xs">
+    {% csrf_token %}
+    <div>
+      <label for="att-session" class="block font-bold text-highlight mb-1">Session</label>
+      <select id="att-session" name="session_id" required class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+        {% for s in sessions %}
+          <option value="{{ s.id }}">{{ s.session_date|date:"d M" }} — {{ s.title }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="grid grid-cols-2 gap-2">
+      <div>
+        <label for="att-student" class="block font-bold text-highlight mb-1">Student</label>
+        <select id="att-student" name="user_id" required class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+          {% for stu in students %}
+            <option value="{{ stu.id }}">{{ stu.first_name|default:stu.username }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="att-status" class="block font-bold text-highlight mb-1">Status</label>
+        <select id="att-status" data-attendance-select name="status" class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+          <option value="Present">Present</option>
+          <option value="Absent">Absent</option>
+        </select>
+      </div>
+    </div>
+    <button type="submit" class="btn btn-secondary w-full shadow">Save Attendance</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,218 @@
+{% extends "layouts/student.html" %}
+{% load static %}
+{% block title %}Student Dashboard — My Classes | NXT IAS{% endblock %}
+{% block extra_js %}<script src="{% static 'js/student/charts.js' %}" defer></script>{% endblock %}
+
+{% block student_content %}
+<div>
+  <span class="text-xs font-bold text-highlight uppercase">Student Learning Hub</span>
+  <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">My Classes & Progress</h1>
+</div>
+
+<!-- Progress Rings, Study Streak & Today's Target -->
+<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+  <div class="bg-background rounded-xl border border-line p-4 shadow-sm flex items-center gap-4">
+    <svg viewBox="0 0 36 36" class="w-14 h-14 shrink-0 -rotate-90" aria-hidden="true">
+      <circle cx="18" cy="18" r="15.9155" fill="none" stroke="var(--color-border)" stroke-width="3.5" />
+      <circle cx="18" cy="18" r="15.9155" fill="none" stroke="var(--color-accent)" stroke-width="3.5" stroke-dasharray="{{ attendance_pct }} 100" stroke-linecap="round" />
+    </svg>
+    <div>
+      <div class="text-xs font-semibold text-body">Attendance</div>
+      <div class="text-2xl font-extrabold text-highlight">{{ attendance_pct }}%</div>
+    </div>
+  </div>
+
+  <div class="bg-background rounded-xl border border-line p-4 shadow-sm flex items-center gap-4">
+    <svg viewBox="0 0 36 36" class="w-14 h-14 shrink-0 -rotate-90" aria-hidden="true">
+      <circle cx="18" cy="18" r="15.9155" fill="none" stroke="var(--color-border)" stroke-width="3.5" />
+      <circle cx="18" cy="18" r="15.9155" fill="none" stroke="var(--color-secondary)" stroke-width="3.5" stroke-dasharray="{{ recordings_watched_pct }} 100" stroke-linecap="round" />
+    </svg>
+    <div>
+      <div class="text-xs font-semibold text-body">Recordings Watched</div>
+      <div class="text-2xl font-extrabold text-highlight">{{ recordings_watched_pct }}%</div>
+    </div>
+  </div>
+
+  <div class="bg-background rounded-xl border border-line p-4 shadow-sm flex items-center gap-3.5">
+    <div class="h-12 w-12 rounded-xl bg-surface-hover border border-line flex items-center justify-center text-accent shrink-0">
+      <svg class="w-6 h-6" aria-hidden="true"><use href="#icon-flame"/></svg>
+    </div>
+    <div>
+      <div class="text-xs font-semibold text-body">Study Streak</div>
+      <div class="text-2xl font-extrabold text-highlight">{{ study_streak }} day{{ study_streak|pluralize }}</div>
+    </div>
+  </div>
+
+  <div class="bg-background rounded-xl border border-line p-4 shadow-sm flex items-center gap-3.5">
+    <div class="h-12 w-12 rounded-xl bg-surface-hover border border-line flex items-center justify-center text-highlight shrink-0">
+      <svg class="w-6 h-6 text-accent" aria-hidden="true"><use href="#icon-target"/></svg>
+    </div>
+    <div class="min-w-0">
+      <div class="text-xs font-semibold text-body">Today's Target</div>
+      <div class="text-xs font-bold text-highlight leading-snug mt-0.5">{{ todays_target }}</div>
+    </div>
+  </div>
+</div>
+
+<!-- KPI Cards -->
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+  {% include "components/_stat_card.html" with label="Attendance Rate" value=attendance_pct|stringformat:"s"|add:"%" %}
+  {% include "components/_stat_card.html" with label="Enrolled Batches" value=enrollments.count %}
+  {% include "components/_stat_card.html" with label="Upcoming Live" value=upcoming_sessions.count %}
+  {% include "components/_stat_card.html" with label="Recordings" value=recordings.count %}
+</div>
+
+<!-- Enrolled Batches -->
+<section>
+  <h2 class="text-lg font-extrabold text-highlight mb-3">My Enrolled Batches</h2>
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    {% for enr in enrollments %}
+      <div class="bg-background rounded-xl border border-line p-5 shadow-sm">
+        <div class="flex justify-between items-start gap-2">
+          <div>
+            <span class="text-xs font-bold text-highlight">{{ enr.course.stage }} • {{ enr.batch.mode }}</span>
+            <h3 class="text-base font-bold text-highlight mt-0.5">{{ enr.course.title }}</h3>
+            <p class="text-xs text-body mt-1">Batch: {{ enr.batch.name }} ({{ enr.batch.timing }})</p>
+          </div>
+          <span class="px-2.5 py-0.5 rounded-full bg-success-bg text-success text-xs font-bold">{{ enr.status }}</span>
+        </div>
+      </div>
+    {% empty %}
+      <div class="col-span-2 bg-background rounded-xl border border-line p-8 text-center">
+        <p class="text-sm text-body mb-3">You haven't enrolled in any batch yet.</p>
+        <a href="/courses" class="btn btn-secondary text-xs">Browse Courses →</a>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Upcoming Live Classes & Recording Resume Bar -->
+<section class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+  <div class="xl:col-span-7 bg-background rounded-xl border border-line p-6 shadow-sm space-y-4">
+    <h2 class="text-lg font-extrabold text-highlight">Upcoming Live Classes & Notes</h2>
+    <div class="space-y-3">
+      {% for s in upcoming_sessions %}
+        <div class="p-4 rounded-lg bg-surface-hover border border-line flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-xs font-bold text-highlight">{{ s.session_date|date:"d M Y" }} • {{ s.start_time|time:"h:i A" }}</div>
+            <div class="font-bold text-sm text-highlight">{{ s.title }}</div>
+            <div class="text-xs text-body">{{ s.subject }} • {{ s.faculty.name|default:"Faculty" }}</div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            {% if s.is_live_now and s.live_url %}
+              <a href="/student/classes/{{ s.id }}/join" class="tap-target px-3 rounded bg-error text-white text-xs font-bold animate-pulse">Join Live</a>
+            {% endif %}
+            <a href="/classes/{{ s.id }}/ics" class="tap-target px-3 rounded border border-line bg-background text-xs font-bold text-highlight">+ Calendar</a>
+            <a href="/student/classes/{{ s.id }}/notes" class="tap-target px-3 rounded bg-secondary text-on-secondary text-xs font-bold">Notes PDF</a>
+          </div>
+        </div>
+      {% empty %}
+        <p class="text-xs text-body">No upcoming live sessions scheduled. Check <a href="/classes" class="text-highlight underline">All Classes</a>.</p>
+      {% endfor %}
+    </div>
+
+    <div class="pt-3 border-t border-line">
+      <h3 class="text-sm font-extrabold text-highlight mb-2.5">Resume Recorded Lectures</h3>
+      <div class="space-y-2.5">
+        {% for rec in recordings|slice:":3" %}
+          <div class="p-3 rounded-lg bg-surface-hover border border-line text-xs space-y-1.5">
+            <div class="flex justify-between items-center font-bold text-highlight gap-2">
+              <span class="truncate">{{ rec.session.title }}</span>
+              <div class="flex items-center gap-2 shrink-0">
+                <span>{{ rec.my_progress_percent }}%</span>
+                <a href="/student/recordings/{{ rec.id }}/watch" class="px-2.5 py-1 rounded bg-secondary text-on-secondary text-[11px] font-bold hover:bg-secondary-hover">
+                  {% if rec.my_progress_percent > 0 %}Resume{% else %}Watch{% endif %}
+                </a>
+              </div>
+            </div>
+            <div class="w-full h-2 bg-background rounded-full overflow-hidden border border-line">
+              <div class="h-full bg-accent" style="width: {{ rec.my_progress_percent }}%;"></div>
+            </div>
+          </div>
+        {% empty %}
+          <p class="text-xs text-body">No recorded lectures available yet.</p>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="xl:col-span-5 bg-background rounded-xl border border-line p-6 shadow-sm">
+    <h2 class="text-lg font-extrabold text-highlight mb-4">Recent Attendance</h2>
+    <div class="space-y-2.5 text-xs">
+      {% for att in attendance_records %}
+        <div class="flex items-center justify-between p-3 rounded-lg bg-surface-hover border border-line">
+          <div>
+            <div class="font-bold text-highlight">{{ att.session.title }}</div>
+            <div class="text-body">{{ att.session.session_date|date:"d M Y" }}</div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full font-bold {% if att.status == 'Present' %}bg-success-bg text-success{% else %}bg-error-bg text-error{% endif %}">
+            {{ att.status }}
+          </span>
+        </div>
+      {% empty %}
+        <p class="text-body">Attendance records will appear after your first live class.</p>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<!-- Test Attempts, Payments & Notifications -->
+<section class="grid grid-cols-1 md:grid-cols-3 gap-6">
+  <div class="bg-background rounded-xl border border-line p-5 shadow-sm">
+    <div class="flex justify-between items-center mb-3">
+      <h2 class="font-extrabold text-highlight text-sm">CBT Test History</h2>
+      <a href="/student/tests" class="text-xs font-bold text-highlight underline">Take Test</a>
+    </div>
+    <div class="space-y-2 text-xs">
+      {% for ta in test_attempts %}
+        <a href="/student/tests/attempt/{{ ta.id }}" class="block p-2.5 rounded-lg bg-surface-hover border border-line hover:border-highlight">
+          <div class="font-bold text-highlight">{{ ta.test.title }}</div>
+          <div class="text-body">Score: <strong>{{ ta.score }}</strong> ({{ ta.correct_count }}✓ / {{ ta.wrong_count }}✗)</div>
+        </a>
+      {% empty %}
+        <p class="text-body">No CBT attempts yet.</p>
+      {% endfor %}
+    </div>
+    {% if test_attempts %}
+      <div class="mt-4 pt-3 border-t border-line overflow-x-auto">
+        <div class="text-[11px] font-bold uppercase text-body mb-1">Score Analytics</div>
+        <canvas data-student-chart data-labels="{{ chart_labels_json|escape }}" data-values="{{ chart_values_json|escape }}" width="320" height="140" aria-label="Student CBT score chart" class="max-w-full"></canvas>
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="bg-background rounded-xl border border-line p-5 shadow-sm">
+    <div class="flex justify-between items-center mb-3">
+      <h2 class="font-extrabold text-highlight text-sm">Payment & Invoice History</h2>
+      <a href="/student/invoices" class="text-xs font-bold text-highlight underline">All</a>
+    </div>
+    <div class="space-y-2 text-xs">
+      {% for p in payments %}
+        <div class="p-2.5 rounded-lg bg-surface-hover border border-line flex justify-between items-center">
+          <div>
+            <div class="font-bold text-highlight">{{ p.invoice_number }}</div>
+            <div class="text-body">₹{{ p.amount }} • {{ p.status }}</div>
+          </div>
+          <a href="/student/payments/{{ p.id }}/invoice" class="text-highlight font-bold underline">PDF</a>
+        </div>
+      {% empty %}
+        <p class="text-body">No payments yet.</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="bg-background rounded-xl border border-line p-5 shadow-sm">
+    <h2 class="font-extrabold text-highlight text-sm mb-3">Notifications</h2>
+    <div class="space-y-2 text-xs">
+      {% for n in notifications %}
+        <div class="p-2.5 rounded-lg bg-surface-hover border border-line">
+          <div class="font-bold text-highlight">{{ n.title }}</div>
+          <div class="text-body">{{ n.message }}</div>
+        </div>
+      {% empty %}
+        <p class="text-body">No new notifications.</p>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endblock %}

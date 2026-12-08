@@ -1,0 +1,16 @@
+.git
+.venv
+node_modules
+backups
+logs
+staticfiles
+media
+*.sqlite3
+.env
+.env.*
+!.env.example
+__pycache__
+.pytest_cache
+docs
+*.md
+!README.md

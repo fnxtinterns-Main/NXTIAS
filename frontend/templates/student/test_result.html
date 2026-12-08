@@ -1,0 +1,65 @@
+{% extends "layouts/student.html" %}
+{% load static %}
+{% block title %}Test Result — {{ attempt.test.title }} | NXT IAS{% endblock %}
+{% block extra_js %}<script src="{% static 'js/student/charts.js' %}" defer></script>{% endblock %}
+
+{% block student_content %}
+<div class="bg-secondary text-on-secondary rounded-2xl p-6 sm:p-8 flex flex-wrap items-center justify-between gap-4">
+  <div>
+    <span class="text-xs font-bold text-accent uppercase">CBT Result & Analysis</span>
+    <h1 class="text-2xl font-extrabold mt-1">{{ attempt.test.title }}</h1>
+  </div>
+  <div class="text-right">
+    <div class="text-xs text-on-secondary-muted">Final Score</div>
+    <div class="text-3xl font-extrabold text-accent">{{ attempt.score }}</div>
+  </div>
+</div>
+
+<div class="grid grid-cols-2 sm:grid-cols-3 gap-4 text-center">
+  {% include "components/_stat_card.html" with label="Correct" value=attempt.correct_count %}
+  {% include "components/_stat_card.html" with label="Wrong" value=attempt.wrong_count %}
+  {% include "components/_stat_card.html" with label="Unattempted" value=attempt.unattempted_count %}
+  {% include "components/_stat_card.html" with label="All-India Rank" value=rank_display %}
+  {% include "components/_stat_card.html" with label="Topper Score" value=topper_score %}
+  {% include "components/_stat_card.html" with label="Class Average" value=avg_score %}
+</div>
+
+<div class="bg-background rounded-xl border border-line p-5 shadow-sm">
+  <div class="flex items-center justify-between mb-3">
+    <h2 class="text-base font-extrabold text-highlight">Subject-Wise Accuracy (%)</h2>
+    <span class="text-xs text-body">UPSC Prelims Breakdown</span>
+  </div>
+  <canvas
+    data-student-chart
+    data-unit="%"
+    data-labels="{{ subject_labels_json }}"
+    data-values="{{ subject_values_json }}"
+    width="560"
+    height="190"
+    class="w-full max-w-full h-auto"
+    aria-label="Subject-wise accuracy chart"
+  ></canvas>
+</div>
+
+<div class="space-y-4">
+  {% for ans in answers %}
+    <div class="bg-background rounded-xl border border-line p-5 shadow-sm space-y-2 text-xs">
+      <div class="flex flex-wrap justify-between gap-2">
+        <span class="font-bold text-highlight">Q{{ forloop.counter }} • {{ ans.question.subject }}</span>
+        {% if not ans.selected_option %}
+          <span class="px-2 py-0.5 rounded bg-surface-hover text-body font-bold">Unattempted</span>
+        {% elif ans.is_correct %}
+          <span class="px-2 py-0.5 rounded bg-success-bg text-success font-bold">Correct ({{ ans.selected_option }})</span>
+        {% else %}
+          <span class="px-2 py-0.5 rounded bg-error-bg text-error font-bold">Wrong ({{ ans.selected_option }} | Correct: {{ ans.question.correct_answer }})</span>
+        {% endif %}
+      </div>
+      <p class="text-sm font-semibold text-highlight">{{ ans.question.question }}</p>
+      <div class="bg-surface-hover p-3 rounded-lg border border-line">
+        <strong>AI-Assisted Breakdown:</strong> {{ ans.question.ai_analysis_json.coreConcept }}<br />
+        <strong>Reference:</strong> {{ ans.question.ai_analysis_json.standardReference }}
+      </div>
+    </div>
+  {% endfor %}
+</div>
+{% endblock %}

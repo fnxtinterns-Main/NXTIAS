@@ -1,0 +1,16 @@
+{% extends "layouts/admin_panel.html" %}
+{% block title %}Current Affairs CMS | Admin Deck{% endblock %}
+
+{% block admin_content %}
+<h1 class="text-2xl font-extrabold text-highlight">Current Affairs CMS</h1>
+<section class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-3 max-w-xl">
+  <h2 class="text-base font-extrabold text-highlight">+ Publish Current Affairs Brief</h2>
+  <form method="post" class="space-y-3 text-xs">
+    {% csrf_token %}
+    <input aria-label="Article Headline" type="text" name="title" required placeholder="Article Headline" class="w-full px-3 py-2 rounded-lg border border-line" />
+    <input aria-label="Article Category" type="text" name="category" value="Indian Polity" class="w-full px-3 py-2 rounded-lg border border-line" />
+    <textarea aria-label="Article Summary" name="summary" rows="3" required placeholder="Summary for UPSC Prelims & Mains..." class="w-full px-3 py-2 rounded-lg border border-line"></textarea>
+    <button type="submit" class="btn btn-secondary w-full">Publish Article</button>
+  </form>
+</section>
+{% endblock %}

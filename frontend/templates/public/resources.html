@@ -1,0 +1,36 @@
+{% extends "layouts/public.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Free Resources" %} — UPSC Study Guides | NXT IAS{% endblock %}
+{% block meta_description %}Free NCERT compendiums, Polity & Economy digests, and Mains answer-writing guides for UPSC CSE aspirants.{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+  <div class="border-b border-line pb-5">
+    <span class="text-xs font-bold text-highlight uppercase">Open Academic Repository</span>
+    <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">{% trans "Free Resources" %}</h1>
+    <p class="text-sm text-body mt-1">Standard NCERT compendiums, PYQ trend analyses, and Prelims/Mains strategy guides.</p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+    <article class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-2">
+      <span class="text-xs font-bold text-highlight">POLITY & CONSTITUTION</span>
+      <h2 class="font-bold text-highlight text-lg">Fundamental Rights & Basic Structure Digest</h2>
+      <p class="text-xs text-body">Concise summary of Kesavananda Bharati, Minerva Mills, and Article 368 precedents.</p>
+      <a href="/ai-pilot?subject=Polity" class="inline-block pt-2 text-xs font-bold text-highlight underline">Practice Polity MCQs →</a>
+    </article>
+    <article class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-2">
+      <span class="text-xs font-bold text-highlight">ECONOMY & BUDGET</span>
+      <h2 class="font-bold text-highlight text-lg">RBI Monetary Policy & Fiscal Indicators</h2>
+      <p class="text-xs text-body">Key definitions: WACR, SDF, REER, and Union Budget capital expenditure trends.</p>
+      <a href="/ai-pilot?subject=Economy" class="inline-block pt-2 text-xs font-bold text-highlight underline">Practice Economy MCQs →</a>
+    </article>
+    <article class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-2">
+      <span class="text-xs font-bold text-highlight">MAINS ANSWER WRITING</span>
+      <h2 class="font-bold text-highlight text-lg">PESTLE Framework & Margin Diagram Guide</h2>
+      <p class="text-xs text-body">Structuring 150-word and 250-word GS answers with constitutional citations.</p>
+      <a href="/human-intervention" class="inline-block pt-2 text-xs font-bold text-highlight underline">Try Mains Evaluator →</a>
+    </article>
+  </div>
+</div>
+{% endblock %}

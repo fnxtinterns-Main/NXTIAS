@@ -1,0 +1,150 @@
+{% extends "layouts/teacher.html" %}
+{% block title %}CBT Test Builder | Teacher Deck{% endblock %}
+
+{% block teacher_content %}
+<h1 class="text-2xl font-extrabold text-highlight">Create CBT Mock Test &amp; Add Questions</h1>
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-4 h-fit">
+    <h2 class="text-base font-extrabold text-highlight">1. Create New CBT Test</h2>
+    <form method="post" class="space-y-3 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_test" />
+      <div>
+        <label for="test-title" class="block font-bold text-highlight mb-1">Test Title</label>
+        <input id="test-title" type="text" name="test_title" required placeholder="e.g. Polity Sectional Mock 02" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label for="test-subject" class="block font-bold text-highlight mb-1">Subject</label>
+          <input id="test-subject" type="text" name="subject" required placeholder="e.g. General Studies, Polity, Economy" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+        </div>
+        <div>
+          <label for="test-duration" class="block font-bold text-highlight mb-1">Duration (mins)</label>
+          <input id="test-duration" type="number" name="duration_minutes" value="30" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary w-full">Publish CBT Test</button>
+    </form>
+    <div class="pt-3 border-t border-line text-xs space-y-1.5">
+      <h3 class="font-bold text-highlight">Your Published Tests</h3>
+      {% for t in tests %}
+        <div class="flex justify-between items-center py-1">
+          <span>{{ t.title }} ({{ t.subject }} • {{ t.duration_minutes }}m)</span>
+          <span class="px-2 py-0.5 rounded-full bg-surface-hover border border-line font-bold text-highlight">{{ t.test_questions.count }} Qs</span>
+        </div>
+      {% empty %}
+        <p class="text-body">No tests created yet.</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-4 h-fit">
+    <h2 class="text-base font-extrabold text-highlight">2. Add MCQ Question to Test</h2>
+    {% if tests %}
+      <form method="post" class="space-y-3 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="add_question" />
+        <div>
+          <label for="q-test-id" class="block font-bold text-highlight mb-1">Select Test</label>
+          <select id="q-test-id" name="test_id" required class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+            {% for t in tests %}
+              <option value="{{ t.id }}">{{ t.title }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label for="q-subject" class="block font-bold text-highlight mb-1">Subject</label>
+            <input id="q-subject" type="text" name="q_subject" required placeholder="e.g. Polity, Economy, History" class="w-full px-3 py-2 rounded-lg border border-line" />
+          </div>
+          <div>
+            <label for="q-topic" class="block font-bold text-highlight mb-1">Topic</label>
+            <input id="q-topic" type="text" name="topic" placeholder="e.g. Fundamental Rights" class="w-full px-3 py-2 rounded-lg border border-line" />
+          </div>
+        </div>
+        <div>
+          <label for="q-text" class="block font-bold text-highlight mb-1">Question Text</label>
+          <textarea id="q-text" name="question_text" rows="3" required placeholder="Enter UPSC Prelims style MCQ..." class="w-full px-3 py-2 rounded-lg border border-line"></textarea>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input aria-label="Option A" type="text" name="option_a" required placeholder="Option A" class="px-3 py-2 rounded-lg border border-line" />
+          <input aria-label="Option B" type="text" name="option_b" required placeholder="Option B" class="px-3 py-2 rounded-lg border border-line" />
+          <input aria-label="Option C" type="text" name="option_c" placeholder="Option C" class="px-3 py-2 rounded-lg border border-line" />
+          <input aria-label="Option D" type="text" name="option_d" placeholder="Option D" class="px-3 py-2 rounded-lg border border-line" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label for="q-correct" class="block font-bold text-highlight mb-1">Correct Option</label>
+            <select id="q-correct" name="correct_answer" class="w-full px-3 py-2 rounded-lg border border-line bg-background">
+              <option value="A">A</option>
+              <option value="B">B</option>
+              <option value="C">C</option>
+              <option value="D">D</option>
+            </select>
+          </div>
+          <div>
+            <label for="q-exp" class="block font-bold text-highlight mb-1">Explanation (Optional)</label>
+            <input id="q-exp" type="text" name="explanation" placeholder="Key concept / article..." class="w-full px-3 py-2 rounded-lg border border-line" />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-secondary w-full">Add Question to Test</button>
+      </form>
+    {% else %}
+      <p class="text-xs text-body">Create a CBT test on the left first to add custom MCQ questions.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-4">
+  <div>
+    <h2 class="text-base font-extrabold text-highlight">3. Bulk Question Upload (Pipe Table Format)</h2>
+    <p class="text-xs text-body mt-0.5">Select an existing test or create a new test name, enter the Subject &amp; Topic, and upload a Word (<code>.docx</code>) / <code>.md</code> / <code>.txt</code> file or paste rows. Uploaded questions appear directly in the student CBT test.</p>
+  </div>
+
+  <form method="post" enctype="multipart/form-data" class="space-y-4 text-xs">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="bulk_upload" />
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div>
+        <label for="bulk-test-id" class="block font-bold text-highlight mb-1">Target CBT Test</label>
+        <select id="bulk-test-id" name="test_id" class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+          <option value="__new__">+ Create New Test (type name →)</option>
+          {% for t in tests %}
+            <option value="{{ t.id }}">{{ t.title }} ({{ t.subject }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="bulk-new-title" class="block font-bold text-highlight mb-1">New Test Name (if creating new)</label>
+        <input id="bulk-new-title" type="text" name="new_test_title" placeholder="e.g. Weekly Mock Test 01" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+      </div>
+      <div>
+        <label for="bulk-subject" class="block font-bold text-highlight mb-1">Subject *</label>
+        <input id="bulk-subject" type="text" name="q_subject" required placeholder="e.g. Current Affairs, Economy, Polity" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+      </div>
+      <div>
+        <label for="bulk-topic" class="block font-bold text-highlight mb-1">Topic (Optional)</label>
+        <input id="bulk-topic" type="text" name="topic" placeholder="e.g. Budget, Environment, Science" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+      <div class="md:col-span-3">
+        <label for="bulk-file" class="block font-bold text-highlight mb-1">Upload Word / Text File (.docx, .txt, .md — optional if pasting below)</label>
+        <input id="bulk-file" type="file" name="bulk_file" accept=".docx,.txt,.md" class="w-full text-xs text-body" />
+      </div>
+      <div>
+        <label for="bulk-duration" class="block font-bold text-highlight mb-1">Duration (mins, if new)</label>
+        <input id="bulk-duration" type="number" name="duration_minutes" value="30" min="5" max="300" class="w-full px-3 py-2 rounded-lg border border-line" />
+      </div>
+    </div>
+
+    <div>
+      <label for="bulk-text" class="block font-bold text-highlight mb-1">Or Paste Questions Table</label>
+      <textarea id="bulk-text" name="bulk_text" rows="8" placeholder="| Question | Your question text? | |&#10;| Type | multiple_choice | |&#10;| Option | Option A | correct |&#10;| Option | Option B | incorrect |&#10;| Option | Option C | incorrect |&#10;| Option | Option D | incorrect |&#10;| Solution | Explanation here. | |&#10;| Marks | 1 | |" class="w-full px-3 py-2.5 rounded-lg border border-line font-mono text-xs"></textarea>
+    </div>
+
+    <button type="submit" class="btn btn-primary w-full sm:w-auto">Upload Questions to Test</button>
+  </form>
+</div>
+{% endblock %}

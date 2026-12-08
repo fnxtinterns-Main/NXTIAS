@@ -1,0 +1,56 @@
+{% extends "layouts/admin_panel.html" %}
+{% block title %}User Roles &amp; Approvals | Admin Deck{% endblock %}
+
+{% block admin_content %}
+<h1 class="text-2xl font-extrabold text-highlight">User &amp; Role Management</h1>
+
+<section class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-3 max-w-3xl">
+  <h2 class="text-base font-extrabold text-highlight">Pending Teacher / Admin Approvals ({{ pending_requests|length }})</h2>
+  {% for req in pending_requests %}
+    <div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-surface-hover border border-accent text-xs">
+      <div>
+        <div class="font-bold text-highlight">{{ req.user.first_name|default:req.user.username }} ({{ req.user.username }})</div>
+        <div class="text-body">{{ req.user.email }} • Requested: <strong class="text-highlight uppercase">{{ req.requested_role }}</strong></div>
+      </div>
+      <div class="flex items-center gap-2">
+        <form method="post" class="inline">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="approve_request" />
+          <input type="hidden" name="user_id" value="{{ req.user.id }}" />
+          <button type="submit" class="px-3 py-1.5 rounded-lg bg-success-bg text-success border border-success font-bold">Approve</button>
+        </form>
+        <form method="post" class="inline">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="reject_request" />
+          <input type="hidden" name="user_id" value="{{ req.user.id }}" />
+          <button type="submit" class="px-3 py-1.5 rounded-lg bg-error-bg text-error border border-error font-bold">Reject</button>
+        </form>
+      </div>
+    </div>
+  {% empty %}
+    <p class="text-xs text-body">No pending teacher or admin approval requests.</p>
+  {% endfor %}
+</section>
+
+<section class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-3 max-w-3xl">
+  <h2 class="text-base font-extrabold text-highlight">All Users</h2>
+  <div class="space-y-2 text-xs">
+    {% for u in users_list %}
+      <form method="post" class="flex items-center justify-between gap-2 p-2.5 rounded bg-surface-hover border border-line">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update_role" />
+        <input type="hidden" name="user_id" value="{{ u.id }}" />
+        <span class="font-bold text-highlight">{{ u.username }} <span class="font-normal text-body">({{ u.email }})</span></span>
+        <div class="flex gap-1.5">
+          <select aria-label="Role for {{ u.username }}" name="role" class="px-2 py-1 rounded border border-line bg-background">
+            <option value="student" {% if not u.is_staff and u.profile.role != 'faculty' %}selected{% endif %}>student</option>
+            <option value="faculty" {% if u.profile.role == 'faculty' %}selected{% endif %}>faculty</option>
+            <option value="admin" {% if u.is_staff %}selected{% endif %}>admin</option>
+          </select>
+          <button type="submit" class="px-2.5 py-1 rounded bg-secondary text-on-secondary font-bold">Save</button>
+        </div>
+      </form>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

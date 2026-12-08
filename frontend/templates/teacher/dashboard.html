@@ -1,0 +1,51 @@
+{% extends "layouts/teacher.html" %}
+{% block title %}Teacher Dashboard | NXT IAS{% endblock %}
+
+{% block teacher_content %}
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-line pb-4">
+  <div>
+    <span class="text-xs font-bold text-highlight uppercase tracking-wider">Faculty Control Center</span>
+    <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">NXT IAS Teacher Deck</h1>
+    <p class="text-xs text-body">Manage your assigned classes, recordings, notes, attendance, Mains reviews, doubts, and tests.</p>
+  </div>
+  <a href="{% url 'teacher:go_live' %}" class="tap-target px-4 rounded-lg bg-error text-white text-xs font-bold w-fit">Go Live Now →</a>
+</div>
+
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+  {% include "components/_stat_card.html" with label="Live Classes" value=live_count %}
+  {% include "components/_stat_card.html" with label="Recordings" value=recorded_count %}
+  {% include "components/_stat_card.html" with label="Mains Queue" value=essays|length %}
+  {% include "components/_stat_card.html" with label="Open Doubts" value=open_doubts|length %}
+</div>
+
+<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+  <a href="{% url 'teacher:go_live' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-base">Go Live / End Live</h2>
+    <p class="text-xs text-body mt-1">Start or stop live streams for your scheduled sessions.</p>
+  </a>
+  <a href="{% url 'teacher:recordings' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-base">Upload Recordings</h2>
+    <p class="text-xs text-body mt-1">Attach MP4/WebM files or video URLs to completed classes.</p>
+  </a>
+  <a href="{% url 'teacher:notes' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-base">Upload Lecture Notes</h2>
+    <p class="text-xs text-body mt-1">Publish PDF handouts for enrolled batch students.</p>
+  </a>
+  <a href="{% url 'teacher:attendance' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-base">Mark Attendance</h2>
+    <p class="text-xs text-body mt-1">Record Present/Absent status for your class sessions.</p>
+  </a>
+  <a href="{% url 'teacher:mains_review' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-base">Mains Review Queue</h2>
+    <p class="text-xs text-body mt-1">Evaluate assigned GS/Essay answers and add mentor scores.</p>
+  </a>
+  <a href="{% url 'teacher:doubts' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-base">Student Doubts</h2>
+    <p class="text-xs text-body mt-1">Answer questions from courses you teach.</p>
+  </a>
+  <a href="{% url 'teacher:test_builder' %}" class="bg-background rounded-xl border border-line p-5 shadow-sm hover:border-highlight transition">
+    <h2 class="font-bold text-highlight text-base">CBT Test Builder</h2>
+    <p class="text-xs text-body mt-1">Create and publish timed UPSC Prelims CBT mock tests.</p>
+  </a>
+</section>
+{% endblock %}

@@ -1,0 +1,17 @@
+[Unit]
+Description=NXT IAS Gunicorn Application Server
+After=network.target postgresql.service redis-server.service
+
+[Service]
+User=nxtias
+Group=www-data
+WorkingDirectory=/var/www/nxtias/backend
+EnvironmentFile=/var/www/nxtias/.env
+ExecStart=/var/www/nxtias/.venv/bin/gunicorn nxtias.wsgi:application -c /var/www/nxtias/deploy/gunicorn.conf.py
+Restart=always
+RestartSec=5
+KillSignal=SIGQUIT
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,35 @@
+{% extends "layouts/student.html" %}
+{% block title %}Invoices & Payments | NXT IAS{% endblock %}
+
+{% block student_content %}
+<div>
+  <span class="text-xs font-bold text-highlight uppercase">Billing & GST Tax Invoices</span>
+  <h1 class="text-2xl font-extrabold text-highlight">My Payment History & Invoices</h1>
+</div>
+
+<div class="bg-background rounded-xl border border-line p-6 shadow-sm overflow-x-auto">
+  <table class="w-full text-left text-xs border-collapse responsive-table">
+    <thead>
+      <tr class="bg-secondary text-on-secondary">
+        <th class="p-3">Invoice</th><th class="p-3">Course</th><th class="p-3">Batch</th><th class="p-3">Amount</th><th class="p-3">Status</th><th class="p-3">PDF</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in payments %}
+        <tr class="border-b border-line">
+          <td data-label="Invoice" class="p-3 font-bold text-highlight">{{ p.invoice_number }}</td>
+          <td data-label="Course" class="p-3">{{ p.enrollment.course.title }}</td>
+          <td data-label="Batch" class="p-3">{{ p.enrollment.batch.name }}</td>
+          <td data-label="Amount" class="p-3 font-bold">₹{{ p.amount }}</td>
+          <td data-label="Status" class="p-3">{{ p.status }}</td>
+          <td data-label="PDF" class="p-3">
+            <a href="/student/payments/{{ p.id }}/invoice" class="text-highlight font-bold underline">Download PDF</a>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="p-4">{% include "components/_empty_state.html" with message="No payment invoices found." cta_url="/courses" cta_label="Browse Courses" %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

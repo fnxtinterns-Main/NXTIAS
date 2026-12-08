@@ -1,0 +1,64 @@
+{% extends "layouts/admin_panel.html" %}
+{% block title %}Demo Bookings | Admin Deck{% endblock %}
+
+{% block admin_content %}
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <span class="text-xs font-bold text-highlight uppercase">Admissions CRM</span>
+    <h1 class="text-2xl font-extrabold text-highlight">Demo & Counselling Leads</h1>
+  </div>
+  <div class="flex flex-wrap gap-2 text-xs">
+    <a href="{% url 'manage:demo_bookings' %}" class="px-3 py-1.5 rounded-lg border font-semibold {% if not status_filter %}bg-secondary text-on-secondary border-secondary{% else %}bg-background text-highlight border-line{% endif %}">All</a>
+    <a href="?status=New" class="px-3 py-1.5 rounded-lg border font-semibold {% if status_filter == 'New' %}bg-secondary text-on-secondary border-secondary{% else %}bg-background text-highlight border-line{% endif %}">New</a>
+    <a href="?status=Called" class="px-3 py-1.5 rounded-lg border font-semibold {% if status_filter == 'Called' %}bg-secondary text-on-secondary border-secondary{% else %}bg-background text-highlight border-line{% endif %}">Called</a>
+    <a href="?status=Enrolled" class="px-3 py-1.5 rounded-lg border font-semibold {% if status_filter == 'Enrolled' %}bg-secondary text-on-secondary border-secondary{% else %}bg-background text-highlight border-line{% endif %}">Enrolled</a>
+  </div>
+</div>
+
+<div class="bg-background rounded-xl border border-line p-6 shadow-sm overflow-x-auto">
+  <table class="w-full text-left text-xs border-collapse responsive-table">
+    <thead>
+      <tr class="bg-secondary text-on-secondary">
+        <th class="p-3">Name</th>
+        <th class="p-3">Phone</th>
+        <th class="p-3">Course</th>
+        <th class="p-3">Mode</th>
+        <th class="p-3">Status</th>
+        <th class="p-3">Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for b in bookings %}
+        <tr class="border-b border-line">
+          <td data-label="Name" class="p-3 font-bold text-highlight">
+            {{ b.full_name }}
+            {% if b.email %}<div class="text-[11px] font-normal text-body">{{ b.email }}</div>{% endif %}
+          </td>
+          <td data-label="Phone" class="p-3 font-semibold">{{ b.phone }}</td>
+          <td data-label="Course" class="p-3">{{ b.course.title|default:"General Counselling" }}</td>
+          <td data-label="Mode" class="p-3">{{ b.preferred_mode }}</td>
+          <td data-label="Status" class="p-3">
+            <span class="px-2 py-0.5 rounded-full font-bold {% if b.status == 'Enrolled' %}bg-success-bg text-success{% elif b.status == 'Called' %}bg-surface-hover text-highlight border border-accent{% else %}bg-surface-hover text-highlight{% endif %}">
+              {{ b.status }}
+            </span>
+          </td>
+          <td data-label="Action" class="p-3">
+            <form method="post" class="flex items-center gap-2">
+              {% csrf_token %}
+              <input type="hidden" name="booking_id" value="{{ b.id }}" />
+              <select name="status" aria-label="Status for {{ b.full_name }}" class="px-2 py-1 rounded border border-line bg-background text-xs">
+                <option value="New" {% if b.status == "New" %}selected{% endif %}>New</option>
+                <option value="Called" {% if b.status == "Called" %}selected{% endif %}>Called</option>
+                <option value="Enrolled" {% if b.status == "Enrolled" %}selected{% endif %}>Enrolled</option>
+              </select>
+              <button type="submit" class="btn btn-primary text-xs px-3 py-1">Save</button>
+            </form>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="p-4">{% include "components/_empty_state.html" with message="No demo bookings yet." %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

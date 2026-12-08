@@ -1,0 +1,156 @@
+{% extends "layouts/public.html" %}
+{% load i18n %}
+
+{% block title %}{{ course.title }} | NXT IAS Academy{% endblock %}
+{% block meta_description %}{{ course.description|truncatewords:25 }}{% endblock %}
+{% block og_title %}{{ course.title }} — NXT IAS{% endblock %}
+
+{% block extra_head %}
+<script type="application/ld+json">{{ schema_json|safe }}</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {"@type": "ListItem", "position": 1, "name": "Home", "item": "{{ request.scheme }}://{{ request.get_host }}/"},
+    {"@type": "ListItem", "position": 2, "name": "Courses", "item": "{{ request.scheme }}://{{ request.get_host }}/courses/"},
+    {"@type": "ListItem", "position": 3, "name": "{{ course.title|escapejs }}", "item": "{{ request.build_absolute_uri }}"}
+  ]
+}
+</script>
+{% endblock %}
+
+{% block content %}
+<section class="bg-secondary text-on-secondary border-b border-on-secondary-divider">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+    <nav aria-label="Breadcrumb" class="text-xs text-on-secondary-muted mb-3">
+      <a href="/" class="hover:text-on-secondary">{% trans "Home" %}</a> / <a href="/courses" class="hover:text-on-secondary">{% trans "Courses" %}</a> / <span class="text-accent">{{ course.title }}</span>
+    </nav>
+    <div class="flex flex-wrap gap-2 mb-3">
+      <span class="px-3 py-1 rounded-full bg-accent text-highlight text-xs font-bold">{{ course.stage }}</span>
+      <span class="px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs">{{ course.mode }} • {{ course.medium }}</span>
+      <span class="px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs">{{ course.duration }}</span>
+    </div>
+    <h1 class="text-2xl sm:text-4xl font-extrabold mb-3">{{ course.title }}</h1>
+    <p class="text-on-secondary-muted max-w-3xl text-sm sm:text-base">{{ course.description }}</p>
+    {% if course.poster %}
+      <div class="mt-6 max-w-3xl">
+        <img src="{% url 'public:course_poster' course.slug %}" alt="{{ course.title }}" class="w-full h-auto max-h-[520px] object-contain rounded-xl border border-on-secondary-divider bg-secondary-hover shadow-lg" />
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 pb-24">
+  <div class="lg:col-span-8 space-y-8">
+    <!-- Syllabus Accordion -->
+    <section class="bg-background rounded-xl border border-line p-6 shadow-sm">
+      <h2 class="text-xl font-extrabold text-highlight mb-4">{% trans "Course Syllabus" %}</h2>
+      <div class="space-y-3">
+        {% for module in course.syllabus_json %}
+          <div class="border border-line rounded-lg bg-surface-hover overflow-hidden">
+            <button type="button" data-accordion-btn aria-expanded="{% if forloop.first %}true{% else %}false{% endif %}" aria-controls="syl-{{ forloop.counter }}" class="w-full p-4 font-bold text-highlight text-sm flex justify-between items-center text-left">
+              <span>{{ module.module }}</span>
+              <span class="text-xs text-highlight">+ / −</span>
+            </button>
+            <div id="syl-{{ forloop.counter }}" class="{% if not forloop.first %}hidden{% endif %} px-4 pb-4">
+              <ul class="list-disc list-inside text-xs text-body space-y-1">
+                {% for topic in module.topics %}
+                  <li>{{ topic }}</li>
+                {% endfor %}
+              </ul>
+            </div>
+          </div>
+        {% empty %}
+          <p class="text-xs text-body">Detailed module syllabus will be shared during orientation.</p>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- Batch Table (stacked cards on mobile) -->
+    <section class="bg-background rounded-xl border border-line p-6 shadow-sm">
+      <h2 class="text-xl font-extrabold text-highlight mb-4">{% trans "Upcoming Batches" %}</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs border-collapse responsive-table">
+          <thead>
+            <tr class="bg-secondary text-on-secondary">
+              <th class="p-3">Batch Name</th><th class="p-3">Start Date</th><th class="p-3">Timing</th><th class="p-3">Mode</th><th class="p-3">Seats</th><th class="p-3">Enroll</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for batch in batches %}
+              <tr class="border-b border-line hover:bg-surface-hover transition">
+                <td data-label="Batch" class="p-3 font-bold text-highlight">
+                  <a href="/courses/{{ course.slug }}/enroll?batch_id={{ batch.id }}" class="hover:underline">{{ batch.name }}</a>
+                </td>
+                <td data-label="Start Date" class="p-3">{{ batch.start_date|date:"d M Y" }}</td>
+                <td data-label="Timing" class="p-3">{{ batch.timing }}</td>
+                <td data-label="Mode" class="p-3">{{ batch.mode }}</td>
+                <td data-label="Seats" class="p-3">{{ batch.seats_filled }} / {{ batch.seats_total }}</td>
+                <td data-label="Enroll" class="p-3">
+                  <a href="/courses/{{ course.slug }}/enroll?batch_id={{ batch.id }}" class="btn btn-primary text-xs px-3 py-1.5">
+                    {% trans "Enroll & Pay" %}
+                  </a>
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="6" class="p-4 text-center text-body">New batch dates announcing soon.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Faculty Cards -->
+    <section class="bg-background rounded-xl border border-line p-6 shadow-sm">
+      <h2 class="text-xl font-extrabold text-highlight mb-4">{% trans "Faculty & Mentors" %}</h2>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% for fac in faculty_list %}
+          {% include "components/_faculty_card.html" with mentor=fac %}
+        {% empty %}
+          <div class="col-span-2">{% include "components/_empty_state.html" with message="Faculty allocation updating soon." %}</div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- Course FAQ -->
+    <section class="bg-background rounded-xl border border-line p-6 shadow-sm">
+      <h2 class="text-xl font-extrabold text-highlight mb-4">{% trans "Frequently Asked Questions" %}</h2>
+      <div class="space-y-2.5 text-xs">
+        <div class="p-3.5 rounded-lg bg-surface-hover border border-line">
+          <p class="font-bold text-highlight mb-1">Are recordings included if I miss a live class?</p>
+          <p class="text-body">Yes, HD recordings and downloadable PDF lecture notes are available in your Student Portal.</p>
+        </div>
+        <div class="p-3.5 rounded-lg bg-surface-hover border border-line">
+          <p class="font-bold text-highlight mb-1">Is GST included in the displayed fee?</p>
+          <p class="text-body">Yes, 18% GST is included and a GST Tax Invoice PDF is generated immediately upon enrollment.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Fee & EMI Sidebar -->
+  <aside class="lg:col-span-4 space-y-6">
+    <div class="bg-background rounded-2xl border border-line p-6 shadow-md sticky top-20 space-y-4">
+      <div class="text-xs font-bold uppercase text-highlight">{% trans "Fee & EMI Options" %}</div>
+      <div class="text-3xl font-extrabold text-highlight">₹{{ course.fee }} <span class="text-xs font-normal text-body">(Incl. 18% GST)</span></div>
+      <p class="text-xs text-body">No-cost EMI available from ₹{% widthratio course.fee 6 1 %}/month (6-month plan). Apply coupon <code class="font-mono font-bold text-highlight">IAS2026</code> at checkout.</p>
+      <a href="/courses/{{ course.slug }}/enroll" class="btn btn-primary w-full text-sm shadow">
+        {% trans "Enroll Now" %} →
+      </a>
+      <a href="/contact" class="btn btn-outline w-full text-xs">
+        {% trans "Book Free Demo" %}
+      </a>
+    </div>
+  </aside>
+</div>
+
+<!-- Sticky Mobile Enroll Bar -->
+<div class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-secondary border-t border-on-secondary-divider px-4 py-2.5 flex items-center justify-between gap-3">
+  <div>
+    <div class="text-xs text-on-secondary-muted">Course Fee</div>
+    <div class="text-base font-extrabold text-on-secondary">₹{{ course.fee }}</div>
+  </div>
+  <a href="/courses/{{ course.slug }}/enroll" class="btn btn-primary text-xs">{% trans "Enroll Now" %}</a>
+</div>
+{% endblock %}

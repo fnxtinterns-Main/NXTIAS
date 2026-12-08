@@ -1,0 +1,82 @@
+{% extends "layouts/public.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Contact & Counselling" %} | NXT IAS{% endblock %}
+{% block meta_description %}{% trans "Book a free UPSC CSE academic counselling session or demo class with NXT IAS mentors in New Delhi or online." %}{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 md:grid-cols-12 gap-8">
+  <div id="demo-booking" class="md:col-span-7 bg-background rounded-xl border border-line p-6 shadow-sm">
+    <h1 class="text-2xl font-extrabold text-highlight mb-1">{% trans "Book Free Academic Counselling / Demo" %}</h1>
+    <p class="text-xs text-body mb-5">{% trans "Speak with our UPSC mentors for batch selection, optional guidance, or scholarship details." %}</p>
+
+    <form method="post" class="space-y-4 text-sm">
+      {% csrf_token %}
+      <!-- Honeypot field against automated spam -->
+      <div class="hidden" aria-hidden="true">
+        <label for="contact-website">Website</label>
+        <input id="contact-website" type="text" name="website" tabindex="-1" autocomplete="off" />
+      </div>
+      <div>
+        <label for="contact-name" class="block text-xs font-bold text-highlight mb-1">{% trans "Full Name" %}</label>
+        <input id="contact-name" type="text" name="full_name" required class="w-full px-3 py-2.5 rounded-lg border border-line" />
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="contact-phone" class="block text-xs font-bold text-highlight mb-1">{% trans "Mobile (+91)" %}</label>
+          <input id="contact-phone" type="tel" name="phone" required class="w-full px-3 py-2.5 rounded-lg border border-line" />
+        </div>
+        <div>
+          <label for="contact-email" class="block text-xs font-bold text-highlight mb-1">{% trans "Email (Optional)" %}</label>
+          <input id="contact-email" type="email" name="email" class="w-full px-3 py-2.5 rounded-lg border border-line" />
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="contact-course" class="block text-xs font-bold text-highlight mb-1">{% trans "Target Course" %}</label>
+          <select id="contact-course" name="course_id" class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+            <option value="">{% trans "General UPSC Counselling" %}</option>
+            {% for c in courses %}
+              <option value="{{ c.id }}">{{ c.title }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="contact-mode" class="block text-xs font-bold text-highlight mb-1">{% trans "Preferred Mode" %}</label>
+          <select id="contact-mode" name="preferred_mode" class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+            <option value="Online">{% trans "Online Live" %}</option>
+            <option value="Classroom (ORN)">{% trans "Classroom (Old Rajinder Nagar)" %}</option>
+            <option value="Classroom (MN)">{% trans "Classroom (Mukherjee Nagar)" %}</option>
+          </select>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary w-full gap-2">
+        <svg class="w-4 h-4" aria-hidden="true"><use href="#icon-calendar"/></svg>
+        <span>{% trans "Book Free Demo" %}</span>
+      </button>
+    </form>
+  </div>
+
+  <aside class="md:col-span-5 space-y-4">
+    <div class="bg-background rounded-xl border border-line p-6 shadow-sm text-xs space-y-3">
+      <h2 class="font-bold text-highlight text-base">{% trans "Our Study Centres" %}</h2>
+      <div class="space-y-2 text-body">
+        <p><strong class="text-highlight">Ranchi:</strong> 505A, 5th Floor, Mahabir Tower, Main Road</p>
+        <p><strong class="text-highlight">Patna:</strong> 3rd Floor, Krishna Building, S P Verma Road</p>
+      </div>
+      <p class="text-highlight font-semibold flex items-center gap-2 pt-1">
+        <svg class="w-4 h-4 text-accent" aria-hidden="true"><use href="#icon-phone"/></svg>
+        <a href="tel:{{ company.phone|cut:' ' }}" class="hover:underline">Appointment: {{ company.phone }}</a>
+      </p>
+      <p class="text-highlight font-semibold flex items-center gap-2">
+        <svg class="w-4 h-4 text-accent" aria-hidden="true"><use href="#icon-mail"/></svg>
+        <span>admissions@nxtias.in</span>
+      </p>
+      <p class="text-highlight font-semibold flex items-center gap-2">
+        <svg class="w-4 h-4 text-accent" aria-hidden="true"><use href="#icon-shield-check"/></svg>
+        <span>grievance@nxtias.in</span>
+      </p>
+    </div>
+  </aside>
+</div>
+{% endblock %}

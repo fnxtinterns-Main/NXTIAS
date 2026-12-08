@@ -1,0 +1,8 @@
+-r base.txt
+gunicorn==23.0.0
+psycopg[binary]==3.2.6
+dj-database-url==3.1.2
+sentry-sdk==3.0.2
+django-redis==7.0.0
+django-storages[s3]==1.14.6
+boto3==1.37.0
