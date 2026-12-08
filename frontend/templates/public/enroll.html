@@ -105,10 +105,11 @@
         <h2 class="font-bold text-highlight text-base">Order Summary</h2>
         <div class="text-xs text-body">{{ course.title }} ({{ course.mode }} • {{ course.medium }})</div>
         <div class="border-t border-line pt-3 space-y-2 text-xs">
-          <div class="flex justify-between"><span>Course Fee (Incl. GST)</span><span>₹{{ course.fee }}</span></div>
+          <div class="flex justify-between"><span>Course Fee (+ 18% GST)</span><span>₹{{ course.fee }}</span></div>
           {% if discount_amount %}
             <div class="flex justify-between text-success font-semibold"><span>Coupon ({{ applied_coupon }})</span><span>−₹{{ discount_amount }}</span></div>
           {% endif %}
+          <div class="flex justify-between text-body"><span>GST (18%)</span><span>+₹{{ gst_amount }}</span></div>
           <div class="flex justify-between font-extrabold text-base text-highlight border-t border-line pt-2">
             <span>Total Payable</span><span>₹{{ final_amount }}</span>
           </div>

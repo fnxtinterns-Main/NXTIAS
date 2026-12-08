@@ -16,6 +16,13 @@ from academy.shared.payments import finalize_paid_enrollment, verify_razorpay_si
 from academy.shared.services import calculate_coupon_discount
 
 
+def _compute_checkout_totals(course_fee: int, discount_amount: int) -> tuple[int, int, int]:
+    """Return (subtotal_after_discount, gst_18_pct, total_payable) for +18% GST pricing."""
+    subtotal = max(1, course_fee - discount_amount) if course_fee > 0 else 0
+    gst_amount = round(subtotal * 0.18) if subtotal > 0 else 0
+    return subtotal, gst_amount, subtotal + gst_amount
+
+
 @login_required(login_url="/login")
 @require_POST
 def create_razorpay_order(request, slug: str):
@@ -34,7 +41,8 @@ def create_razorpay_order(request, slug: str):
         return JsonResponse({"error": "This batch is full."}, status=400)
 
     discount_amount, applied_coupon, _ = calculate_coupon_discount(course.fee, coupon_code, user=request.user)
-    final_amount = max(1, course.fee - discount_amount)
+    _, _, final_amount = _compute_checkout_totals(course.fee, discount_amount)
+    final_amount = max(1, final_amount)
 
     key_id = getattr(settings, "RAZORPAY_KEY_ID", "")
     key_secret = getattr(settings, "RAZORPAY_KEY_SECRET", "")
@@ -123,7 +131,7 @@ def course_enroll(request, slug: str):
     raw_batch_id = request.GET.get("batch_id", "").strip()
     selected_batch_id = int(raw_batch_id) if raw_batch_id.isdigit() else None
     discount_amount, applied_coupon, coupon_msg = calculate_coupon_discount(course.fee, coupon_code, user=request.user)
-    final_amount = max(1, course.fee - discount_amount) if course.fee > 0 else 0
+    _, gst_amount, final_amount = _compute_checkout_totals(course.fee, discount_amount)
 
     base_ctx = {
         **ctx,
@@ -133,6 +141,7 @@ def course_enroll(request, slug: str):
         "discount_amount": discount_amount,
         "applied_coupon": applied_coupon,
         "coupon_msg": coupon_msg,
+        "gst_amount": gst_amount,
         "final_amount": final_amount,
         "razorpay_key_id": getattr(settings, "RAZORPAY_KEY_ID", ""),
     }

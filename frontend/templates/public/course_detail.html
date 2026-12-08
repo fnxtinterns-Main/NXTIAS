@@ -122,8 +122,8 @@
           <p class="text-body">Yes, HD recordings and downloadable PDF lecture notes are available in your Student Portal.</p>
         </div>
         <div class="p-3.5 rounded-lg bg-surface-hover border border-line">
-          <p class="font-bold text-highlight mb-1">Is GST included in the displayed fee?</p>
-          <p class="text-body">Yes, 18% GST is included and a GST Tax Invoice PDF is generated immediately upon enrollment.</p>
+          <p class="font-bold text-highlight mb-1">Is GST added to the displayed fee?</p>
+          <p class="text-body">Yes, 18% GST is added at checkout, and a GST Tax Invoice PDF is generated immediately upon enrollment.</p>
         </div>
       </div>
     </section>
@@ -133,7 +133,7 @@
   <aside class="lg:col-span-4 space-y-6">
     <div class="bg-background rounded-2xl border border-line p-6 shadow-md sticky top-20 space-y-4">
       <div class="text-xs font-bold uppercase text-highlight">{% trans "Fee & EMI Options" %}</div>
-      <div class="text-3xl font-extrabold text-highlight">₹{{ course.fee }} <span class="text-xs font-normal text-body">(Incl. 18% GST)</span></div>
+      <div class="text-3xl font-extrabold text-highlight">₹{{ course.fee }} <span class="text-xs font-normal text-body">(+ 18% GST)</span></div>
       <p class="text-xs text-body">No-cost EMI available from ₹{% widthratio course.fee 6 1 %}/month (6-month plan). Apply coupon <code class="font-mono font-bold text-highlight">IAS2026</code> at checkout.</p>
       <a href="/courses/{{ course.slug }}/enroll" class="btn btn-primary w-full text-sm shadow">
         {% trans "Enroll Now" %} →
