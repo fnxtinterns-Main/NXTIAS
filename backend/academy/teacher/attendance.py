@@ -6,7 +6,7 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
-from academy.models import Attendance, ClassSession
+from academy.models import Attendance, ClassSession, Enrollment
 from academy.shared.common import base_context, get_teacher_faculty
 from academy.shared.permissions import teacher_required
 
@@ -21,6 +21,8 @@ def mark_attendance(request):
         if not fac or session.faculty_id != fac.id:
             return HttpResponseForbidden("You can only mark attendance for your own sessions.")
         student = get_object_or_404(User, id=request.POST.get("user_id"))
+        if not Enrollment.objects.filter(user=student, batch=session.batch, status="Active").exists():
+            return HttpResponseForbidden("Student is not actively enrolled in this batch.")
         status = (request.POST.get("status", "Present") or "").strip()
         if status not in {"Present", "Absent"}:
             messages.error(request, "Attendance status must be Present or Absent.")

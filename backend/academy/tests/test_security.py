@@ -247,3 +247,42 @@ def test_login_ignores_cross_role_next_param():
         res = c.post("/login?next=/manage/dashboard/", {"action": "demo_teacher"})
         assert res.status_code == 302
         assert res.url == "/teacher/dashboard"
+
+
+def test_security_audit_profile_email_attendance_and_post_logout():
+    from academy.models import ClassSession, Faculty, UserProfile
+
+    stu = User.objects.get(username="aarav_ias")
+    other = User.objects.create_user(username="other_email_u", email="taken@nxtias.in", password="Password123!")
+    profile, _ = UserProfile.objects.get_or_create(user=stu, defaults={"role": "student"})
+    profile.email_verified = True
+    profile.save(update_fields=["email_verified"])
+
+    c = Client()
+    c.force_login(stu)
+    # Duplicate email rejected
+    c.post("/student/profile", {"full_name": "Aarav", "email": other.email})
+    stu.refresh_from_db()
+    assert stu.email != "taken@nxtias.in"
+
+    # Changing email resets email_verified=False
+    c.post("/student/profile", {"full_name": "Aarav", "email": "new_aarav@nxtias.in"})
+    stu.refresh_from_db()
+    profile.refresh_from_db()
+    assert stu.email == "new_aarav@nxtias.in"
+    assert profile.email_verified is False
+
+    # GET /logout rejected (CSRF protection)
+    assert c.get("/logout").status_code == 405
+    assert c.post("/logout").status_code == 302
+
+    # Teacher cannot mark attendance for unenrolled student
+    faculty_group, _ = Group.objects.get_or_create(name="Faculty")
+    teacher = User.objects.get(username="faculty_ramanathan")
+    teacher.groups.add(faculty_group)
+    fac = Faculty.objects.filter(user=teacher).first()
+    sess = ClassSession.objects.filter(faculty=fac).first()
+    if sess:
+        tc = Client()
+        tc.force_login(teacher)
+        assert tc.post("/teacher/attendance", {"session_id": sess.id, "user_id": other.id, "status": "Present"}).status_code == 403

@@ -60,7 +60,10 @@
         <a href="{% if user_role == 'admin' %}{% url 'manage:dashboard' %}{% elif user_role == 'teacher' %}{% url 'teacher:dashboard' %}{% else %}{% url 'student:dashboard' %}{% endif %}" class="btn btn-primary text-xs whitespace-nowrap px-3 py-2">
           My Deck
         </a>
-        <a href="{% url 'public:logout' %}" class="hidden sm:inline-flex items-center justify-center min-h-[44px] px-3 rounded-md border border-on-secondary-divider text-xs text-on-secondary hover:bg-secondary-hover transition whitespace-nowrap">{% trans "Logout" %}</a>
+        <form method="post" action="{% url 'public:logout' %}" class="hidden sm:inline-flex">
+          {% csrf_token %}
+          <button type="submit" class="inline-flex items-center justify-center min-h-[44px] px-3 rounded-md border border-on-secondary-divider text-xs text-on-secondary hover:bg-secondary-hover transition whitespace-nowrap">{% trans "Logout" %}</button>
+        </form>
       {% else %}
         <a href="{% url 'public:login' %}" class="btn btn-primary text-xs shadow-sm whitespace-nowrap">
           {% trans "Login" %}
@@ -84,7 +87,10 @@
     <a href="{% url 'public:about_us' %}" class="block py-2.5 px-3 rounded-lg text-on-secondary-muted hover:bg-secondary">{% trans "About Us" %}</a>
     <a href="{% url 'public:contact_us' %}" class="block py-2.5 px-3 rounded-lg text-on-secondary-muted hover:bg-secondary">{% trans "Contact & Counselling" %}</a>
     {% if user.is_authenticated %}
-      <a href="{% url 'public:logout' %}" class="block py-2.5 px-3 rounded-lg text-accent font-bold hover:bg-secondary">{% trans "Logout" %}</a>
+      <form method="post" action="{% url 'public:logout' %}">
+        {% csrf_token %}
+        <button type="submit" class="w-full text-left block py-2.5 px-3 rounded-lg text-accent font-bold hover:bg-secondary">{% trans "Logout" %}</button>
+      </form>
     {% endif %}
   </div>
 </header>

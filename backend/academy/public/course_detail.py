@@ -27,7 +27,7 @@ def course_detail(request, slug: str):
                 "sameAs": "https://nxtias.in",
             },
         }
-    )
+    ).replace("</", "<\\/")
 
     ctx.update(
         {

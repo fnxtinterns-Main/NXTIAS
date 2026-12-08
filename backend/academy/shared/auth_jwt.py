@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 import os
+import secrets
 import sys
 from typing import Iterable, Optional
 
@@ -16,13 +17,16 @@ ACCESS_TOKEN_MINUTES = int(os.environ.get("JWT_ACCESS_MINUTES", "30"))
 REFRESH_TOKEN_DAYS = int(os.environ.get("JWT_REFRESH_DAYS", "7"))
 
 
+_DEV_FALLBACK_JWT_SECRET = secrets.token_urlsafe(32)
+
+
 def get_jwt_secret() -> str:
     """Fetch JWT signing secret from environment; enforce in production."""
     secret = os.environ.get("JWT_SECRET_KEY", "").strip() or getattr(settings, "JWT_SECRET_KEY", "").strip()
     if secret:
         return secret
     if getattr(settings, "DEBUG", False) or "pytest" in sys.modules:
-        return "nxtias-dev-only-jwt-secret-key-min-32-bytes"
+        return _DEV_FALLBACK_JWT_SECRET
     raise RuntimeError("JWT_SECRET_KEY environment variable is required in production.")
 
 

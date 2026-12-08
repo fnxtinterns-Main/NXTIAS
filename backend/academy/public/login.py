@@ -10,6 +10,7 @@ from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from academy.models import Notification, UserProfile
 from academy.shared.auth_jwt import (
@@ -225,6 +226,7 @@ def verify_email_view(request, token: str):
     return redirect("student:dashboard" if request.user.is_authenticated else "public:login")
 
 
+@require_POST
 def logout_view(request):
     logout(request)
     resp = redirect("/")
