@@ -55,6 +55,20 @@ def admin_dashboard(request):
     stage_stats = list(Course.objects.values("stage").annotate(cnt=Count("id")).order_by("stage"))
     chart_labels_json = json.dumps([s["stage"] for s in stage_stats] or ["Foundation"])
     chart_values_json = json.dumps([s["cnt"] for s in stage_stats] or [0])
+    referral_stats = list(
+        Payment.objects.filter(status="Paid")
+        .exclude(referral_code="")
+        .values("referral_code")
+        .annotate(admissions=Count("id"), revenue=Sum("amount"))
+        .order_by("-revenue")[:8]
+    )
+    coupon_stats = list(
+        Payment.objects.filter(status="Paid")
+        .exclude(coupon_code="")
+        .values("coupon_code")
+        .annotate(admissions=Count("id"), revenue=Sum("amount"))
+        .order_by("-revenue")[:8]
+    )
 
     ctx.update(
         {
@@ -66,6 +80,8 @@ def admin_dashboard(request):
             "conversion_rate": conversion_rate,
             "chart_labels_json": chart_labels_json,
             "chart_values_json": chart_values_json,
+            "referral_stats": referral_stats,
+            "coupon_stats": coupon_stats,
             "total_cbt": CBTSubmission.objects.count(),
             "courses": Course.objects.prefetch_related("batches").all(),
             "batches": Batch.objects.select_related("course").all(),

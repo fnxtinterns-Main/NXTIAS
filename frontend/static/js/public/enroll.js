@@ -19,7 +19,7 @@
 
     const rzpKey = rzpForm.getAttribute("data-razorpay-key") || "";
     if (!rzpKey || typeof window.Razorpay === "undefined") {
-      showToast("Razorpay payment gateway is currently unavailable. Please configure keys or retry.");
+      showToast("Online payment is temporarily unavailable. Please try again shortly or contact our counselling desk.");
       return;
     }
 
@@ -67,8 +67,8 @@
         theme: {
           color:
             getComputedStyle(document.documentElement)
-              .getPropertyValue("--color-highlight")
-              .trim() || "#142B4A",
+              .getPropertyValue("--color-crimson")
+              .trim() || "#8B1E1E",
         },
       });
       rzp.open();

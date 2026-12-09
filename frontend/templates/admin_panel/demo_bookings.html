@@ -43,16 +43,21 @@
             </span>
           </td>
           <td data-label="Action" class="p-3">
-            <form method="post" class="flex items-center gap-2">
-              {% csrf_token %}
-              <input type="hidden" name="booking_id" value="{{ b.id }}" />
-              <select name="status" aria-label="Status for {{ b.full_name }}" class="px-2 py-1 rounded border border-line bg-background text-xs">
-                <option value="New" {% if b.status == "New" %}selected{% endif %}>New</option>
-                <option value="Called" {% if b.status == "Called" %}selected{% endif %}>Called</option>
-                <option value="Enrolled" {% if b.status == "Enrolled" %}selected{% endif %}>Enrolled</option>
-              </select>
-              <button type="submit" class="btn btn-primary text-xs px-3 py-1">Save</button>
-            </form>
+            <div class="flex flex-wrap items-center gap-2">
+              <form method="post" class="flex items-center gap-2">
+                {% csrf_token %}
+                <input type="hidden" name="booking_id" value="{{ b.id }}" />
+                <select name="status" aria-label="Status for {{ b.full_name }}" class="px-2 py-1 rounded border border-line bg-background text-xs">
+                  <option value="New" {% if b.status == "New" %}selected{% endif %}>New</option>
+                  <option value="Called" {% if b.status == "Called" %}selected{% endif %}>Called</option>
+                  <option value="Enrolled" {% if b.status == "Enrolled" %}selected{% endif %}>Enrolled</option>
+                </select>
+                <button type="submit" class="btn btn-primary text-xs px-3 py-1">Save</button>
+              </form>
+              {% if b.whatsapp_url %}
+                <a href="{{ b.whatsapp_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline text-xs px-2.5 py-1 whitespace-nowrap">WhatsApp ↗</a>
+              {% endif %}
+            </div>
           </td>
         </tr>
       {% empty %}

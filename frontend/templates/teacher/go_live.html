@@ -20,7 +20,7 @@
           <form method="post" action="{% url 'teacher:end_live' %}">
             {% csrf_token %}
             <input type="hidden" name="session_id" value="{{ ls.id }}" />
-            <button type="submit" class="tap-target px-3 rounded bg-error hover:bg-secondary text-white text-xs font-bold">End Live</button>
+            <button type="submit" class="tap-target px-3 rounded bg-crimson hover:bg-crimson-hover text-on-secondary text-xs font-bold">End Live</button>
           </form>
         </div>
       {% endfor %}
@@ -46,7 +46,7 @@
       <input id="live-url" type="url" name="live_url" required placeholder="https://iframe.videodelivery.net/... or https://vimeo.com/..." class="w-full px-3 py-2.5 rounded-lg border border-line" />
       <p class="text-[11px] text-body mt-1">Paste your Cloudflare Stream or Vimeo Live URL — it plays inside the student portal with an anti-piracy watermark.</p>
     </div>
-    <button type="submit" class="tap-target w-full rounded-lg bg-error hover:bg-secondary text-white font-bold shadow">Go Live Now</button>
+    <button type="submit" class="tap-target w-full rounded-lg bg-crimson hover:bg-crimson-hover text-on-secondary font-bold shadow">Go Live Now</button>
   </form>
 </div>
 {% endblock %}

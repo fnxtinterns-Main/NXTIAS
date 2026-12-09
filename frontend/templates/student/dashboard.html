@@ -100,7 +100,7 @@
           </div>
           <div class="flex flex-wrap gap-2">
             {% if s.is_live_now and s.live_url %}
-              <a href="/student/classes/{{ s.id }}/join" class="tap-target px-3 rounded bg-error text-white text-xs font-bold animate-pulse">Join Live</a>
+              <a href="/student/classes/{{ s.id }}/join" class="tap-target px-3 rounded bg-crimson hover:bg-crimson-hover text-on-secondary text-xs font-bold animate-pulse">Join Live</a>
             {% endif %}
             <a href="/classes/{{ s.id }}/ics" class="tap-target px-3 rounded border border-line bg-background text-xs font-bold text-highlight">+ Calendar</a>
             <a href="/student/classes/{{ s.id }}/notes" class="tap-target px-3 rounded bg-secondary text-on-secondary text-xs font-bold">Notes PDF</a>

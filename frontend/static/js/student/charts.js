@@ -3,10 +3,10 @@
   "use strict";
 
   const styles = getComputedStyle(document.documentElement);
-  const secondary = styles.getPropertyValue("--color-secondary").trim() || "#253746";
-  const accent = styles.getPropertyValue("--color-accent").trim() || "#D9AC52";
-  const highlight = styles.getPropertyValue("--color-highlight").trim() || "#142B4A";
-  const text = styles.getPropertyValue("--color-text").trim() || "#475569";
+  const secondary = styles.getPropertyValue("--color-secondary").trim() || "#121212";
+  const accent = styles.getPropertyValue("--color-accent").trim() || "#D4AF37";
+  const highlight = styles.getPropertyValue("--color-highlight").trim() || "#D4AF37";
+  const text = styles.getPropertyValue("--color-text").trim() || "#F5F2EB";
 
   document.querySelectorAll("[data-student-chart]").forEach(function (canvas) {
     const ctx = canvas.getContext("2d");

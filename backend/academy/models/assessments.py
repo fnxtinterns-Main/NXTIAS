@@ -92,6 +92,7 @@ class TestAnswer(models.Model):
     question = models.ForeignKey(PrelimsQuestion, on_delete=models.CASCADE)
     selected_option = models.CharField(max_length=2, blank=True)
     is_correct = models.BooleanField(default=False)
+    revised = models.BooleanField(default=False)
 
     class Meta:
         app_label = "academy"

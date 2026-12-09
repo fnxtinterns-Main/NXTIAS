@@ -4,6 +4,7 @@
 
 html {
   scroll-behavior: smooth;
+  color-scheme: dark;
 }
 
 /* Smart Board / Large Classroom Display scaling (1920px+ & 4K) */
@@ -32,10 +33,22 @@ main, article, section {
 
 html, body {
   overflow-x: hidden;
-  background-color: var(--color-background);
+  background-color: var(--color-canvas);
   color: var(--color-text);
   font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
   line-height: 1.5;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]),
+select,
+textarea {
+  background-color: var(--color-background);
+  color: var(--color-text);
+}
+
+input::placeholder, textarea::placeholder {
+  color: var(--color-muted);
+  opacity: 1;
 }
 
 html[lang="hi"] body {
@@ -95,32 +108,35 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .btn-primary {
-  background-color: var(--color-accent);
-  color: var(--color-highlight);
-}
-
-.btn-primary:hover {
-  background-color: var(--color-accent-hover);
-}
-
-.btn-secondary {
-  background-color: var(--color-secondary);
+  background-color: var(--color-crimson);
   color: var(--color-on-secondary);
 }
 
+.btn-primary:hover {
+  background-color: var(--color-crimson-hover);
+}
+
+.btn-secondary {
+  background-color: var(--color-surface-hover);
+  color: var(--color-on-secondary);
+  border: 1px solid var(--color-border);
+}
+
 .btn-secondary:hover {
-  background-color: var(--color-secondary-hover);
+  background-color: color-mix(in srgb, var(--color-text) 8%, var(--color-surface-hover));
+  border-color: var(--color-accent);
 }
 
 .btn-outline {
-  border: 2px solid var(--color-highlight);
-  color: var(--color-highlight);
+  border: 1px solid var(--color-accent);
+  color: var(--color-accent);
   background-color: transparent;
 }
 
 .btn-outline:hover {
-  background-color: var(--color-highlight);
-  color: var(--color-on-secondary);
+  background-color: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  color: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
 }
 
 .btn:disabled {

@@ -34,6 +34,13 @@
   </div>
 
   <div class="border-t border-line pt-4 space-y-3">
+    {% if active_promo_coupon %}
+      <div>
+        <a href="/courses/{{ course.slug }}/enroll?coupon={{ active_promo_coupon.code }}" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-hover border border-accent text-[11px] font-bold text-highlight hover:bg-accent hover:text-secondary transition">
+          Use {{ active_promo_coupon.code }} • {{ active_promo_coupon.discount_percent }}% OFF
+        </a>
+      </div>
+    {% endif %}
     <div class="flex flex-wrap items-end justify-between gap-2">
       <div>
         <div class="text-xs text-body">{% trans "Course Fee" %}</div>
@@ -45,7 +52,7 @@
       <div class="flex gap-2">
         {% if show_demo_btn %}
           <button type="button" data-modal-open="demo-modal" class="btn btn-outline text-xs px-3">
-            {% trans "Free Demo" %}
+            {% trans "Book Demo" %}
           </button>
         {% endif %}
         <a href="/courses/{{ course.slug }}/enroll/" class="btn btn-primary text-xs px-4 shadow-sm">

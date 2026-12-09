@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#253746" />
+  <meta name="theme-color" content="#121212" />
   <title>{% block title %}NXT IAS — UPSC CSE Coaching & Mentorship Platform{% endblock %}</title>
   <meta name="description" content="{% block meta_description %}Premier UPSC CSE Coaching Platform with structured GS & Optional courses, live & recorded classes, Current Affairs, and Ex-IAS Mentorship.{% endblock %}" />
   <link rel="canonical" href="{{ request.scheme }}://{{ request.get_host }}{{ request.path }}" />
@@ -14,8 +14,8 @@
   <meta property="og:title" content="{% block og_title %}NXT IAS — UPSC Civil Services Academy{% endblock %}" />
   <meta property="og:description" content="{% block og_description %}Structured UPSC CSE Foundation, Prelims, Mains & Interview guidance.{% endblock %}" />
   <meta property="og:image" content="{% block og_image %}{{ request.scheme }}://{{ request.get_host }}{% static 'images/nxt-ias-hero-banner.jpg' %}{% endblock %}" />
-  <meta property="og:image:width" content="1024" />
-  <meta property="og:image:height" content="579" />
+  <meta property="og:image:width" content="961" />
+  <meta property="og:image:height" content="543" />
   <meta property="og:type" content="website" />
   <link rel="stylesheet" href="{% static 'css/fonts.css' %}" />
   <link rel="stylesheet" href="{% static 'css/tokens.css' %}" />
@@ -33,15 +33,15 @@
     "url": "https://nxtias.in",
     "address": {
       "@type": "PostalAddress",
-      "streetAddress": "Old Rajinder Nagar",
-      "addressLocality": "New Delhi",
+      "streetAddress": "Main Road, Ranchi & S P Verma Road, Patna",
+      "addressLocality": "Ranchi & Patna",
       "addressCountry": "IN"
     }
   }
   </script>
   {% block extra_head %}{% endblock %}
 </head>
-<body class="bg-background text-body min-h-screen flex flex-col antialiased">
+<body class="bg-canvas text-body min-h-screen flex flex-col antialiased">
   {% include "components/_icons.html" %}
   <a href="#main-content" class="skip-link">{% trans "Skip to main content" %}</a>
 
@@ -58,7 +58,7 @@
   <div class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-secondary border-t border-on-secondary-divider px-3 py-2 flex items-center gap-2 shadow-lg">
     <a href="{% url 'public:contact_us' %}#demo-booking" class="flex-1 btn btn-primary text-xs gap-1.5">
       <svg class="w-4 h-4" aria-hidden="true"><use href="#icon-calendar"/></svg>
-      <span>{% trans "Free Demo" %}</span>
+      <span>{% trans "Book Demo" %}</span>
     </a>
     <a href="https://wa.me/{{ company.whatsapp }}" target="_blank" rel="noopener noreferrer" class="flex-1 btn border border-on-secondary text-on-secondary hover:bg-secondary-hover text-xs gap-1.5">
       <svg class="w-4 h-4 text-accent" aria-hidden="true"><use href="#icon-message-circle"/></svg>

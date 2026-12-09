@@ -40,7 +40,7 @@ def testimonials_view(request):
         if name and course and quote:
             photo = request.FILES.get("photo")
             if photo:
-                ok, err = validate_uploaded_file(photo, ALLOWED_IMAGE_EXTENSIONS, max_mb=5)
+                ok, err = validate_uploaded_file(photo, ALLOWED_IMAGE_EXTENSIONS, max_mb=20)
                 if not ok:
                     messages.error(request, err)
                     return redirect("manage:testimonials")

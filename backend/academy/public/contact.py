@@ -51,7 +51,7 @@ def contact_us(request):
                 subject="NXT IAS Demo & Counselling Booking Confirmed",
                 message=(
                     f"Dear {full_name},\n\n"
-                    "Thank you for booking a free UPSC CSE demo & counselling session with NXT IAS.\n"
+                    "Thank you for booking a UPSC CSE demo & counselling session with NXT IAS.\n"
                     f"Preferred Mode: {preferred_mode}\n"
                     f"For urgent assistance, call or WhatsApp {getattr(settings, 'COMPANY_PHONE', '+91 9801506511')}.\n"
                 ),

@@ -48,7 +48,7 @@ def create_course(request):
                 course.is_featured = request.POST.get("is_featured") == "on"
                 poster = request.FILES.get("poster")
                 if poster:
-                    ok, err = validate_uploaded_file(poster, ALLOWED_IMAGE_EXTENSIONS, max_mb=5)
+                    ok, err = validate_uploaded_file(poster, ALLOWED_IMAGE_EXTENSIONS, max_mb=20)
                     if not ok:
                         messages.error(request, err)
                         return redirect("manage:create_course")
@@ -62,7 +62,7 @@ def create_course(request):
         if title:
             poster = request.FILES.get("poster")
             if poster:
-                ok, err = validate_uploaded_file(poster, ALLOWED_IMAGE_EXTENSIONS, max_mb=5)
+                ok, err = validate_uploaded_file(poster, ALLOWED_IMAGE_EXTENSIONS, max_mb=20)
                 if not ok:
                     messages.error(request, err)
                     return redirect("manage:create_course")

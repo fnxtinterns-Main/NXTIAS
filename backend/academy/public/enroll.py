@@ -137,6 +137,7 @@ def course_enroll(request, slug: str):
         **ctx,
         "course": course,
         "batches": batches,
+        "has_open_batch": any(b.seats_left > 0 for b in batches),
         "selected_batch_id": selected_batch_id,
         "discount_amount": discount_amount,
         "applied_coupon": applied_coupon,

@@ -4,43 +4,94 @@
 {% block extra_js %}<script src="{% static 'js/teacher/attendance.js' %}" defer></script>{% endblock %}
 
 {% block teacher_content %}
-<h1 class="text-2xl font-extrabold text-highlight">Mark Student Attendance</h1>
-<div class="bg-background rounded-xl border border-line p-6 shadow-sm max-w-xl">
-  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-    <p class="text-xs text-body">Record Present/Absent status for your sessions.</p>
-    <div class="flex gap-1.5 text-xs">
-      <button type="button" data-bulk-attendance="Present" class="px-2.5 py-1 rounded border border-line bg-surface-hover font-bold text-highlight">Preset Present</button>
-      <button type="button" data-bulk-attendance="Absent" class="px-2.5 py-1 rounded border border-line bg-surface-hover font-bold text-error">Preset Absent</button>
-    </div>
-  </div>
-  <form method="post" class="space-y-3 text-xs">
-    {% csrf_token %}
-    <div>
-      <label for="att-session" class="block font-bold text-highlight mb-1">Session</label>
-      <select id="att-session" name="session_id" required class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
-        {% for s in sessions %}
-          <option value="{{ s.id }}">{{ s.session_date|date:"d M" }} — {{ s.title }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="grid grid-cols-2 gap-2">
-      <div>
-        <label for="att-student" class="block font-bold text-highlight mb-1">Student</label>
-        <select id="att-student" name="user_id" required class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
-          {% for stu in students %}
-            <option value="{{ stu.id }}">{{ stu.first_name|default:stu.username }}</option>
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-2xl font-extrabold text-highlight">Mark Student Attendance</h1>
+  {% if selected_session and session_students %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="mark_all_present" />
+      <input type="hidden" name="session_id" value="{{ selected_session.id }}" />
+      <button type="submit" class="btn btn-primary text-xs shadow">Mark All Present ({{ session_students|length }})</button>
+    </form>
+  {% endif %}
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+  <div class="lg:col-span-7 bg-background rounded-xl border border-line p-6 shadow-sm space-y-4">
+    <form method="get" class="flex flex-wrap items-end gap-2 text-xs">
+      <div class="flex-1 min-w-[200px]">
+        <label for="bulk-session" class="block font-bold text-highlight mb-1">Select Class Session</label>
+        <select id="bulk-session" name="session_id" data-autosubmit class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+          {% for s in sessions %}
+            <option value="{{ s.id }}" {% if selected_session and selected_session.id == s.id %}selected{% endif %}>{{ s.session_date|date:"d M" }} — {{ s.title }} ({{ s.batch.name }})</option>
           {% endfor %}
         </select>
       </div>
+      <button type="submit" class="btn btn-outline text-xs">Load Roster</button>
+    </form>
+
+    {% if selected_session and session_students %}
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line">
+        <p class="text-xs text-body">Bulk roster for <strong>{{ selected_session.batch.name }}</strong></p>
+        <div class="flex gap-1.5 text-xs">
+          <button type="button" data-bulk-attendance="Present" class="px-2.5 py-1 rounded border border-line bg-surface-hover font-bold text-highlight">Preset Present</button>
+          <button type="button" data-bulk-attendance="Absent" class="px-2.5 py-1 rounded border border-line bg-surface-hover font-bold text-error">Preset Absent</button>
+        </div>
+      </div>
+      <form method="post" class="space-y-3 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="bulk_save" />
+        <input type="hidden" name="session_id" value="{{ selected_session.id }}" />
+        <div class="max-h-96 overflow-y-auto border border-line rounded-lg divide-y divide-line">
+          {% for stu in session_students %}
+            <div class="flex items-center justify-between gap-3 px-3 py-2">
+              <span class="font-semibold text-highlight">{{ stu.first_name|default:stu.username }}</span>
+              <select name="status_{{ stu.id }}" aria-label="Status for {{ stu.first_name|default:stu.username }}" data-attendance-select class="px-2.5 py-1.5 rounded border border-line bg-background text-xs">
+                <option value="Present" {% if stu.current_attendance == "Present" %}selected{% endif %}>Present</option>
+                <option value="Absent" {% if stu.current_attendance == "Absent" %}selected{% endif %}>Absent</option>
+              </select>
+            </div>
+          {% endfor %}
+        </div>
+        <button type="submit" class="btn btn-secondary w-full shadow">Save Bulk Attendance</button>
+      </form>
+    {% else %}
+      {% include "components/_empty_state.html" with message="No active enrolled students found for this session's batch yet." %}
+    {% endif %}
+  </div>
+
+  <div class="lg:col-span-5 bg-background rounded-xl border border-line p-6 shadow-sm h-fit">
+    <h2 class="text-sm font-extrabold text-highlight mb-1">Quick Single-Student Update</h2>
+    <p class="text-xs text-body mb-3">Update an individual student's Present/Absent status.</p>
+    <form method="post" class="space-y-3 text-xs">
+      {% csrf_token %}
       <div>
-        <label for="att-status" class="block font-bold text-highlight mb-1">Status</label>
-        <select id="att-status" data-attendance-select name="status" class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
-          <option value="Present">Present</option>
-          <option value="Absent">Absent</option>
+        <label for="att-session" class="block font-bold text-highlight mb-1">Session</label>
+        <select id="att-session" name="session_id" required class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+          {% for s in sessions %}
+            <option value="{{ s.id }}" {% if selected_session and selected_session.id == s.id %}selected{% endif %}>{{ s.session_date|date:"d M" }} — {{ s.title }}</option>
+          {% endfor %}
         </select>
       </div>
-    </div>
-    <button type="submit" class="btn btn-secondary w-full shadow">Save Attendance</button>
-  </form>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label for="att-student" class="block font-bold text-highlight mb-1">Student</label>
+          <select id="att-student" name="user_id" required class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+            {% for stu in students %}
+              <option value="{{ stu.id }}">{{ stu.first_name|default:stu.username }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="att-status" class="block font-bold text-highlight mb-1">Status</label>
+          <select id="att-status" name="status" class="w-full px-3 py-2.5 rounded-lg border border-line bg-background">
+            <option value="Present">Present</option>
+            <option value="Absent">Absent</option>
+          </select>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-outline w-full">Save Single Attendance</button>
+    </form>
+  </div>
 </div>
 {% endblock %}

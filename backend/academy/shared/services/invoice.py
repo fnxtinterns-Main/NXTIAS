@@ -46,11 +46,12 @@ def _load_css_tokens() -> dict[str, str]:
 def generate_invoice_pdf(payment: Payment) -> bytes:
     """Generate a Midnight Slate, White & Gold branded GST Tax Invoice PDF using ReportLab."""
     tok = _load_css_tokens()
+    # Print PDF uses white A4 paper with Royal Dark header + Antique Gold accent from tokens.css
     c_secondary = colors.HexColor(tok["color-secondary"])
     c_accent = colors.HexColor(tok["color-accent"])
-    c_bg = colors.HexColor(tok["color-background"])
-    c_highlight = colors.HexColor(tok["color-highlight"])
-    c_text = colors.HexColor(tok["color-text"])
+    c_bg = colors.white
+    c_highlight = colors.HexColor(tok["color-secondary"])
+    c_text = colors.HexColor("#262626")
 
     buffer = BytesIO()
     p = canvas.Canvas(buffer, pagesize=A4)

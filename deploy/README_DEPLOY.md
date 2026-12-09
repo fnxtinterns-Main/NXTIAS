@@ -29,3 +29,9 @@ sudo certbot certonly --standalone -d nxtias.in -d www.nxtias.in
 # then restart:
 docker compose up -d nginx
 ```
+
+## 4. Automated 30-Minute Live Class Reminders
+The `reminder_cron` service in `docker-compose.yml` runs `python manage.py send_class_reminders` every 10 minutes (`sleep 600`). If running outside Docker, add a system cron job:
+```cron
+*/10 * * * * cd /var/www/nxtias/backend && /var/www/nxtias/.venv/bin/python manage.py send_class_reminders >> /var/log/nxtias_reminders.log 2>&1
+```

@@ -115,7 +115,7 @@ class PolishRegressionTests(TestCase):
     def test_sticky_mobile_bar_visibility(self):
         pub_html = self.client.get("/").content.decode()
         self.assertIn("WhatsApp", pub_html)
-        self.assertIn("Free Demo", pub_html)
+        self.assertIn("Book Demo", pub_html)
 
         enroll_html = self.client.get(f"/courses/{self.course.slug}/enroll/").content.decode()
         self.assertNotIn("https://wa.me/", enroll_html.split("<footer")[0])
@@ -882,3 +882,89 @@ class PolishRegressionTests(TestCase):
         self.client.force_login(self.student)
         enroll_html = self.client.get(f"/courses/{self.course.slug}/enroll?batch_id={self.batch.id}").content.decode()
         self.assertIn(f'<option value="{self.batch.id}" selected>', enroll_html)
+
+    def test_admissions_whatsapp_referral_summary_and_course_card_coupon(self):
+        from academy.models import AuditLog, Payment
+
+        Coupon.objects.get_or_create(
+            code="IAS2026",
+            defaults={"discount_percent": 20, "max_discount": 10000, "is_active": True},
+        )
+        cache.clear()
+
+        courses_html = self.client.get("/courses").content.decode()
+        self.assertIn("Use IAS2026", courses_html)
+
+        booking = DemoBooking.objects.create(
+            full_name="Priya Verma",
+            phone="9876543210",
+            course=self.course,
+            preferred_mode="Online",
+            status="New",
+        )
+        enr = Enrollment.objects.create(user=self.student, course=self.course, batch=self.batch, status="Active")
+        Payment.objects.create(
+            enrollment=enr,
+            razorpay_order_id="order_ref_001",
+            amount=40000,
+            coupon_code="IAS2026",
+            referral_code="MENTOR10",
+            status="Paid",
+            invoice_number="NXTIAS-REF-001",
+        )
+
+        self.client.force_login(self.admin)
+        leads_html = self.client.get("/manage/demo-bookings").content.decode()
+        self.assertIn("https://wa.me/919876543210?text=", leads_html)
+
+        self.client.post("/manage/demo-bookings", {"booking_id": str(booking.id), "status": "Called"})
+        self.assertTrue(
+            AuditLog.objects.filter(action="DEMO_BOOKING_STATUS_UPDATED", target_id=str(booking.id)).exists()
+        )
+
+        dash_html = self.client.get("/manage/dashboard").content.decode()
+        self.assertIn("MENTOR10", dash_html)
+        self.assertIn("IAS2026", dash_html)
+
+    def test_bulk_attendance_and_mistake_bank_revised_toggle(self):
+        from academy.models import Attendance
+
+        Enrollment.objects.create(user=self.student, course=self.course, batch=self.batch, status="Active")
+        teacher = User.objects.create_user(username="bulk_t", password="Password123!")
+        faculty_group, _ = Group.objects.get_or_create(name="Faculty")
+        teacher.groups.add(faculty_group)
+        fac = Faculty.objects.create(user=teacher, name="Prof. Bulk", designation="Mentor", subjects="Polity")
+        sess = ClassSession.objects.create(
+            batch=self.batch,
+            faculty=fac,
+            title="Bulk Att Session",
+            subject="Polity",
+            session_date=timezone.localdate(),
+            start_time="10:00:00",
+            end_time="12:00:00",
+        )
+
+        self.client.force_login(teacher)
+        self.client.post("/teacher/attendance", {"action": "mark_all_present", "session_id": str(sess.id)})
+        self.assertTrue(Attendance.objects.filter(session=sess, user=self.student, status="Present").exists())
+
+        # Mistake Bank revised toggle & filter
+        q = PrelimsQuestion.objects.create(
+            subject="History",
+            topic="Modern",
+            question="1857 revolt question?",
+            options_json=[{"key": "A", "text": "Yes"}, {"key": "B", "text": "No"}],
+            correct_answer="A",
+        )
+        t = Test.objects.create(title="History Mock", subject="History", duration_minutes=15, is_published=True)
+        att = TestAttempt.objects.create(user=self.student, test=t, score=-0.66, wrong_count=1)
+        ans = TestAnswer.objects.create(attempt=att, question=q, selected_option="B", is_correct=False)
+
+        self.client.force_login(self.student)
+        self.client.post("/student/mistakes", {"question_id": str(q.id), "status_filter": "all"})
+        ans.refresh_from_db()
+        self.assertTrue(ans.revised)
+        pending_html = self.client.get("/student/mistakes?status=pending").content.decode()
+        self.assertNotIn("1857 revolt question?", pending_html)
+        revised_html = self.client.get("/student/mistakes?status=revised").content.decode()
+        self.assertIn("1857 revolt question?", revised_html)

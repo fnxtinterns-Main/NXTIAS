@@ -1,5 +1,7 @@
 """Admin demo booking management view."""
 
+from urllib.parse import quote
+
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 
@@ -21,11 +23,11 @@ def demo_bookings_view(request):
             booking.status = new_status
             booking.save(update_fields=["status"])
             log_audit(
-                request.user,
+                request,
                 "DEMO_BOOKING_STATUS_UPDATED",
                 "DemoBooking",
                 str(booking.id),
-                f"{old_status} -> {new_status}",
+                {"transition": f"{old_status} -> {new_status}"},
             )
             messages.success(request, f"Updated {booking.full_name} to {new_status}.")
         return redirect("manage:demo_bookings")
@@ -35,9 +37,23 @@ def demo_bookings_view(request):
     if status_filter in {"New", "Called", "Enrolled"}:
         bookings = bookings.filter(status=status_filter)
 
+    bookings_list = list(bookings[:100])
+    for b in bookings_list:
+        digits = "".join(ch for ch in (b.phone or "") if ch.isdigit())
+        wa_phone = f"91{digits}" if len(digits) == 10 else digits
+        if len(wa_phone) >= 10:
+            course_name = b.course.title if b.course else "General Counselling"
+            msg = (
+                f"Namaste {b.full_name}, thank you for booking a UPSC CSE {b.preferred_mode} demo "
+                f"({course_name}) with NXT IAS. Please let us know your preferred time for the session."
+            )
+            b.whatsapp_url = f"https://wa.me/{wa_phone}?text={quote(msg)}"
+        else:
+            b.whatsapp_url = ""
+
     ctx.update(
         {
-            "bookings": bookings[:100],
+            "bookings": bookings_list,
             "status_filter": status_filter,
         }
     )

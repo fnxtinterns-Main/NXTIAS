@@ -59,6 +59,23 @@ services:
     depends_on:
       - web
 
+  reminder_cron:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://nxtias_admin:${POSTGRES_PASSWORD}@db:5432/nxtias_db
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/1}
+      DATABASE_SSL_REQUIRE: ${DATABASE_SSL_REQUIRE:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: >
+      sh -c "while true; do python manage.py send_class_reminders || true; sleep 600; done"
+
 volumes:
   pg_data:
   static_vol:

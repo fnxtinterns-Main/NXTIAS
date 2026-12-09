@@ -24,7 +24,7 @@
       <button type="submit" class="btn btn-secondary text-sm">Filter</button>
       {% if user.is_authenticated %}
         <a href="/current-affairs{% if not only_bookmarked %}?bookmarked=1{% endif %}" class="btn {% if only_bookmarked %}btn-primary{% else %}btn-outline{% endif %} text-sm">
-          {% if only_bookmarked %}All Articles{% else %}My Bookmarks{% endif %}
+          {% if only_bookmarked %}All Articles{% else %}Saved Articles ({{ bookmarked_ids|length }}){% endif %}
         </a>
       {% endif %}
     </form>
@@ -40,7 +40,7 @@
             {% if user.is_authenticated and not art.is_locked %}
               <form method="post" action="/current-affairs/{{ art.id }}/bookmark">
                 {% csrf_token %}
-                <button type="submit" class="px-2.5 py-1 rounded border text-[11px] font-bold {% if art.id in bookmarked_ids %}bg-accent text-highlight border-accent{% else %}bg-background text-highlight border-line hover:bg-surface-hover{% endif %}">
+                <button type="submit" class="px-2.5 py-1 rounded border text-[11px] font-bold {% if art.id in bookmarked_ids %}bg-accent text-canvas border-accent{% else %}bg-background text-highlight border-line hover:bg-surface-hover{% endif %}">
                   {% if art.id in bookmarked_ids %}★ Bookmarked{% else %}☆ Bookmark{% endif %}
                 </button>
               </form>

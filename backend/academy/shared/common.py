@@ -44,7 +44,7 @@ def base_context(request) -> dict:
         "company": {
             "gstin": getattr(settings, "COMPANY_GSTIN", ""),
             "cin": getattr(settings, "COMPANY_CIN", ""),
-            "address": getattr(settings, "COMPANY_ADDRESS", "Old Rajinder Nagar, New Delhi"),
+            "address": getattr(settings, "COMPANY_ADDRESS", "Ranchi & Patna"),
             "phone": getattr(settings, "COMPANY_PHONE", "+91 11 4000 0000"),
             "whatsapp": getattr(settings, "COMPANY_WHATSAPP", "911140000000"),
         },
