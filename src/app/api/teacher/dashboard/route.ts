@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireDeckApi } from "@/lib/auth";
-import { getStore, logAudit } from "@/lib/store";
+import { getStore, logAudit, saveStore } from "@/lib/store";
 
 export async function GET(req: NextRequest) {
   const guard = await requireDeckApi(req, "teacher");
@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
 
   essay.mentorNotes = (body.mentorNotes || "").trim();
   essay.status = "Review Completed";
+  saveStore();
   logAudit({
     actorId: guard.user.id,
     actorUsername: guard.user.username,

@@ -34,8 +34,19 @@ function loadPersistedState(): Partial<StoreState> | null {
   return null;
 }
 
+function pruneExpiredSessions(state: StoreState): void {
+  const now = Date.now();
+  for (const [k, s] of Object.entries(state.sessions)) {
+    if (s.expiresAt <= now) {
+      delete state.sessions[k];
+    }
+  }
+}
+
+// shortcut: single-instance JSON file store for Hostinger MVP; swap to PostgreSQL via DATABASE_URL when scaling beyond 1 worker.
 function persistState(state: StoreState): void {
   try {
+    pruneExpiredSessions(state);
     const file = getStoreFilePath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(
@@ -51,6 +62,10 @@ function persistState(state: StoreState): void {
   } catch {
     // Ignore write errors on read-only environments
   }
+}
+
+export function saveStore(): void {
+  persistState(getStore());
 }
 
 export function hashPasswordBcrypt(plain: string): string {
@@ -187,8 +202,9 @@ export function createManagedUser(input: {
   const store = getStore();
   const username = input.username.trim();
   const email = input.email.trim().toLowerCase();
-  if (!username || !email || !input.password || input.password.length < 8) {
-    return { error: "Username, valid email, and password (min 8 chars) are required." };
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  if (!username || !emailValid || !input.password || input.password.length < 8) {
+    return { error: "Valid User ID, email address, and password (min 8 chars) are required." };
   }
   if (store.users.some((u) => u.username.toLowerCase() === username.toLowerCase() || u.email.toLowerCase() === email)) {
     return { error: "A user with that User ID or email already exists." };
@@ -251,8 +267,13 @@ export function revokeSession(sessionKey: string): void {
 
 export function hitRateLimit(scope: string, key: string, limit = 5, windowSeconds = 60): boolean {
   const store = getStore();
-  const fullKey = `${scope}:${key}`;
   const now = Date.now();
+  if (Object.keys(store.rateLimits).length > 1000) {
+    for (const [k, v] of Object.entries(store.rateLimits)) {
+      if (v.resetAt <= now) delete store.rateLimits[k];
+    }
+  }
+  const fullKey = `${scope}:${key}`;
   const cur = store.rateLimits[fullKey];
   if (!cur || cur.resetAt <= now) {
     store.rateLimits[fullKey] = { count: 1, resetAt: now + windowSeconds * 1000 };
@@ -264,9 +285,15 @@ export function hitRateLimit(scope: string, key: string, limit = 5, windowSecond
 
 export function isAccountLocked(identifier: string): boolean {
   const store = getStore();
+  const now = Date.now();
+  if (Object.keys(store.authFailures).length > 1000) {
+    for (const [k, v] of Object.entries(store.authFailures)) {
+      if (v.lockedUntil > 0 && v.lockedUntil <= now) delete store.authFailures[k];
+    }
+  }
   const rec = store.authFailures[identifier.trim().toLowerCase()];
   if (!rec) return false;
-  if (rec.lockedUntil > Date.now()) return true;
+  if (rec.lockedUntil > now) return true;
   if (rec.lockedUntil > 0) delete store.authFailures[identifier.trim().toLowerCase()];
   return false;
 }

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import DeckShell from "@/components/DeckShell";
+import { deckFetch } from "@/lib/client-fetch";
 import type { EssaySubmission, PublicUser } from "@/lib/types";
 import { FileText, Send } from "lucide-react";
 
@@ -15,7 +16,7 @@ export default function StudentDashboardPage() {
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
-    fetch("/api/student/dashboard")
+    deckFetch("/api/student/dashboard")
       .then(async (res) => {
         if (res.status === 401) {
           router.replace("/login?next=/student/dashboard");
@@ -39,7 +40,7 @@ export default function StudentDashboardPage() {
   const submitEssay = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg("");
-    const res = await fetch("/api/student/dashboard", {
+    const res = await deckFetch("/api/student/dashboard", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ topic, paperType: "GS-2", transcription }),

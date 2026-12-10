@@ -39,7 +39,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
   }
 
-  const role: UserRole = body.role === "teacher" ? "teacher" : "student";
+  const rawRole = String(body.role || "").trim().toLowerCase();
+  if (rawRole !== "student" && rawRole !== "teacher") {
+    return NextResponse.json({ error: "Role must be 'student' or 'teacher'." }, { status: 400 });
+  }
+  const role: UserRole = rawRole;
   const result = createManagedUser({
     username: body.username || "",
     email: body.email || "",

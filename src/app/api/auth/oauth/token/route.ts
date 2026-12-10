@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  authenticateCredentials,
+  authenticateAndIssueResponse,
   getClientIp,
   handleRefreshToken,
   issueAuthSessionAndTokens,
@@ -35,31 +35,11 @@ export async function POST(req: NextRequest) {
   }
 
   if (grantType === "password") {
-    const identifier = (data.username || data.email || "").trim();
-    const password = data.password || "";
-    if (!identifier || !password) {
-      return NextResponse.json(
-        { error: "invalid_request", error_description: "Username and password required." },
-        { status: 400 }
-      );
-    }
-    if (hitRateLimit("login_user", identifier.toLowerCase(), 5, 60)) {
-      return NextResponse.json(
-        { error: "invalid_grant", error_description: "Too many login attempts." },
-        { status: 429 }
-      );
-    }
-    const { user, locked } = authenticateCredentials(identifier, password);
-    if (!user) {
-      return NextResponse.json(
-        { error: "invalid_grant", error_description: "Invalid credentials or account locked." },
-        { status: locked ? 429 : 401 }
-      );
-    }
-    const bundle = await issueAuthSessionAndTokens(user, "oauth2_password");
-    const res = NextResponse.json(bundle);
-    setAuthCookies(res, bundle.access_token, bundle.refresh_token, bundle.session_key);
-    return res;
+    return authenticateAndIssueResponse(req, {
+      identifier: data.username || data.email || "",
+      password: data.password || "",
+      authMethod: "oauth2_password",
+    });
   }
 
   if (grantType === "authorization_code") {
@@ -81,7 +61,7 @@ export async function POST(req: NextRequest) {
     }
     const bundle = await issueAuthSessionAndTokens(user, "oauth2");
     const res = NextResponse.json(bundle);
-    setAuthCookies(res, bundle.access_token, bundle.refresh_token, bundle.session_key);
+    setAuthCookies(res, bundle.access_token, bundle.refresh_token, bundle.session_key, req);
     return res;
   }
 

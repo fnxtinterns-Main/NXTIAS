@@ -7,8 +7,10 @@ import {
   findUserById,
   findUserByIdentifier,
   getDeckUrlForRole,
+  hitRateLimit,
   isAccountLocked,
   isSessionActive,
+  logAudit,
   recordAuthFailure,
   toPublicUser,
   verifyPasswordBcrypt,
@@ -152,30 +154,37 @@ export async function issueAuthSessionAndTokens(user: UserRecord, authMethod = "
   };
 }
 
+export function isSecureRequest(req?: NextRequest): boolean {
+  if (!req) return process.env.NODE_ENV === "production";
+  const proto = req.headers.get("x-forwarded-proto") || req.nextUrl.protocol;
+  return proto.startsWith("https");
+}
+
 export function setAuthCookies(
   res: NextResponse,
   accessToken: string,
   refreshToken: string,
-  sessionKey: string
+  sessionKey: string,
+  req?: NextRequest
 ): void {
-  const isProd = process.env.NODE_ENV === "production";
+  const isSecure = isSecureRequest(req);
   res.cookies.set("nxtias_access_token", accessToken, {
     httpOnly: true,
-    secure: isProd,
+    secure: isSecure,
     sameSite: "lax",
     maxAge: ACCESS_TOKEN_MINUTES * 60,
     path: "/",
   });
   res.cookies.set("nxtias_refresh_token", refreshToken, {
     httpOnly: true,
-    secure: isProd,
+    secure: isSecure,
     sameSite: "lax",
     maxAge: REFRESH_TOKEN_DAYS * 86400,
     path: "/",
   });
   res.cookies.set("nxtias_session_key", sessionKey, {
     httpOnly: true,
-    secure: isProd,
+    secure: isSecure,
     sameSite: "lax",
     maxAge: REFRESH_TOKEN_DAYS * 86400,
     path: "/",
@@ -295,7 +304,65 @@ export async function handleRefreshToken(req: NextRequest, providedRefresh?: str
     role: user.role,
     deck_url: getDeckUrlForRole(user.role),
   });
-  setAuthCookies(res, newAccess, refreshToken, payload.session_key);
+  setAuthCookies(res, newAccess, refreshToken, payload.session_key, req);
+  return res;
+}
+
+export async function authenticateAndIssueResponse(
+  req: NextRequest,
+  opts: { identifier: string; password: string; adminOnly?: boolean; nextUrl?: string; authMethod?: string }
+): Promise<NextResponse> {
+  const identifier = opts.identifier.trim();
+  const password = opts.password || "";
+  if (!identifier || !password) {
+    return NextResponse.json({ error: "Email/User ID and password are required." }, { status: 400 });
+  }
+
+  const ip = getClientIp(req);
+  if (
+    hitRateLimit("login_ip", ip, 5, 60) ||
+    hitRateLimit("login_user", identifier.toLowerCase(), 5, 60)
+  ) {
+    return NextResponse.json({ error: "Too many login attempts. Please wait a minute." }, { status: 429 });
+  }
+
+  const { user, locked } = authenticateCredentials(identifier, password);
+  if (!user) {
+    return NextResponse.json(
+      { error: "Invalid credentials or account temporarily locked." },
+      { status: locked ? 429 : 401 }
+    );
+  }
+
+  if (opts.adminOnly && user.role !== "admin") {
+    logAudit({
+      actorId: user.id,
+      actorUsername: user.username,
+      action: "ADMIN_LOGIN_DENIED",
+      target: "AdminPortal",
+      ip,
+      metadata: { role: user.role },
+    });
+    return NextResponse.json(
+      { error: "Administrator access required for this login portal." },
+      { status: 403 }
+    );
+  }
+
+  const bundle = await issueAuthSessionAndTokens(user, opts.authMethod || "password");
+  const redirectUrl = resolvePostLoginRedirect(user.role, opts.nextUrl || "");
+
+  logAudit({
+    actorId: user.id,
+    actorUsername: user.username,
+    action: opts.adminOnly ? "ADMIN_LOGIN_SUCCESS" : "LOGIN_SUCCESS",
+    target: "User",
+    ip,
+    metadata: { role: user.role, deckUrl: redirectUrl },
+  });
+
+  const res = NextResponse.json({ ...bundle, redirect_url: redirectUrl });
+  setAuthCookies(res, bundle.access_token, bundle.refresh_token, bundle.session_key, req);
   return res;
 }
 

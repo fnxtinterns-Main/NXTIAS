@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import DeckShell from "@/components/DeckShell";
+import { deckFetch } from "@/lib/client-fetch";
 import type { AuditLogEntry, PublicUser } from "@/lib/types";
 
 export default function AdminDashboardPage() {
@@ -14,7 +15,7 @@ export default function AdminDashboardPage() {
   const [statusMsg, setStatusMsg] = useState("");
 
   useEffect(() => {
-    fetch("/api/manage/users")
+    deckFetch("/api/manage/users")
       .then(async (res) => {
         if (res.status === 401) {
           router.replace("/login?next=/manage/dashboard");
@@ -39,7 +40,7 @@ export default function AdminDashboardPage() {
   const createUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMsg("");
-    const res = await fetch("/api/manage/users", {
+    const res = await deckFetch("/api/manage/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(form),

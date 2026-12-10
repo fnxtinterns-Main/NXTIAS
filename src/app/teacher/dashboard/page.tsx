@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import DeckShell from "@/components/DeckShell";
+import { deckFetch } from "@/lib/client-fetch";
 import type { EssaySubmission, PublicUser } from "@/lib/types";
 
 export default function TeacherDashboardPage() {
@@ -12,7 +13,7 @@ export default function TeacherDashboardPage() {
   const [notes, setNotes] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    fetch("/api/teacher/dashboard")
+    deckFetch("/api/teacher/dashboard")
       .then(async (res) => {
         if (res.status === 401) {
           router.replace("/login?next=/teacher/dashboard");
@@ -34,7 +35,7 @@ export default function TeacherDashboardPage() {
   }, [router]);
 
   const submitReview = async (submissionId: string) => {
-    const res = await fetch("/api/teacher/dashboard", {
+    const res = await deckFetch("/api/teacher/dashboard", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ submissionId, mentorNotes: notes[submissionId] || "" }),

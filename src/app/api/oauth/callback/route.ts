@@ -62,6 +62,6 @@ export async function GET(req: NextRequest) {
   const res = NextResponse.redirect(new URL(targetUrl, req.url));
   res.cookies.delete("nxtias_oauth_state");
   res.cookies.delete("nxtias_oauth_next");
-  setAuthCookies(res, bundle.access_token, bundle.refresh_token, bundle.session_key);
+  setAuthCookies(res, bundle.access_token, bundle.refresh_token, bundle.session_key, req);
   return res;
 }
