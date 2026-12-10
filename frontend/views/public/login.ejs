@@ -2,7 +2,7 @@
 <div class="max-w-md mx-auto px-4 py-12">
   <div class="bg-background rounded-2xl border border-line p-6 sm:p-8 shadow-lg space-y-5">
     <h1 class="text-2xl font-extrabold text-highlight text-center">NXT IAS Portal Login</h1>
-    <form method="post" action="<%= loginAction || '/login' %><%= nextUrl ? '?next=' + encodeURIComponent(nextUrl) : '' %>" class="space-y-4 text-xs">
+    <form method="post" action="<%= typeof loginAction !== 'undefined' && loginAction ? loginAction : '/login' %><%= typeof nextUrl !== 'undefined' && nextUrl ? '?next=' + encodeURIComponent(nextUrl) : '' %>" class="space-y-4 text-xs">
       <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
       <input type="hidden" name="action" value="login" />
       <div>
@@ -16,7 +16,7 @@
       <button type="submit" class="btn btn-primary w-full">Sign In</button>
     </form>
 
-    <% if (!adminLoginOnly) { %>
+    <% if (typeof adminLoginOnly === 'undefined' || !adminLoginOnly) { %>
       <div class="border-t border-line pt-4">
         <a href="/auth/oauth/google<%= nextUrl ? '?next=' + encodeURIComponent(nextUrl) : '' %>" class="btn btn-outline w-full text-xs">
           Continue with Google (OAuth 2.0)
