@@ -1,14 +1,30 @@
 <%- include('../partials/head', { pageTitle: course.title + ' | NXT IAS' }) %>
 <script type="application/ld+json"><%- schemaJson %></script>
 <section class="bg-secondary text-on-secondary border-b border-on-secondary-divider">
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-    <div class="flex flex-wrap gap-2 mb-3">
-      <span class="px-3 py-1 rounded-full bg-crimson text-on-secondary text-xs font-bold"><%= course.stage %></span>
-      <span class="px-3 py-1 rounded-full bg-background border border-line text-on-secondary text-xs"><%= course.mode %> • <%= course.medium %></span>
-      <span class="px-3 py-1 rounded-full bg-background border border-line text-on-secondary text-xs"><%= course.duration %></span>
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+    <div class="lg:col-span-7">
+      <div class="flex flex-wrap gap-2 mb-3">
+        <span class="px-3 py-1 rounded-full bg-crimson text-on-secondary text-xs font-bold"><%= course.stage %></span>
+        <span class="px-3 py-1 rounded-full bg-background border border-line text-on-secondary text-xs"><%= course.mode %> • <%= course.medium %></span>
+        <span class="px-3 py-1 rounded-full bg-background border border-line text-on-secondary text-xs"><%= course.duration %></span>
+      </div>
+      <h1 class="text-2xl sm:text-4xl font-extrabold mb-3"><%= course.title %></h1>
+      <p class="text-on-secondary-muted max-w-3xl text-sm sm:text-base"><%= course.description %></p>
     </div>
-    <h1 class="text-2xl sm:text-4xl font-extrabold mb-3"><%= course.title %></h1>
-    <p class="text-on-secondary-muted max-w-3xl text-sm sm:text-base"><%= course.description %></p>
+    <div class="lg:col-span-5">
+      <%
+        const _detailFallbacks = {
+          'gs-foundation-2026-27': '/static/images/nxt-ias-hero-banner.webp',
+          'aiming-ias-challenger': '/static/images/nxt-ias-poster-3.webp',
+          'csat-complete-batch': '/static/images/nxt-ias-poster-1.webp',
+          'mains-answer-mastery': '/static/images/nxt-ias-poster-2.webp',
+        };
+        const _detailPoster = course.poster ? `/courses/${course.slug}/poster` : (_detailFallbacks[course.slug] || '/static/images/nxt-ias-hero-banner.webp');
+      %>
+      <div class="overflow-hidden rounded-xl border border-line bg-surface-hover shadow-lg">
+        <img src="<%= _detailPoster %>" alt="<%= course.title %>" class="w-full h-auto max-h-80 object-contain mx-auto block" />
+      </div>
+    </div>
   </div>
 </section>
 <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8">

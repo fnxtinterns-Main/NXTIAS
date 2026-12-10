@@ -1,10 +1,17 @@
 <article class="card-lift bg-background rounded-xl border border-line shadow-sm p-6 flex flex-col justify-between">
   <div>
-    <% if (course.poster) { %>
-      <a href="/courses/<%= course.slug %>" class="block mb-4 overflow-hidden rounded-xl border border-line bg-surface-hover">
-        <img src="/courses/<%= course.slug %>/poster" alt="<%= course.title %>" loading="lazy" class="w-full h-auto max-h-72 sm:max-h-80 object-contain mx-auto block" />
-      </a>
-    <% } %>
+    <%
+      const _fallbackPosters = {
+        'gs-foundation-2026-27': '/static/images/nxt-ias-hero-banner.webp',
+        'aiming-ias-challenger': '/static/images/nxt-ias-poster-3.webp',
+        'csat-complete-batch': '/static/images/nxt-ias-poster-1.webp',
+        'mains-answer-mastery': '/static/images/nxt-ias-poster-2.webp',
+      };
+      const _posterSrc = course.poster ? `/courses/${course.slug}/poster` : (_fallbackPosters[course.slug] || '/static/images/nxt-ias-hero-banner.webp');
+    %>
+    <a href="/courses/<%= course.slug %>" class="block mb-4 overflow-hidden rounded-xl border border-line bg-surface-hover">
+      <img src="<%= _posterSrc %>" alt="<%= course.title %>" loading="lazy" class="w-full h-auto max-h-72 sm:max-h-80 object-contain mx-auto block" />
+    </a>
     <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
       <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-surface-hover text-highlight"><%= course.stage %></span>
       <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-hover text-highlight border border-line"><%= course.mode %> • <%= course.medium %></span>
