@@ -1,0 +1,48 @@
+<%- include('../partials/head', { pageTitle: 'Enroll — ' + course.title + ' | NXT IAS', extraJs: '/static/js/public/enroll.js' }) %>
+<div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 md:grid-cols-12 gap-6">
+  <div class="md:col-span-7 bg-background rounded-xl border border-line p-6 shadow-sm">
+    <h1 class="text-xl font-extrabold text-highlight mb-1">Complete Your Enrollment</h1>
+    <p class="text-xs text-body mb-5">Razorpay Checkout • DPDPA 2023 Protected</p>
+    <form method="get" class="flex flex-wrap gap-2 mb-4">
+      <input type="text" name="coupon" value="<%= appliedCoupon %>" placeholder="Have a coupon? Try IAS2026" class="flex-1 px-3 py-2 rounded-lg border border-line text-sm uppercase" />
+      <button type="submit" class="btn btn-outline text-xs">Apply Coupon</button>
+    </form>
+    <% if (couponMsg) { %>
+      <p class="text-xs mb-4 font-semibold <%= discountAmount ? 'text-success' : 'text-error' %>"><%= couponMsg %></p>
+    <% } %>
+    <div id="enroll-toast" class="hidden mb-4 p-3.5 rounded-xl border border-error bg-error-bg text-error text-xs font-medium" role="alert"></div>
+    <form class="space-y-4" data-razorpay-form data-razorpay-key="<%= razorpayKeyId %>" data-create-url="/courses/<%= course.slug %>/enroll/create-order" data-verify-url="/courses/<%= course.slug %>/enroll/verify" data-success-url="/student/dashboard" data-course-title="<%= course.title %>">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="coupon_code" value="<%= appliedCoupon %>" />
+      <div>
+        <label for="batch-select" class="block text-xs font-bold text-highlight mb-1">Select Batch</label>
+        <select id="batch-select" name="batch_id" class="w-full px-3 py-2.5 rounded-lg border border-line text-sm">
+          <% for (const b of batches) { const left = b.seats_total - b.seats_filled; %>
+            <option value="<%= b.id %>"<%= left <= 0 ? ' disabled' : '' %><%= selectedBatchId === b.id && left > 0 ? ' selected' : '' %>><%= b.name %> — <%= b.start_date %> (<%= b.timing %>)<%= left <= 0 ? ' — Batch Full' : '' %></option>
+          <% } %>
+        </select>
+      </div>
+      <div>
+        <label for="ref-in" class="block text-xs font-bold text-highlight mb-1">Referral Code (Optional)</label>
+        <input id="ref-in" type="text" name="referral_code" placeholder="e.g. MENTOR10" class="w-full px-3 py-2 rounded-lg border border-line text-sm uppercase" />
+      </div>
+      <label class="flex items-start gap-2.5 text-xs text-body">
+        <input type="checkbox" name="dpdpa_consent" required class="mt-0.5" />
+        <span>I am 18+ and give explicit, unbundled consent under DPDPA 2023 for educational coaching &amp; test evaluation.</span>
+      </label>
+      <button type="button" id="rzp-pay-btn" class="btn btn-primary w-full shadow" <%= !hasOpenBatch ? 'disabled' : '' %>>Pay ₹<%= finalAmount %> via Razorpay</button>
+    </form>
+    <% if (razorpayKeyId) { %><script src="https://checkout.razorpay.com/v1/checkout.js" defer></script><% } %>
+  </div>
+  <aside class="md:col-span-5 bg-background rounded-xl border border-line p-6 h-fit space-y-3">
+    <h2 class="font-bold text-highlight text-base">Order Summary</h2>
+    <div class="text-xs text-body"><%= course.title %> (<%= course.mode %> • <%= course.medium %>)</div>
+    <div class="border-t border-line pt-3 space-y-2 text-xs">
+      <div class="flex justify-between"><span>Course Fee (+ 18% GST)</span><span>₹<%= course.fee %></span></div>
+      <% if (discountAmount) { %><div class="flex justify-between text-success font-semibold"><span>Coupon (<%= appliedCoupon %>)</span><span>−₹<%= discountAmount %></span></div><% } %>
+      <div class="flex justify-between text-body"><span>GST (18%)</span><span>+₹<%= gstAmount %></span></div>
+      <div class="flex justify-between font-extrabold text-base text-highlight border-t border-line pt-2"><span>Total Payable</span><span>₹<%= finalAmount %></span></div>
+    </div>
+  </aside>
+</div>
+<%- include('../partials/footer') %>

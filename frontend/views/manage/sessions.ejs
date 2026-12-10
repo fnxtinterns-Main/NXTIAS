@@ -1,0 +1,73 @@
+<%- include('../partials/head', { title: 'Schedule Sessions • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Schedule Class Sessions</h1>
+<p class="muted-text mb-2">Assign faculty and schedule upcoming lectures for any batch.</p>
+
+<div class="grid-2">
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">+ Schedule Session</h2>
+    <form method="POST" action="/manage/sessions/create" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <div class="form-group">
+        <label>Batch</label>
+        <select name="batch_id" required>
+          <% batches.forEach(b => { %>
+            <option value="<%= b.id %>"><%= b.course_title %> — <%= b.name %></option>
+          <% }) %>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Faculty</label>
+        <select name="faculty_id" required>
+          <% facultyList.forEach(f => { %>
+            <option value="<%= f.id %>"><%= f.name %></option>
+          <% }) %>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Lecture Title</label>
+        <input type="text" name="title" placeholder="Indian Polity: Fundamental Rights" required />
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Subject</label>
+          <input type="text" name="subject" value="General Studies" />
+        </div>
+        <div class="form-group">
+          <label>Date</label>
+          <input type="date" name="session_date" required />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Start Time (IST)</label>
+          <input type="time" name="start_time" value="09:00" required />
+        </div>
+        <div class="form-group">
+          <label>End Time (IST)</label>
+          <input type="time" name="end_time" value="11:00" required />
+        </div>
+      </div>
+      <button type="submit" class="btn btn-crimson">Schedule Session</button>
+    </form>
+  </div>
+
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Upcoming Sessions (<%= sessions.length %>)</h2>
+    <div class="stack-list">
+      <% sessions.forEach(s => { %>
+        <div class="list-row">
+          <div>
+            <strong><%= s.title %></strong>
+            <div class="muted-text small"><%= s.batch_name %> • <%= s.subject %></div>
+          </div>
+          <span class="muted-text small"><%= s.session_date %> • <%= s.start_time %></span>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

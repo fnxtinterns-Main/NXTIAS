@@ -1,0 +1,217 @@
+"use strict";
+
+const crypto = require("crypto");
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
+
+const { db } = require("./db");
+const { hashPassword } = require("./auth");
+
+function seedIfEmpty() {
+  const userCount = db.prepare("SELECT COUNT(*) AS cnt FROM users").get().cnt;
+  if (userCount > 0) return;
+
+  const stuHash = hashPassword(crypto.randomBytes(32).toString("hex"));
+  const facHash = hashPassword(crypto.randomBytes(32).toString("hex"));
+
+  const stuRes = db
+    .prepare(
+      "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, ?, 'student', 0, 1, 1)"
+    )
+    .run("aarav_ias", "aarav@nxtias.in", stuHash, "Aarav Sharma");
+  const facRes = db
+    .prepare(
+      "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, ?, 'faculty', 0, 1, 1)"
+    )
+    .run("faculty_ramanathan", "ramanathan@nxtias.in", facHash, "Dr. V. K. Ramanathan (Faculty)");
+  const f1 = db
+    .prepare("INSERT INTO faculty (user_id, name, designation, subjects, experience, bio) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(
+      facRes.lastInsertRowid,
+      "Dr. V. K. Ramanathan, IAS (Retd.)",
+      "Chief Mentor & Ethics Chair",
+      "GS-4 Ethics, Essay, Polity",
+      "28+ Years",
+      "Former Additional Secretary, Govt. of India; mentored 140+ top-100 rankers."
+    ).lastInsertRowid;
+  const f2 = db
+    .prepare("INSERT INTO faculty (name, designation, subjects, experience, bio) VALUES (?, ?, ?, ?, ?)")
+    .run(
+      "Prof. Meenakshi Iyer",
+      "Senior Economy & Budget Faculty",
+      "GS-3 Economy, Prelims Current Affairs",
+      "14+ Years",
+      "Specializes in RBI Monetary Policy, Fiscal Federalism, and Economic Survey."
+    ).lastInsertRowid;
+
+  const coursesData = [
+    ["gs-foundation-2026-27", "GS Foundation Integrated 2026–27", "Foundation", "Hybrid", "English", "14 Months", 115000, "Complete Prelims + Mains + Interview mentorship with daily answer evaluation.", 1],
+    ["aiming-ias-challenger", "AIMING IAS – Civil Services Challenger Program", "Foundation", "Online", "English", "12 Months", 150000, "High-intensity challenger program with 200+ workshops, 300+ mock tests, and 90,000+ MCQs.", 1],
+    ["csat-complete-batch", "CSAT Complete Preparation Batch", "Prelims", "Online", "Bilingual", "4 Months", 12000, "Quantitative aptitude, comprehension, and reasoning mastery for UPSC CSAT.", 1],
+    ["mains-answer-mastery", "Mains Answer Writing & Mentorship", "Mains", "Hybrid", "English", "6 Months", 28000, "Daily GS 1–4 + Essay answer evaluation by Ex-Bureaucrats.", 0],
+  ];
+
+  const today = new Date();
+  const nextWeek = new Date(today.getTime() + 7 * 86400000).toISOString().slice(0, 10);
+  const todayStr = today.toISOString().slice(0, 10);
+
+  let firstCourseId = null;
+  let firstBatchId = null;
+
+  for (const [slug, title, stage, mode, medium, duration, fee, desc, featured] of coursesData) {
+    const cid = db
+      .prepare(
+        "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, is_featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      )
+      .run(slug, title, stage, mode, medium, duration, fee, desc, featured).lastInsertRowid;
+    db.prepare("INSERT OR IGNORE INTO course_faculty (course_id, faculty_id) VALUES (?, ?)").run(cid, f1);
+    db.prepare("INSERT OR IGNORE INTO course_faculty (course_id, faculty_id) VALUES (?, ?)").run(cid, f2);
+    const bid = db
+      .prepare("INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(cid, "Batch 01", nextWeek, "08:00 AM - 10:30 AM IST", mode, 120, 18).lastInsertRowid;
+    if (!firstCourseId) {
+      firstCourseId = cid;
+      firstBatchId = bid;
+    }
+  }
+
+  db.prepare("INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Active', 1)").run(
+    stuRes.lastInsertRowid,
+    firstCourseId,
+    firstBatchId
+  );
+
+  const sessId = db
+    .prepare(
+      "INSERT INTO class_sessions (batch_id, faculty_id, title, subject, session_date, start_time, end_time, mode) VALUES (?, ?, ?, ?, ?, ?, ?, 'Live')"
+    )
+    .run(firstBatchId, f1, "Constitutional Morality & Article 368", "Indian Polity", todayStr, "09:00:00", "11:30:00").lastInsertRowid;
+  db.prepare("INSERT INTO recordings (session_id, video_url, duration_minutes) VALUES (?, ?, ?)").run(
+    sessId,
+    "https://vimeo.com/11223344",
+    90
+  );
+
+  db.prepare("INSERT INTO coupons (code, discount_percent, max_discount, is_active) VALUES ('IAS2026', 20, 15000, 1)").run();
+
+  const q1 = db
+    .prepare(
+      "INSERT INTO prelims_questions (subject, topic, question, options_json, correct_answer, ai_analysis_json, is_public) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    )
+    .run(
+      "Indian Polity",
+      "Basic Structure",
+      "Which Supreme Court judgment propounded the Basic Structure Doctrine of the Indian Constitution?",
+      JSON.stringify([
+        { key: "A", text: "Golaknath Case (1967)" },
+        { key: "B", text: "Kesavananda Bharati Case (1973)" },
+        { key: "C", text: "Minerva Mills Case (1980)" },
+        { key: "D", text: "Maneka Gandhi Case (1978)" },
+      ]),
+      "B",
+      JSON.stringify({
+        coreConcept: "Kesavananda Bharati (1973) held that Parliament cannot alter the Basic Structure under Article 368.",
+        standardReference: "M. Laxmikanth — Indian Polity, Ch. 11",
+      })
+    ).lastInsertRowid;
+  const q2 = db
+    .prepare(
+      "INSERT INTO prelims_questions (subject, topic, question, options_json, correct_answer, ai_analysis_json, is_public) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    )
+    .run(
+      "Economy",
+      "Monetary Policy",
+      "Which instrument anchors the overnight Weighted Average Call Rate (WACR) at the floor of the LAF corridor?",
+      JSON.stringify([
+        { key: "A", text: "Standing Deposit Facility (SDF)" },
+        { key: "B", text: "Cash Reserve Ratio (CRR)" },
+        { key: "C", text: "Statutory Liquidity Ratio (SLR)" },
+        { key: "D", text: "Bank Rate" },
+      ]),
+      "A",
+      JSON.stringify({
+        coreConcept: "SDF introduced in April 2022 absorbs liquidity without collateral and forms the LAF floor.",
+        standardReference: "RBI Monetary Policy Report",
+      })
+    ).lastInsertRowid;
+
+  const tid = db
+    .prepare("INSERT INTO tests (course_id, title, subject, duration_minutes, is_published) VALUES (?, ?, ?, 30, 1)")
+    .run(firstCourseId, "UPSC Prelims GS Mock Test 01", "General Studies").lastInsertRowid;
+  db.prepare("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, 1), (?, ?, 2)").run(tid, q1, tid, q2);
+
+  db.prepare(
+    "INSERT INTO current_affairs_articles (slug, title, category, summary, content, published_date, is_published) VALUES (?, ?, ?, ?, ?, ?, 1)"
+  ).run(
+    "digital-public-infrastructure-g20",
+    "Digital Public Infrastructure (DPI) & Global South",
+    "Economy & Governance",
+    "India Stack (Aadhaar, UPI, DigiLocker) recognized as a global benchmark for inclusive service delivery.",
+    "UPSC Prelims & Mains Relevance: Focus on statutory frameworks, ONDC, Account Aggregator, and financial inclusion.",
+    todayStr
+  );
+  db.prepare(
+    "INSERT INTO current_affairs_articles (slug, title, category, summary, content, published_date, is_published) VALUES (?, ?, ?, ?, ?, ?, 1)"
+  ).run(
+    "basic-structure-doctrine-review",
+    "Constitutional Morality & Basic Structure Doctrine",
+    "Indian Polity",
+    "Key takeaways from landmark Supreme Court constitutional bench rulings on Article 368.",
+    "UPSC Mains GS-2 Relevance: Judicial review, separation of powers, and constitutionalism.",
+    todayStr
+  );
+
+  db.prepare("INSERT INTO testimonials (name, course, quote, consent_confirmed) VALUES (?, ?, ?, 1)").run(
+    "Ananya Sharma (AIR 42)",
+    "GS Foundation Integrated",
+    "The daily Mains rubric and Ex-Bureaucrat feedback transformed my GS-4 and Essay scores."
+  );
+}
+
+function bootstrapAdmin() {
+  let initialPassword = process.env.ADMIN_INITIAL_PASSWORD || "";
+  delete process.env.ADMIN_INITIAL_PASSWORD;
+
+  try {
+    const adminExists = db
+      .prepare("SELECT 1 FROM users WHERE lower(role) = 'admin' OR is_staff = 1 LIMIT 1")
+      .get();
+    if (adminExists) return false;
+
+    const adminId = (process.env.ADMIN_ID || "").trim();
+    const adminEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+    const username = adminId || adminEmail;
+    const email = adminEmail || (adminId.includes("@") ? adminId.toLowerCase() : "");
+    if (!username || !initialPassword) {
+      throw new Error("ADMIN_EMAIL or ADMIN_ID and ADMIN_INITIAL_PASSWORD are required to initialize the first Admin.");
+    }
+    if (initialPassword.length < 12) {
+      throw new Error("ADMIN_INITIAL_PASSWORD must contain at least 12 characters.");
+    }
+
+    const identifierExists = db
+      .prepare("SELECT 1 FROM users WHERE lower(username) = lower(?) OR (? <> '' AND lower(email) = lower(?))")
+      .get(username, email, email);
+    if (identifierExists) {
+      throw new Error("The configured Admin identifier already belongs to a non-Admin account.");
+    }
+
+    const passwordHash = hashPassword(initialPassword);
+    initialPassword = "";
+    db.prepare(
+      "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, 'NXT IAS Admin', 'admin', 1, 1, 1)"
+    ).run(username, email, passwordHash);
+    return true;
+  } finally {
+    initialPassword = "";
+    delete process.env.ADMIN_INITIAL_PASSWORD;
+  }
+}
+
+if (require.main === module) {
+  seedIfEmpty();
+  bootstrapAdmin();
+  console.log("NXT IAS Node database seeded.");
+}
+
+module.exports = { seedIfEmpty, bootstrapAdmin };

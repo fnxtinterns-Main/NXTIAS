@@ -1,0 +1,34 @@
+/* NXT IAS Design Tokens — Signature Royal Dark (60-30-7-3) */
+:root {
+  /* 60% Primary Canvas: Deep Obsidian Black */
+  --color-canvas: #121212;
+  --color-topbar: #0C0C0C;
+  --color-secondary: #121212;
+  --color-secondary-hover: #1E1E1E;
+
+  /* 30% Secondary Surfaces & Readable Text: Soft Charcoal Slate + Warm Ivory */
+  --color-background: #1E1E1E;
+  --color-surface-hover: #262626;
+  --color-text: #F5F2EB;
+  --color-muted: #A8A298;
+  --color-on-secondary: #F5F2EB;
+  --color-on-secondary-muted: #A8A298;
+
+  /* 7% Brand Accent: Antique Metallic Gold */
+  --color-accent: #D4AF37;
+  --gold: var(--color-accent);
+  --color-accent-hover: #E5C453;
+  --color-highlight: #D4AF37;
+  --color-border: rgba(212, 175, 55, 0.25);
+  --color-divider-on-secondary: rgba(212, 175, 55, 0.25);
+
+  /* 3% High-Conversion Action & Urgency: Deep Crimson Maroon */
+  --color-crimson: #8B1E1E;
+  --color-crimson-hover: #A32626;
+
+  /* Functional status colours (WCAG AA+ on dark #1E1E1E) */
+  --color-success: #4ADE80;
+  --color-error: #F87171;
+  --color-success-bg: color-mix(in srgb, #15803D 22%, #1E1E1E);
+  --color-error-bg: color-mix(in srgb, #8B1E1E 30%, #1E1E1E);
+}

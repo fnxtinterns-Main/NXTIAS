@@ -1,0 +1,41 @@
+<%- include('../partials/head', { pageTitle: 'Daily Current Affairs | NXT IAS' }) %>
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+  <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-line pb-5">
+    <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">Daily Current Affairs</h1>
+    <form method="get" class="flex flex-wrap gap-2">
+      <input type="text" name="q" value="<%= q %>" placeholder="Search topics..." class="px-3 py-2 rounded-lg border border-line text-sm" />
+      <select name="category" class="px-3 py-2 rounded-lg border border-line text-sm">
+        <option value="">All Categories</option>
+        <% for (const cat of categories) { %><option value="<%= cat %>" <%= category === cat ? 'selected' : '' %>><%= cat %></option><% } %>
+      </select>
+      <button type="submit" class="btn btn-secondary text-sm">Filter</button>
+      <% if (user) { %>
+        <a href="/current-affairs<%= onlyBookmarked ? '' : '?bookmarked=1' %>" class="btn <%= onlyBookmarked ? 'btn-primary' : 'btn-outline' %> text-sm"><%= onlyBookmarked ? 'All Articles' : `Saved Articles (${bookmarkedIds.size})` %></a>
+      <% } %>
+    </form>
+  </div>
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <% for (const art of articles) { %>
+      <article class="bg-background rounded-xl border border-line p-6 space-y-2">
+        <div class="flex items-center justify-between text-xs gap-2">
+          <span class="px-2.5 py-0.5 rounded-full bg-surface-hover text-highlight font-bold"><%= art.category %></span>
+          <div class="flex items-center gap-2">
+            <span class="text-muted"><%= art.published_date %></span>
+            <% if (user) { %>
+              <form method="post" action="/current-affairs/<%= art.id %>/bookmark">
+                <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+                <button type="submit" class="px-2.5 py-1 rounded border text-[11px] font-bold <%= bookmarkedIds.has(art.id) ? 'bg-accent text-canvas border-accent' : 'bg-background text-highlight border-line' %>">
+                  <%= bookmarkedIds.has(art.id) ? '★ Bookmarked' : '☆ Bookmark' %>
+                </button>
+              </form>
+            <% } %>
+          </div>
+        </div>
+        <h2 class="text-lg font-extrabold text-highlight"><%= art.title %></h2>
+        <p class="text-xs text-body"><%= art.summary %></p>
+        <p class="text-xs text-muted pt-1"><%= art.content %></p>
+      </article>
+    <% } %>
+  </div>
+</div>
+<%- include('../partials/footer') %>

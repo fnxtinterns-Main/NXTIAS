@@ -1,0 +1,52 @@
+<%- include('../partials/head', { pageTitle: 'Student Dashboard | NXT IAS', extraJs: '/static/js/student/charts.js' }) %>
+<%- include('../partials/portal_start', { portalTitle: 'Student Portal', navItems: [
+  { href: '/student/dashboard', label: 'My Classes' },
+  { href: '/student/tests', label: 'Tests' },
+  { href: '/student/mistakes', label: 'Mistake Bank' },
+  { href: '/student/doubts', label: 'Doubts' },
+  { href: '/student/invoices', label: 'Invoices' },
+  { href: '/student/profile', label: 'Profile' },
+  { href: '/student/mains', label: 'Mains Evaluation' },
+] }) %>
+<h1 class="text-2xl font-extrabold text-highlight">Welcome, <%= user.full_name || user.username %></h1>
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+  <div class="bg-background rounded-xl border border-line p-4"><div class="text-[11px] uppercase text-muted">Active Batches</div><div class="text-2xl font-bold text-highlight mt-1"><%= enrollments.length %></div></div>
+  <div class="bg-background rounded-xl border border-line p-4"><div class="text-[11px] uppercase text-muted">Attendance</div><div class="text-2xl font-bold text-highlight mt-1"><%= attendancePct %>%</div></div>
+  <div class="bg-background rounded-xl border border-line p-4"><div class="text-[11px] uppercase text-muted">Recordings Watched</div><div class="text-2xl font-bold text-highlight mt-1"><%= recordingsWatchedPct %>%</div></div>
+  <div class="bg-background rounded-xl border border-line p-4"><div class="text-[11px] uppercase text-muted">CBT Attempts</div><div class="text-2xl font-bold text-highlight mt-1"><%= testAttempts.length %></div></div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="bg-background rounded-xl border border-line p-5 space-y-3 text-xs">
+    <h2 class="text-base font-extrabold text-highlight">Upcoming Live Classes</h2>
+    <% for (const s of upcomingSessions) { %>
+      <div class="p-3 rounded-lg bg-surface-hover border border-line flex items-center justify-between gap-2">
+        <div><strong class="text-highlight"><%= s.title %></strong><div class="text-muted"><%= s.session_date %> • <%= s.start_time %></div></div>
+        <% if (s.is_live_now) { %>
+          <a href="/student/classes/<%= s.id %>/join" class="tap-target px-3 rounded bg-crimson hover:bg-crimson-hover text-on-secondary text-xs font-bold animate-pulse">Join Live</a>
+        <% } else { %>
+          <a href="/student/classes/<%= s.id %>/notes" class="btn btn-outline text-xs px-2.5 py-1">Notes</a>
+        <% } %>
+      </div>
+    <% } %>
+    <% if (!upcomingSessions.length) { %><p class="text-muted">No upcoming classes scheduled.</p><% } %>
+  </div>
+
+  <div class="bg-background rounded-xl border border-line p-5 space-y-3 text-xs">
+    <h2 class="text-base font-extrabold text-highlight">Recorded Lectures</h2>
+    <% for (const rec of recordings) { %>
+      <div class="p-3 rounded-lg bg-surface-hover border border-line flex items-center justify-between gap-2">
+        <div><strong class="text-highlight"><%= rec.session_title %></strong><div class="text-muted"><%= rec.my_progress_percent %>% watched</div></div>
+        <a href="/student/recordings/<%= rec.id %>/watch" class="btn btn-primary text-xs px-3 py-1"><%= rec.my_progress_percent > 0 ? 'Resume' : 'Watch' %></a>
+      </div>
+    <% } %>
+    <% if (!recordings.length) { %><p class="text-muted">No recordings available yet.</p><% } %>
+  </div>
+</div>
+
+<div class="bg-background rounded-xl border border-line p-5">
+  <h2 class="text-base font-extrabold text-highlight mb-2">CBT Performance Trend</h2>
+  <canvas data-student-chart data-unit="" data-labels="<%= chartLabelsJson %>" data-values="<%= chartValuesJson %>" width="560" height="170" class="w-full max-w-full h-auto"></canvas>
+</div>
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

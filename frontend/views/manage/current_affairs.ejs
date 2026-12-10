@@ -1,0 +1,54 @@
+<%- include('../partials/head', { title: 'Current Affairs Desk • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Current Affairs Publishing Desk</h1>
+<p class="muted-text mb-2">Publish GS-tagged editorials directly to the Student Current Affairs Portal.</p>
+
+<div class="grid-2">
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">+ Publish Editorial</h2>
+    <form method="POST" action="/manage/articles/publish" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <div class="form-group">
+        <label>Title</label>
+        <input type="text" name="title" required />
+      </div>
+      <div class="form-group">
+        <label>Category</label>
+        <select name="category">
+          <option value="GS1">GS1</option>
+          <option value="GS2" selected>GS2</option>
+          <option value="GS3">GS3</option>
+          <option value="GS4">GS4</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Summary</label>
+        <textarea name="summary" rows="2" required></textarea>
+      </div>
+      <div class="form-group">
+        <label>Content</label>
+        <textarea name="content" rows="5" required></textarea>
+      </div>
+      <button type="submit" class="btn btn-crimson">Publish</button>
+    </form>
+  </div>
+
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Published Articles (<%= articles.length %>)</h2>
+    <div class="stack-list">
+      <% articles.forEach(a => { %>
+        <div class="list-row">
+          <div>
+            <span class="badge badge-gold"><%= a.category %></span>
+            <strong style="margin-left: 0.4rem;"><%= a.title %></strong>
+          </div>
+          <span class="muted-text small"><%= a.published_date %></span>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

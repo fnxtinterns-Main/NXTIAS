@@ -1,0 +1,41 @@
+<%- include('../partials/head', { pageTitle: 'Mistake Bank | NXT IAS' }) %>
+<%- include('../partials/portal_start', { portalTitle: 'Student Portal', navItems: [
+  { href: '/student/dashboard', label: 'My Classes' },
+  { href: '/student/tests', label: 'Tests' },
+  { href: '/student/mistakes', label: 'Mistake Bank' },
+  { href: '/student/doubts', label: 'Doubts' },
+  { href: '/student/invoices', label: 'Invoices' },
+  { href: '/student/profile', label: 'Profile' },
+  { href: '/student/mains', label: 'Mains Evaluation' },
+] }) %>
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <div><span class="text-xs font-bold text-highlight uppercase">Smart Revision</span><h1 class="text-2xl font-extrabold text-highlight">Wrong-Answer Mistake Bank</h1></div>
+  <div class="flex flex-wrap items-center gap-2 text-xs">
+    <a href="/student/mistakes?status=all" class="px-3 py-1.5 rounded-lg border font-semibold <%= statusFilter === 'all' ? 'bg-secondary text-on-secondary border-secondary' : 'bg-background text-highlight border-line' %>">All</a>
+    <a href="/student/mistakes?status=pending" class="px-3 py-1.5 rounded-lg border font-semibold <%= statusFilter === 'pending' ? 'bg-secondary text-on-secondary border-secondary' : 'bg-background text-highlight border-line' %>">Pending Revision</a>
+    <a href="/student/mistakes?status=revised" class="px-3 py-1.5 rounded-lg border font-semibold <%= statusFilter === 'revised' ? 'bg-secondary text-on-secondary border-secondary' : 'bg-background text-highlight border-line' %>">Revised ✓</a>
+  </div>
+</div>
+<div class="space-y-4">
+  <% for (const m of mistakes) { %>
+    <div class="bg-background rounded-xl border border-line p-5 space-y-2 text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="font-bold text-highlight"><%= m.test_title %> • <%= m.subject %></span>
+        <div class="flex items-center gap-2">
+          <span class="px-2.5 py-0.5 rounded bg-error-bg text-error font-bold">Your: <%= m.selected_option %> | Correct: <%= m.correct_answer %></span>
+          <form method="post">
+            <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+            <input type="hidden" name="question_id" value="<%= m.question_id %>" />
+            <input type="hidden" name="status_filter" value="<%= statusFilter %>" />
+            <button type="submit" class="px-2.5 py-1 rounded border font-bold <%= m.revised ? 'bg-success-bg text-success border-success' : 'bg-surface-hover text-highlight border-line' %>"><%= m.revised ? 'Revised ✓' : 'Mark as Revised' %></button>
+          </form>
+        </div>
+      </div>
+      <p class="text-sm font-semibold text-body"><%= m.question %></p>
+      <% if (m.ai.coreConcept) { %><div class="bg-surface-hover p-3 rounded-lg border border-line text-muted"><strong>Explanation:</strong> <%= m.ai.coreConcept %></div><% } %>
+    </div>
+  <% } %>
+  <% if (!mistakes.length) { %><div class="bg-background rounded-xl border border-line p-6 text-xs text-muted">No mistakes matching this filter.</div><% } %>
+</div>
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

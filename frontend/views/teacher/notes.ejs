@@ -1,0 +1,32 @@
+<%- include('../partials/head', { title: 'Class Notes • Faculty Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Teacher Panel' }) %>
+
+<h1 class="gold-title mb-1">Upload Class Notes & Handouts</h1>
+<p class="muted-text mb-2">Attach PDF handouts or external notes links to a class session.</p>
+
+<div class="surface-card" style="max-width: 720px;">
+  <form method="POST" action="/teacher/notes" enctype="multipart/form-data" class="royal-form">
+    <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+    <div class="form-group">
+      <label>Class Session</label>
+      <select name="session_id" required>
+        <option value="">-- Choose Session --</option>
+        <% sessions.forEach(s => { %>
+          <option value="<%= s.id %>"><%= s.title %> (<%= s.batch_name %>)</option>
+        <% }) %>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Notes URL (optional if uploading PDF)</label>
+      <input type="url" name="notes_url" placeholder="https://..." />
+    </div>
+    <div class="form-group">
+      <label>Or Upload Notes PDF</label>
+      <input type="file" name="notes_file" accept="application/pdf" />
+    </div>
+    <button type="submit" class="btn btn-crimson">Save Notes</button>
+  </form>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

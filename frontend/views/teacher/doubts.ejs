@@ -1,0 +1,35 @@
+<%- include('../partials/head', { title: 'Student Doubts • Faculty Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Teacher Panel' }) %>
+
+<h1 class="gold-title mb-1">Student Doubt Resolution Desk</h1>
+<p class="muted-text mb-2">Answer course-specific questions raised by enrolled students.</p>
+
+<% if (!doubts.length) { %>
+  <div class="surface-card"><p class="muted-text">No student doubts yet.</p></div>
+<% } else { %>
+  <div class="stack-list">
+    <% doubts.forEach(d => { %>
+      <div class="surface-card">
+        <div class="d-flex justify-between align-center flex-wrap gap-1 mb-1">
+          <div>
+            <strong><%= d.course_title || 'General Studies' %></strong> • <span class="muted-text small">@<%= d.student_username %></span>
+          </div>
+          <span class="badge <%= d.status === 'Resolved' ? 'badge-gold' : 'badge-crimson' %>"><%= d.status %></span>
+        </div>
+        <p class="mb-1"><%= d.question_text %></p>
+        <form method="POST" action="/teacher/doubts" class="royal-form">
+          <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+          <input type="hidden" name="doubt_id" value="<%= d.id %>" />
+          <div class="form-group">
+            <label>Faculty Answer</label>
+            <textarea name="answer_text" rows="2" required><%= d.answer_text || '' %></textarea>
+          </div>
+          <button type="submit" class="btn btn-crimson btn-sm">Post Answer</button>
+        </form>
+      </div>
+    <% }) %>
+  </div>
+<% } %>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

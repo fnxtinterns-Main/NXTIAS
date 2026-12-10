@@ -1,0 +1,45 @@
+<%- include('../partials/head', { pageTitle: course.title + ' | NXT IAS' }) %>
+<script type="application/ld+json"><%- schemaJson %></script>
+<section class="bg-secondary text-on-secondary border-b border-on-secondary-divider">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+    <div class="flex flex-wrap gap-2 mb-3">
+      <span class="px-3 py-1 rounded-full bg-crimson text-on-secondary text-xs font-bold"><%= course.stage %></span>
+      <span class="px-3 py-1 rounded-full bg-background border border-line text-on-secondary text-xs"><%= course.mode %> • <%= course.medium %></span>
+      <span class="px-3 py-1 rounded-full bg-background border border-line text-on-secondary text-xs"><%= course.duration %></span>
+    </div>
+    <h1 class="text-2xl sm:text-4xl font-extrabold mb-3"><%= course.title %></h1>
+    <p class="text-on-secondary-muted max-w-3xl text-sm sm:text-base"><%= course.description %></p>
+  </div>
+</section>
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8">
+  <div class="lg:col-span-8 space-y-6">
+    <h2 class="text-xl font-extrabold text-highlight">Upcoming Batches</h2>
+    <div class="bg-background rounded-xl border border-line overflow-x-auto">
+      <table class="w-full text-left text-xs border-collapse responsive-table">
+        <thead>
+          <tr class="bg-secondary text-on-secondary">
+            <th class="p-3">Batch Name</th><th class="p-3">Start Date</th><th class="p-3">Timing</th><th class="p-3">Mode</th><th class="p-3">Enroll</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% for (const batch of batches) { %>
+            <tr class="border-b border-line">
+              <td class="p-3 font-bold text-highlight"><%= batch.name %></td>
+              <td class="p-3"><%= batch.start_date %></td>
+              <td class="p-3"><%= batch.timing %></td>
+              <td class="p-3"><%= batch.mode %></td>
+              <td class="p-3"><a href="/courses/<%= course.slug %>/enroll?batch_id=<%= batch.id %>" class="btn btn-primary text-xs px-3 py-1.5">Enroll &amp; Pay</a></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <aside class="lg:col-span-4 bg-background rounded-xl border border-line p-6 h-fit space-y-4">
+    <div class="text-3xl font-extrabold text-highlight">₹<%= course.fee %> <span class="text-xs font-normal text-body">(+ 18% GST)</span></div>
+    <p class="text-xs text-body">Yes, 18% GST is added at checkout, and a GST Tax Invoice PDF is generated immediately upon enrollment.</p>
+    <a href="/courses/<%= course.slug %>/enroll" class="btn btn-primary w-full">Enroll Now</a>
+    <a href="/contact#demo-booking" class="btn btn-outline w-full">Book Demo</a>
+  </aside>
+</div>
+<%- include('../partials/footer') %>

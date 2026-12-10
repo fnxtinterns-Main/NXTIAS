@@ -1,0 +1,72 @@
+<%- include('../partials/head', { title: 'Attendance • Faculty Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Teacher Panel' }) %>
+
+<h1 class="gold-title mb-1">Class Attendance & Bulk Marking</h1>
+<p class="muted-text mb-2">Select a session to mark all enrolled students present in one click, or update individual status.</p>
+
+<div class="surface-card mb-2">
+  <form method="GET" action="/teacher/attendance" class="d-flex gap-1 align-center flex-wrap">
+    <label for="session_id"><strong>Select Session:</strong></label>
+    <select id="session_id" name="session_id" data-autosubmit style="max-width: 420px;">
+      <% sessions.forEach(s => { %>
+        <option value="<%= s.id %>" <%= selectedSession && selectedSession.id === s.id ? 'selected' : '' %>>
+          <%= s.title %> (<%= s.batch_name %>)
+        </option>
+      <% }) %>
+    </select>
+  </form>
+</div>
+
+<% if (selectedSession) { %>
+  <div class="surface-card mb-2">
+    <div class="d-flex justify-between align-center flex-wrap gap-1 mb-1">
+      <div>
+        <h2 class="section-subtitle"><%= selectedSession.title %></h2>
+        <p class="muted-text small">Enrolled Students: <%= sessionStudents.length %></p>
+      </div>
+      <form method="POST" action="/teacher/attendance">
+        <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+        <input type="hidden" name="session_id" value="<%= selectedSession.id %>" />
+        <input type="hidden" name="action" value="mark_all_present" />
+        <button type="submit" class="btn btn-crimson">Mark All Present</button>
+      </form>
+    </div>
+
+    <% if (!sessionStudents.length) { %>
+      <p class="muted-text">No active students enrolled in this batch yet.</p>
+    <% } else { %>
+      <form method="POST" action="/teacher/attendance">
+        <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+        <input type="hidden" name="session_id" value="<%= selectedSession.id %>" />
+        <input type="hidden" name="action" value="bulk_save" />
+        <div class="table-wrap mb-1">
+          <table class="royal-table">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% sessionStudents.forEach(st => { %>
+                <tr>
+                  <td><strong><%= st.full_name || st.username %></strong> (@<%= st.username %>)</td>
+                  <td>
+                    <select name="status_<%= st.id %>" style="max-width: 160px;">
+                      <option value="Present" <%= st.current_attendance === 'Present' ? 'selected' : '' %>>Present</option>
+                      <option value="Absent" <%= st.current_attendance === 'Absent' ? 'selected' : '' %>>Absent</option>
+                    </select>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+        <button type="submit" class="btn btn-outline-gold">Save Attendance Sheet</button>
+      </form>
+    <% } %>
+  </div>
+<% } %>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

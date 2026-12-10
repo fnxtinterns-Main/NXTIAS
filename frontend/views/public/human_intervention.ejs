@@ -1,0 +1,27 @@
+<%- include('../partials/head', { pageTitle: 'Mains & Mentors | NXT IAS' }) %>
+<div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+  <div class="bg-background rounded-xl border border-line p-6 space-y-3">
+    <h1 class="text-2xl font-extrabold text-highlight">Mains AI + Ex-Bureaucrat Human Intervention</h1>
+    <p class="text-xs text-muted">Daily limit: 3 evaluations/day. Allowed uploads: PDF, PNG, JPG, WEBP (max 10 MB).</p>
+    <form method="post" enctype="multipart/form-data" class="space-y-3 text-xs">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <input type="text" name="topic" placeholder="Question / Topic" required class="px-3 py-2.5 rounded-lg border border-line" />
+        <select name="paper_type" class="px-3 py-2.5 rounded-lg border border-line"><option value="GS-1">GS-1</option><option value="GS-2" selected>GS-2</option><option value="GS-3">GS-3</option><option value="GS-4">GS-4</option><option value="Essay">Essay</option></select>
+      </div>
+      <textarea name="essay_text" rows="5" placeholder="Paste your UPSC Mains answer here..." class="w-full px-3 py-2.5 rounded-lg border border-line"></textarea>
+      <input type="file" name="answer_file" accept=".pdf,.png,.jpg,.jpeg,.webp" class="w-full text-xs text-body" />
+      <button type="submit" class="btn btn-primary text-xs">Submit for Evaluation</button>
+    </form>
+  </div>
+  <div class="space-y-3">
+    <% for (const s of submissions) { %>
+      <div class="bg-background rounded-xl border border-line p-5 text-xs space-y-2">
+        <div class="flex justify-between"><strong class="text-highlight"><%= s.paper_type %> • <%= s.topic %></strong><span class="px-2 py-0.5 rounded bg-surface-hover font-bold"><%= s.status %></span></div>
+        <% if (s.mentor_notes) { %><p class="text-body"><strong>Mentor Notes:</strong> <%= s.mentor_notes %></p><% } %>
+        <% if (s.checked_pdf) { %><a href="/student/mains/<%= s.id %>/checked-pdf" class="btn btn-outline text-xs">Download Checked Copy PDF ↓</a><% } %>
+      </div>
+    <% } %>
+  </div>
+</div>
+<%- include('../partials/footer') %>

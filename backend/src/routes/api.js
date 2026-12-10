@@ -1,0 +1,187 @@
+"use strict";
+
+const express = require("express");
+const { db } = require("../db");
+const {
+  REFRESH_COOKIE,
+  authenticateIdentifier,
+  createEmailVerifyToken,
+  hashPassword,
+  issueAuthSession,
+  jwtRequired,
+  revokeAuthSession,
+  rotateRefreshSession,
+} = require("../auth");
+const { getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
+const { finalizePaidEnrollment, sendMailSafe, verifyRazorpayWebhookSignature } = require("../services");
+
+const router = express.Router();
+
+router.get("/healthz", (_req, res) => {
+  try {
+    db.prepare("SELECT 1").get();
+    return res.json({ status: "ok", db: "connected" });
+  } catch (err) {
+    return res.status(503).json({ status: "error", detail: "Database health check failed." });
+  }
+});
+
+router.post("/api/auth/register", rateLimitMiddleware("api_register", 5, 60), (req, res) => {
+  const { username, email, password, full_name, dpdpa_consent } = req.body || {};
+  if (!username || !email || !password || String(password).length < 8 || !dpdpa_consent) {
+    return res.status(400).json({ error: "Invalid registration payload." });
+  }
+  if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?)").get(username)) {
+    return res.status(409).json({ error: "Username already exists." });
+  }
+  if (db.prepare("SELECT 1 FROM users WHERE lower(email) = lower(?)").get(email)) {
+    return res.status(409).json({ error: "This email is already registered." });
+  }
+  const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
+  const r = db
+    .prepare(
+      "INSERT INTO users (username, email, password_hash, full_name, role, email_verified, dpdpa_consent, dpdpa_consent_at) VALUES (?, ?, ?, ?, 'student', ?, 1, datetime('now'))"
+    )
+    .run(username.trim(), email.trim(), hashPassword(password), (full_name || "").trim(), smtpConfigured ? 0 : 1);
+  const user = db
+    .prepare("SELECT id, username, email, full_name, role, is_staff FROM users WHERE id = ?")
+    .get(r.lastInsertRowid);
+  if (smtpConfigured) {
+    const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
+    sendMailSafe({
+      to: user.email,
+      subject: "Verify your NXT IAS account email",
+      text: `Welcome to NXT IAS!\n\nVerify your email address by opening:\n${verifyUrl}\n`,
+    });
+  }
+  const bundle = issueAuthSession(req, res, user, "api_register");
+  logAudit(req, "JWT_USER_REGISTERED", "User", user.id);
+  return res.status(201).json({
+    user: { id: user.id, username: user.username, email: user.email, role: bundle.role },
+    ...bundle,
+  });
+});
+
+router.post("/api/auth/login", rateLimitMiddleware("api_login", 5, 60), (req, res) => {
+  const { username, email, password } = req.body || {};
+  const identifier = username || email || "";
+  const { user, locked } = authenticateIdentifier(identifier, password);
+  if (!user) return res.status(locked ? 429 : 401).json({ error: "Invalid credentials or account temporarily locked." });
+  const bundle = issueAuthSession(req, res, user, "api_login");
+  return res.json({
+    user: { id: user.id, username: user.username, email: user.email, role: bundle.role },
+    ...bundle,
+  });
+});
+
+// RFC 6749 OAuth 2.0 Token Endpoint (password & refresh_token grants)
+router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), (req, res) => {
+  const grantType = String(req.body?.grant_type || "").trim();
+  if (grantType === "password") {
+    const identifier = req.body?.username || req.body?.email || "";
+    const password = req.body?.password || "";
+    const { user, locked } = authenticateIdentifier(identifier, password);
+    if (!user) {
+      return res.status(locked ? 429 : 401).json({
+        error: "invalid_grant",
+        error_description: "Invalid credentials or account temporarily locked.",
+      });
+    }
+    const bundle = issueAuthSession(req, res, user, "oauth_token");
+    return res.json(bundle);
+  }
+  if (grantType === "refresh_token") {
+    const token = String(req.body?.refresh_token || req.cookies?.[REFRESH_COOKIE] || "").trim();
+    const rotated = rotateRefreshSession(token, req, res);
+    if (rotated.error || !rotated.bundle) {
+      return res.status(401).json({ error: "invalid_grant", error_description: rotated.error || "Invalid refresh token." });
+    }
+    return res.json(rotated.bundle);
+  }
+  return res.status(400).json({
+    error: "unsupported_grant_type",
+    error_description: "Supported grant_type values: 'password', 'refresh_token'.",
+  });
+});
+
+function handleRefresh(req, res) {
+  const token = String((req.body && req.body.refresh_token) || req.cookies?.[REFRESH_COOKIE] || "").trim();
+  const rotated = rotateRefreshSession(token, req, res);
+  if (rotated.error || !rotated.bundle) {
+    return res.status(401).json({ error: rotated.error || "Invalid refresh token.", redirect_to: "/login" });
+  }
+  return res.json(rotated.bundle);
+}
+
+router.post("/auth/refresh", rateLimitMiddleware("auth_refresh", 20, 60), handleRefresh);
+router.post("/api/auth/refresh", rateLimitMiddleware("auth_refresh", 20, 60), handleRefresh);
+
+function handleRevoke(req, res) {
+  revokeAuthSession(req, res);
+  if (req.session) {
+    req.session.destroy(() => {});
+  }
+  return res.json({ status: "revoked", redirect_to: "/login" });
+}
+
+router.post("/auth/revoke", jwtRequired(), handleRevoke);
+router.post("/api/auth/logout", jwtRequired(), handleRevoke);
+
+router.get("/api/auth/session", jwtRequired(), (req, res) =>
+  res.json({
+    active: true,
+    role: req.jwtUser.role,
+    scope: req.jwtUser.scope,
+    session_key: req.authSession.session_key,
+    deck_url: getDeckUrl(req.jwtUser.role),
+  })
+);
+
+router.get("/api/auth/me", jwtRequired(), (req, res) =>
+  res.json({
+    user: req.jwtUser,
+    session_key: req.authSession.session_key,
+    deck_url: getDeckUrl(req.jwtUser.role),
+  })
+);
+
+// Uniform Deck API verification endpoints with strict role-bound RBAC
+router.get("/api/deck/student", jwtRequired(["student"]), (req, res) =>
+  res.json({ deck: "student", role: "student", user: req.jwtUser.username, deck_url: "/student/dashboard" })
+);
+router.get("/api/deck/teacher", jwtRequired(["teacher"]), (req, res) =>
+  res.json({ deck: "teacher", role: "teacher", user: req.jwtUser.username, deck_url: "/teacher/dashboard" })
+);
+router.get("/api/deck/admin", jwtRequired(["admin"]), (req, res) =>
+  res.json({ deck: "admin", role: "admin", user: req.jwtUser.username, deck_url: "/manage/dashboard" })
+);
+
+router.get("/api/auth/admin-stats", jwtRequired(["admin"]), (req, res) => {
+  const totalCourses = db.prepare("SELECT COUNT(*) AS c FROM courses").get().c;
+  const totalEnrollments = db.prepare("SELECT COUNT(*) AS c FROM enrollments").get().c;
+  const totalRevenue = db.prepare("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE status = 'Paid'").get().t;
+  return res.json({
+    total_courses: totalCourses,
+    total_enrollments: totalEnrollments,
+    total_revenue: totalRevenue,
+    requested_by: req.jwtUser.username,
+  });
+});
+
+router.post("/api/razorpay/webhook", (req, res) => {
+  const sig = req.headers["x-razorpay-signature"] || "";
+  const raw = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+  if (!verifyRazorpayWebhookSignature(raw, sig)) {
+    return res.status(400).json({ error: "Invalid webhook signature." });
+  }
+  const event = req.body?.event || "";
+  if (event === "payment.captured" || event === "order.paid") {
+    const payEntity = req.body?.payload?.payment?.entity || {};
+    const orderId = payEntity.order_id;
+    const pay = db.prepare("SELECT id FROM payments WHERE razorpay_order_id = ?").get(orderId);
+    if (pay) finalizePaidEnrollment(pay.id, payEntity.id || "");
+  }
+  return res.json({ status: "ok" });
+});
+
+module.exports = router;

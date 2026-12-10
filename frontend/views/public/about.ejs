@@ -1,0 +1,17 @@
+<%- include('../partials/head', { pageTitle: 'About Us | NXT IAS' }) %>
+<div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+  <div class="space-y-2">
+    <h1 class="text-3xl font-extrabold text-highlight">About NXT IAS Academy</h1>
+    <p class="text-sm text-body max-w-3xl">Futurenxt Edutech Pvt. Ltd. — Hybrid UPSC CSE coaching across Ranchi, Patna, and Live Online, combining AI analytics with Ex-Bureaucrat mentorship.</p>
+  </div>
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <% for (const fac of facultyList) { %>
+      <div class="bg-background rounded-xl border border-line p-6 space-y-1.5 text-xs">
+        <h2 class="text-lg font-extrabold text-highlight"><%= fac.name %></h2>
+        <div class="text-accent font-semibold"><%= fac.designation %> • <%= fac.experience %></div>
+        <p class="text-body pt-1"><%= fac.bio %></p>
+      </div>
+    <% } %>
+  </div>
+</div>
+<%- include('../partials/footer') %>

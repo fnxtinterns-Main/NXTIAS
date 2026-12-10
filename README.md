@@ -1,16 +1,39 @@
-# NXT IAS — UPSC CSE Platform (Next.js / Hostinger Node.js 22.x)
+# NXT IAS — UPSC CSE Hybrid Coaching & LMS Platform
 
-> **Learn • Lead • Serve**  
-> Built with **Next.js 14 + TypeScript + Tailwind CSS** for direct deployment on **Hostinger Node.js 22.x Web App Hosting**.
+Production-ready **Node.js + Express + EJS + SQLite (`node:sqlite`)** platform styled in the **Signature Royal Dark** theme (`#121212` / `#1E1E1E` / `#F5F2EB` / `#D4AF37` / `#8B1E1E`), structured cleanly into separate **`backend/`** and **`frontend/`** folders.
 
-## Security, OAuth 2.0 & RBAC Architecture
-- **Unified Auth + Role-Based Deck Routing:** Email/Password (`/login`, `/admin-panal-login`, `/api/auth/login`) and OAuth 2.0 (`/api/oauth/login`, `/api/oauth/callback`, `/api/auth/oauth/token`) issue a server-tracked `session_key` and HS256 OAuth Access/Refresh JWTs bound to the user's role (`student`, `teacher`, or `admin`).
-- **Strict Cross-Deck Isolation:** Edge Middleware (`src/middleware.ts`) + server API guards (`requireDeckApi`) isolate `/student/*`, `/teacher/*`, and `/manage/*` (returning `403` + `X-Redirect-To` on cross-role access).
-- **Session Refresh & Revocation:** `POST /api/auth/refresh` re-verifies the active `session_key` and role; `POST /api/auth/logout` revokes the session immediately.
-- **`.env` Admin Bootstrap:** On first boot when zero Admin accounts exist, `ADMIN_ID` / `ADMIN_EMAIL` and `ADMIN_INITIAL_PASSWORD` are read from `.env`, hashed with `bcryptjs` (12 salt rounds), and purged from runtime memory.
+## Architecture
 
-## Hostinger Node.js 22.x Settings
-- **Framework preset:** `Next.js` (or `Other`)
-- **Node version:** `22.x`
-- **Build command:** `npm run build`
-- **Entry file / Start command:** `src/server.js` (`npm start`)
+- **`backend/`** — Server, APIs, database, security & business logic
+  - `server.js` — Express entrypoint, Helmet CSP, session/CSRF middleware, and 10-minute class-reminder scheduler
+  - `src/db.js` — Built-in `node:sqlite` (`DatabaseSync`) schema & WAL connection (`backend/data/nxtias.sqlite3`)
+  - `src/auth.js` — `bcryptjs` password hashing, session RBAC (`student` / `faculty` / `admin`), JWT access/refresh tokens, and brute-force lockout
+  - `src/security.js` — CSRF protection, magic-byte file upload validation (up to 20 MB images), protected media serving (`backend/media/`), rate limiter, and audit logging
+  - `src/services.js` — `+ 18% GST` checkout calculator, Razorpay HMAC-SHA256 verification, PDFKit GST invoice generator, Gemini AI Mains evaluator, and Nodemailer helper
+  - `src/i18n.js` — Bilingual (`en` / `hi`) dictionary
+  - `src/seed.js` — Idempotent initial data seeder
+  - `src/routes/` — `public.js`, `student.js`, `teacher.js`, `manage.js`, `api.js`
+  - `tests/app.test.js` — End-to-end test suite (`node:test`)
+- **`frontend/`** — Templates, CSS design tokens, client scripts, fonts & posters
+  - `views/` — EJS templates (`partials/`, `public/`, `student/`, `teacher/`, `manage/`, `errors/`)
+  - `static/` — Design tokens (`css/tokens.css`), Tailwind source (`css/input.css`), compiled bundle (`css/app.min.css`), JS (`js/`), fonts (`fonts/`), and posters (`images/`)
+
+## Quick Start (Local)
+
+Requires **Node.js 22.5+** (tested on Node `v24.18.0`).
+
+```bash
+npm install
+npm run build:css
+npm test
+npm start
+```
+
+Open `http://127.0.0.1:3000/`.
+
+## Hostinger Node.js Deployment
+
+1. Upload the repository (or connect Git) and select **Node.js 22+ / 24**.
+2. Set Application Startup File to **`backend/server.js`**.
+3. Copy `.env.example` to the ignored `backend/.env` file and configure the required environment variables. For first-time Admin creation, set `ADMIN_EMAIL` or `ADMIN_ID` and a unique `ADMIN_INITIAL_PASSWORD` of at least 12 characters. Optionally set `ADMIN_LOGIN_PATH` to an unlinked, private login path. The password is consumed and removed from the process environment during initialization; it is only used when the database has no Admin account.
+4. Run `npm install && npm run build` during build, then start the app.

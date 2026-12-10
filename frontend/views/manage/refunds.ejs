@@ -1,0 +1,51 @@
+<%- include('../partials/head', { title: 'Refunds • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Payment Refunds</h1>
+<p class="muted-text mb-2">Process a refund for a verified payment and automatically cancel the linked enrollment.</p>
+
+<div class="surface-card">
+  <h2 class="section-subtitle mb-1">Recent Transactions</h2>
+  <% if (!recentPayments.length) { %>
+    <p class="muted-text">No transactions available.</p>
+  <% } else { %>
+    <div class="table-wrap">
+      <table class="royal-table">
+        <thead>
+          <tr>
+            <th>Invoice</th>
+            <th>Student</th>
+            <th>Course</th>
+            <th>Amount</th>
+            <th>Status / Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% recentPayments.forEach(p => { %>
+            <tr>
+              <td><%= p.invoice_number %></td>
+              <td><%= p.username %></td>
+              <td><%= p.course_title %></td>
+              <td>₹<%= Number(p.amount).toLocaleString('en-IN') %></td>
+              <td>
+                <% if (p.status === 'Paid') { %>
+                  <form method="POST" action="/manage/refunds/process" class="d-flex gap-1 align-center">
+                    <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+                    <input type="hidden" name="payment_id" value="<%= p.id %>" />
+                    <input type="text" name="reason" value="Requested by student" style="max-width: 180px;" />
+                    <button type="submit" class="btn btn-crimson btn-sm">Issue Refund</button>
+                  </form>
+                <% } else { %>
+                  <span class="badge badge-gold"><%= p.status %></span>
+                <% } %>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

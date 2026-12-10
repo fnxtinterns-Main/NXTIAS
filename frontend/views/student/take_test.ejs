@@ -1,0 +1,25 @@
+<%- include('../partials/head', { pageTitle: testObj.title + ' | NXT IAS', extraJs: '/static/js/student/take_test.js' }) %>
+<div class="max-w-4xl mx-auto px-4 py-8 space-y-6">
+  <div class="bg-secondary text-on-secondary rounded-2xl p-5 border border-line flex items-center justify-between gap-4">
+    <div><h1 class="text-xl font-extrabold text-highlight"><%= testObj.title %></h1><p class="text-xs text-muted"><%= testObj.subject %> • +<%= testObj.positive_marks %> / -<%= testObj.negative_marks %></p></div>
+    <div class="px-4 py-2 rounded-lg bg-accent text-canvas font-mono font-bold text-sm" id="cbt-timer" data-duration-minutes="<%= testObj.duration_minutes %>" data-test-id="<%= testObj.id %>"><%= testObj.duration_minutes %>:00</div>
+  </div>
+  <form method="post" id="cbt-form" class="space-y-4">
+    <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+    <% questions.forEach((q, idx) => { %>
+      <div class="bg-background rounded-xl border border-line p-5 space-y-3 text-xs">
+        <p class="text-sm font-bold text-highlight">Q<%= idx + 1 %>. <%= q.question %></p>
+        <div class="space-y-2">
+          <% for (const opt of q.options) { %>
+            <label class="flex items-center gap-2 p-2.5 rounded-lg bg-surface-hover border border-line cursor-pointer">
+              <input type="radio" name="q_<%= q.id %>" value="<%= opt.key %>" />
+              <span><strong><%= opt.key %>.</strong> <%= opt.text %></span>
+            </label>
+          <% } %>
+        </div>
+      </div>
+    <% }) %>
+    <button type="submit" class="btn btn-primary w-full">Submit Test</button>
+  </form>
+</div>
+<%- include('../partials/footer') %>

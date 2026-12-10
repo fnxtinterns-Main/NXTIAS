@@ -1,0 +1,29 @@
+<%- include('../partials/head', { pageTitle: 'Watch Lecture | NXT IAS', extraJs: '/static/js/student/player.js' }) %>
+<%- include('../partials/portal_start', { portalTitle: 'Student Portal', navItems: [
+  { href: '/student/dashboard', label: 'My Classes' },
+  { href: '/student/tests', label: 'Tests' },
+  { href: '/student/mistakes', label: 'Mistake Bank' },
+  { href: '/student/doubts', label: 'Doubts' },
+  { href: '/student/invoices', label: 'Invoices' },
+  { href: '/student/profile', label: 'Profile' },
+  { href: '/student/mains', label: 'Mains Evaluation' },
+] }) %>
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <div><span class="text-xs font-bold text-highlight uppercase">Recorded Lecture Player</span><h1 class="text-xl font-extrabold text-highlight"><%= rec.session_title %></h1><p class="text-xs text-muted"><%= rec.course_title %> • <%= rec.faculty_name || 'Faculty' %></p></div>
+  <div class="flex items-center gap-2"><span id="player-progress-label" class="px-3 py-1.5 rounded-lg bg-surface-hover border border-line text-xs font-bold text-highlight"><%= progressPercent %>% watched</span><a href="/student/dashboard" class="btn btn-outline text-xs">← Dashboard</a></div>
+</div>
+<input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+<div class="relative w-full aspect-video rounded-2xl overflow-hidden border border-line bg-secondary shadow-lg">
+  <% if (rec.video_file) { %>
+    <video controls preload="metadata" data-recording-player data-progress-url="/student/recordings/<%= rec.id %>/progress" data-start-seconds="<%= watchedSeconds %>" class="w-full h-full bg-secondary">
+      <source src="/student/recordings/<%= rec.id %>/stream" />
+    </video>
+  <% } else if (embedUrl) { %>
+    <iframe src="<%= embedUrl %>" title="<%= rec.session_title %>" allowfullscreen class="w-full h-full border-0"></iframe>
+  <% } else { %>
+    <div class="w-full h-full flex flex-col items-center justify-center p-8 text-center space-y-3"><a href="<%= rec.video_url %>" target="_blank" rel="noopener noreferrer" class="btn btn-primary text-xs">Open Recording ↗</a></div>
+  <% } %>
+  <div class="pointer-events-none select-none absolute top-3 right-3 px-2.5 py-1 rounded bg-secondary text-on-secondary text-[11px] font-semibold border border-line opacity-80"><%= user.username %></div>
+</div>
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>
