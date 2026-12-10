@@ -27,6 +27,7 @@ THEME_CSS_PATH = FRONTEND_DIR / "static" / "css" / "tokens.css"
 TRUSTED_PROXY_COUNT = int(os.environ.get("TRUSTED_PROXY_COUNT", "1"))
 _raw_admin_url = os.environ.get("DJANGO_ADMIN_URL", "admin/").strip().lstrip("/") or "admin/"
 ADMIN_URL_PATH = _raw_admin_url if _raw_admin_url.endswith("/") else f"{_raw_admin_url}/"
+ADMIN_LOGIN_PATH = os.environ.get("ADMIN_LOGIN_PATH", "admin-panal-login").strip().strip("/") or "admin-panal-login"
 
 INSTALLED_APPS = [
     "django.contrib.admin",

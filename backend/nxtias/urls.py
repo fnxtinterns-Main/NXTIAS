@@ -21,6 +21,7 @@ def robots_txt(request):
         "Disallow: /dashboard/",
         "Disallow: /api/",
         "Disallow: /admin/",
+        f"Disallow: /{settings.ADMIN_LOGIN_PATH}",
         "Disallow: /login",
         "Disallow: /logout",
         "Disallow: /password-reset",

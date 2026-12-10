@@ -1,5 +1,6 @@
 """URL configuration for public pages."""
 
+from django.conf import settings
 from django.contrib.auth import views as auth_views
 from django.urls import path, reverse_lazy
 
@@ -47,6 +48,7 @@ urlpatterns = [
     path("human-intervention", mains.human_intervention, name="human_intervention"),
     path("human-intervention/status/<int:submission_id>", mains.essay_status_partial, name="essay_status_partial"),
     path("login", login.login_view, name="login"),
+    path(settings.ADMIN_LOGIN_PATH, login.admin_login_view, name="admin_login"),
     path("logout", login.logout_view, name="logout"),
     path("oauth/login", oauth.oauth_login_view, name="oauth_login"),
     path("oauth/callback", oauth.oauth_callback_view, name="oauth_callback"),

@@ -229,6 +229,35 @@ def test_initial_admin_setup_reads_env_hashes_bcrypt_and_clears_plaintext(monkey
     assert "ADMIN_INITIAL_PASSWORD" not in os.environ
 
 
+def test_admin_login_route_enforces_admin_role_only():
+    from django.core.cache import cache
+
+    cache.clear()
+    adm = User.objects.get(username="admin")
+    adm.set_password("AdminPortal!2027")
+    adm.email = "fnxt.admin@gmail.com"
+    adm.save()
+
+    stu = User.objects.get(username="aarav_ias")
+    stu.set_password("StuPortal!2027")
+    stu.save()
+
+    c = Client()
+    assert c.get("/admin-panal-login").status_code == 200
+
+    # Student credentials must be rejected with 403 on /admin-panal-login
+    res_stu = c.post("/admin-panal-login", {"username": stu.username, "password": "StuPortal!2027"})
+    assert res_stu.status_code == 403
+    assert not res_stu.wsgi_request.user.is_authenticated
+
+    # Admin credentials succeed, issue Session Key + OAuth cookies, and route to /manage/dashboard
+    res_adm = c.post("/admin-panal-login", {"username": adm.email, "password": "AdminPortal!2027"})
+    assert res_adm.status_code == 302
+    assert res_adm.url == "/manage/dashboard"
+    assert "nxtias_access_token" in res_adm.cookies
+    assert "nxtias_session_key" in res_adm.cookies
+
+
 def test_passwords_use_bcrypt_and_upgrade_existing_pbkdf2_hashes():
     raw_password = secrets.token_urlsafe(24)
     user = User.objects.create_user(username="hash_upgrade", password=raw_password)

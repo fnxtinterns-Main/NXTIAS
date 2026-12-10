@@ -1,15 +1,15 @@
 {% extends "layouts/public.html" %}
 {% load i18n %}
 
-{% block title %}{% trans "Sign In" %} | NXT IAS{% endblock %}
+{% block title %}{% if admin_login_mode %}Admin Deck Sign In{% else %}{% trans "Sign In" %}{% endif %} | NXT IAS{% endblock %}
 {% block meta_description %}Sign in to your NXT IAS learning portal.{% endblock %}
 
 {% block content %}
 <div class="max-w-md mx-auto px-4 py-12">
   <div class="bg-background rounded-2xl border border-line p-7 shadow-lg space-y-5">
     <div class="text-center">
-      <h1 class="text-2xl font-extrabold text-highlight">Sign in to NXT IAS</h1>
-      <p class="text-xs text-body mt-1">Use your Email/User ID and password.</p>
+      <h1 class="text-2xl font-extrabold text-highlight">{% if admin_login_mode %}Admin Deck Sign In{% else %}Sign in to NXT IAS{% endif %}</h1>
+      <p class="text-xs text-body mt-1">{% if admin_login_mode %}Authorized administrator credentials required.{% else %}Use your Email/User ID and password.{% endif %}</p>
     </div>
 
     <form method="post" class="space-y-4">

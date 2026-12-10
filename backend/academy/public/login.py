@@ -52,9 +52,10 @@ def authenticate_user_identifier(request, identifier: str, password: str):
     return user, False
 
 
-def login_view(request):
+def _handle_login_request(request, admin_only: bool = False):
     ctx = base_context(request)
-    ctx["oauth_enabled"] = is_oauth_configured()
+    ctx["oauth_enabled"] = False if admin_only else is_oauth_configured()
+    ctx["admin_login_mode"] = admin_only
 
     if request.method == "GET" and request.user.is_authenticated:
         role = get_user_role(request.user)
@@ -81,13 +82,24 @@ def login_view(request):
             )
             return render(request, "public/login.html", ctx, status=429 if locked else 200)
 
+        role = get_user_role(user)
+        if admin_only and role != "admin":
+            log_audit(
+                request,
+                "ADMIN_LOGIN_DENIED",
+                target_model="User",
+                target_id=user.id,
+                metadata={"role": role, "path": request.path},
+            )
+            messages.error(request, "Administrator access required for this login portal.")
+            return render(request, "public/login.html", ctx, status=403)
+
         auth_bundle = issue_auth_session_and_tokens(request, user, auth_method="password")
-        role = auth_bundle["role"]
         next_url = (request.GET.get("next") or request.POST.get("next") or "").strip()
         target_url = resolve_post_login_redirect(role, next_url)
         log_audit(
             request,
-            "LOGIN_SUCCESS",
+            "ADMIN_LOGIN_SUCCESS" if admin_only else "LOGIN_SUCCESS",
             target_model="User",
             target_id=user.id,
             metadata={"role": role, "auth_method": "password", "deck_url": target_url},
@@ -103,6 +115,14 @@ def login_view(request):
         return resp
 
     return render(request, "public/login.html", ctx)
+
+
+def login_view(request):
+    return _handle_login_request(request, admin_only=False)
+
+
+def admin_login_view(request):
+    return _handle_login_request(request, admin_only=True)
 
 
 def verify_email_view(request, token: str):
