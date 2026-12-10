@@ -29,6 +29,7 @@ async function evaluateWithGemini(
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: "application/json" },
         }),
+        signal: AbortSignal.timeout(15000),
       }
     );
     if (!res.ok) return null;

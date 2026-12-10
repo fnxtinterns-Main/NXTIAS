@@ -45,6 +45,7 @@ export async function exchangeOAuthCodeForEmail(
         redirect_uri: redirectUri,
         grant_type: "authorization_code",
       }),
+      signal: AbortSignal.timeout(10000),
     });
     if (!tokenRes.ok) {
       return { error: "Failed to exchange OAuth authorization code." };
@@ -57,6 +58,7 @@ export async function exchangeOAuthCodeForEmail(
 
     const userinfoRes = await fetch(getOAuthUserinfoUrl(), {
       headers: { Authorization: `Bearer ${providerToken}` },
+      signal: AbortSignal.timeout(10000),
     });
     if (!userinfoRes.ok) {
       return { error: "Failed to retrieve verified profile from OAuth provider." };
