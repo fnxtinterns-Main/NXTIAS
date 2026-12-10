@@ -1,4 +1,0 @@
-/* Teacher deck live status indicator */
-.live-pulse-dot {
-  background-color: var(--color-error);
-}
