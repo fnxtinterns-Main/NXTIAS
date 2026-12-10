@@ -13,6 +13,11 @@ def course_poster_upload_to(instance, filename: str) -> str:
     return f"courses/posters/{uuid.uuid4().hex}{ext}"
 
 
+def course_material_upload_to(instance, filename: str) -> str:
+    ext = Path(filename).suffix.lower() or ".bin"
+    return f"materials/{uuid.uuid4().hex}{ext}"
+
+
 class Faculty(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
@@ -80,7 +85,9 @@ class Course(models.Model):
     poster = models.ImageField(upload_to=course_poster_upload_to, blank=True, null=True)
     faculty = models.ManyToManyField(Faculty, related_name="courses", blank=True)
     is_featured = models.BooleanField(default=False)
+    is_published = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         app_label = "academy"
@@ -92,8 +99,13 @@ class Course(models.Model):
     @property
     def next_batch(self):
         today = timezone.localdate()
-        upcoming = self.batches.filter(start_date__gte=today).order_by("start_date").first()
-        return upcoming or self.batches.order_by("start_date").first()
+        prefetched_batches = getattr(self, "_prefetched_objects_cache", {}).get("batches")
+        if prefetched_batches is not None:
+            upcoming = next((batch for batch in prefetched_batches if batch.start_date >= today), None)
+            return upcoming or (prefetched_batches[0] if prefetched_batches else None)
+        active_batches = self.batches.filter(is_active=True)
+        upcoming = active_batches.filter(start_date__gte=today).order_by("start_date").first()
+        return upcoming or active_batches.order_by("start_date").first()
 
 
 class Batch(models.Model):
@@ -104,6 +116,8 @@ class Batch(models.Model):
     seats_total = models.PositiveIntegerField(default=120)
     seats_filled = models.PositiveIntegerField(default=42)
     mode = models.CharField(max_length=30, choices=Course.MODE_CHOICES, default="Online")
+    is_active = models.BooleanField(default=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         app_label = "academy"
@@ -112,6 +126,13 @@ class Batch(models.Model):
 
     def __str__(self) -> str:
         return f"{self.course.title} — {self.name}"
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            kwargs["update_fields"] = set(update_fields) | {"updated_at"}
+        super().save(*args, **kwargs)
+        Course.objects.filter(pk=self.course_id).update(updated_at=timezone.now())
 
     @property
     def seats_left(self) -> int:
@@ -152,7 +173,7 @@ class CourseMaterial(models.Model):
         "academy.ClassSession", on_delete=models.SET_NULL, null=True, blank=True, related_name="materials"
     )
     title = models.CharField(max_length=220)
-    file = models.FileField(upload_to="materials/", blank=True, null=True)
+    file = models.FileField(upload_to=course_material_upload_to, blank=True, null=True)
     external_url = models.URLField(blank=True)
     uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -30,10 +30,10 @@ def test_result(request, attempt_id: int):
         for s in subject_labels
     ]
 
-    all_attempts = TestAttempt.objects.filter(test=attempt.test)
-    total_attempts = all_attempts.count()
-    rank = all_attempts.filter(score__gt=attempt.score).count() + 1
-    stats = all_attempts.aggregate(topper=Max("score"), avg=Avg("score"))
+    user_attempts = TestAttempt.objects.filter(test=attempt.test, user=request.user)
+    total_attempts = user_attempts.count()
+    rank = user_attempts.filter(score__gt=attempt.score).count() + 1
+    stats = user_attempts.aggregate(topper=Max("score"), avg=Avg("score"))
 
     ctx.update(
         {

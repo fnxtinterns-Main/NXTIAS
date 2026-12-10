@@ -1,22 +1,14 @@
 """Root URL Configuration for NXT IAS."""
 
-import os
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
-from django.contrib.sitemaps.views import sitemap
 from django.http import HttpResponse
 from django.shortcuts import render
 from django.urls import include, path
 
 from academy.api.health import healthz
-from academy.shared.sitemaps import CourseSitemap, CurrentAffairsSitemap, StaticViewSitemap
-
-sitemaps = {
-    "static": StaticViewSitemap,
-    "courses": CourseSitemap,
-    "current_affairs": CurrentAffairsSitemap,
-}
+from academy.shared.sitemaps import sitemap_section, sitemap_xml
 
 
 def robots_txt(request):
@@ -26,15 +18,28 @@ def robots_txt(request):
         "Disallow: /manage",
         "Disallow: /teacher",
         "Disallow: /student",
-        f"Sitemap: {request.build_absolute_uri('/sitemap.xml')}",
+        "Disallow: /dashboard/",
+        "Disallow: /api/",
+        "Disallow: /admin/",
+        "Disallow: /login",
+        "Disallow: /logout",
+        "Disallow: /password-reset",
+        "Disallow: /reset/",
+        "Disallow: /verify-email/",
+        "Disallow: /human-intervention",
+        "Disallow: /courses/*/enroll",
+        "Disallow: /toggle-lang",
+        "Disallow: /healthz",
+        f"Sitemap: {settings.CANONICAL_SITE_URL}/sitemap.xml",
     ]
-    return HttpResponse("\n".join(lines), content_type="text/plain")
+    return HttpResponse("\n".join(lines) + "\n", content_type="text/plain; charset=utf-8")
 
 
 urlpatterns = [
     path("healthz", healthz, name="healthz"),
     path(settings.ADMIN_URL_PATH, admin.site.urls),
-    path("sitemap.xml", sitemap, {"sitemaps": sitemaps}, name="django.contrib.sitemaps.views.sitemap"),
+    path("sitemap.xml", sitemap_xml, name="sitemap_xml"),
+    path("sitemap/<str:section>.xml", sitemap_section, name="sitemap_section"),
     path("robots.txt", robots_txt, name="robots_txt"),
     path("", include("academy.urls")),
 ]

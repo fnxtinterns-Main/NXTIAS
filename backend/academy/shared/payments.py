@@ -95,7 +95,7 @@ def finalize_paid_enrollment(request, payment: Payment, rzp_payment_id: str) -> 
             enrollment.status = "Waitlist"
         else:
             batch.seats_filled = F("seats_filled") + 1
-            batch.save(update_fields=["seats_filled"])
+            batch.save(update_fields=["seats_filled", "updated_at"])
             enrollment.status = "Active"
         enrollment.save(update_fields=["status"])
         locked_payment.status = "Paid"

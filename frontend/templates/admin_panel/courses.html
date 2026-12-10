@@ -29,6 +29,7 @@
       </div>
       <textarea aria-label="Course description" name="description" rows="2" placeholder="Course description..." class="w-full px-3 py-2 rounded-lg border border-line"></textarea>
       <label class="flex items-center gap-2"><input type="checkbox" name="is_featured" class="accent-highlight" /> Feature on Home Page</label>
+      <label class="flex items-center gap-2"><input type="hidden" name="is_published" value="off" /><input type="checkbox" name="is_published" value="on" checked class="accent-highlight" /> Publish publicly</label>
       <button type="submit" class="btn btn-secondary w-full">Create Course</button>
     </form>
   </div>
@@ -55,6 +56,7 @@
                 <div>
                   {{ c.title }}
                   {% if c.is_featured %}<span class="ml-1 px-2 py-0.5 rounded-full bg-surface-hover border border-accent text-[10px] font-bold">Featured</span>{% endif %}
+                  {% if c.is_published %}<span class="ml-1 px-2 py-0.5 rounded-full bg-success-bg text-success text-[10px] font-bold">Published</span>{% else %}<span class="ml-1 px-2 py-0.5 rounded-full bg-surface-hover text-body text-[10px] font-bold">Draft</span>{% endif %}
                 </div>
               </div>
             </td>
@@ -77,6 +79,7 @@
                     </div>
                     <input type="file" name="poster" accept=".png,.jpg,.jpeg,.webp" class="w-full text-[11px]" />
                     <label class="flex items-center gap-1.5 text-[11px]"><input type="checkbox" name="is_featured" {% if c.is_featured %}checked{% endif %} /> Featured</label>
+                    <label class="flex items-center gap-1.5 text-[11px]"><input type="hidden" name="is_published" value="off" /><input type="checkbox" name="is_published" value="on" {% if c.is_published %}checked{% endif %} /> Published</label>
                     <button type="submit" class="btn btn-primary text-xs w-full py-1">Save</button>
                   </form>
                 </details>

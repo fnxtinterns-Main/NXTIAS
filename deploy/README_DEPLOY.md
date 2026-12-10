@@ -9,9 +9,25 @@ cp .env.example .env
 # - DJANGO_SECRET_KEY (50+ chars)
 # - DJANGO_ADMIN_URL (non-default secret path, e.g. nxt-portal-9f3a/)
 # - POSTGRES_PASSWORD
+# - POSTGRES_APP_PASSWORD and POSTGRES_MIGRATOR_PASSWORD (distinct URL-safe values)
 # - COMPANY_GSTIN & COMPANY_ADDRESS
 # - RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET
 ```
+
+The database bootstrap role is reserved for PostgreSQL initialization. The web and
+reminder services use the restricted application role; a one-shot `migrate` service
+uses the separate migration role.
+
+For an existing `pg_data` volume, stop the old app services, start `db`, then run
+the role setup once before starting the upgraded stack:
+```bash
+docker compose stop web reminder_cron
+docker compose up -d db redis
+docker compose exec db sh /docker-entrypoint-initdb.d/01-create-runtime-roles.sh
+docker compose up -d --build
+```
+The setup transfers objects owned by the bootstrap role to the migration role and
+grants the application role only data access.
 
 ## 2. Start Stack (HTTP-only first)
 ```bash

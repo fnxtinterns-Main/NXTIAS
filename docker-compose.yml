@@ -6,8 +6,13 @@ services:
       POSTGRES_DB: nxtias_db
       POSTGRES_USER: nxtias_admin
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-nxtias_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}
+      POSTGRES_MIGRATOR_USER: ${POSTGRES_MIGRATOR_USER:-nxtias_migrator}
+      POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?POSTGRES_MIGRATOR_PASSWORD is required}
     volumes:
       - pg_data:/var/lib/postgresql/data
+      - ./deploy/postgres/01-create-runtime-roles.sh:/docker-entrypoint-initdb.d/01-create-runtime-roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nxtias_admin -d nxtias_db"]
       interval: 10s
@@ -30,9 +35,12 @@ services:
       - .env
     environment:
       GUNICORN_BIND: 0.0.0.0:8000
-      DATABASE_URL: postgresql://nxtias_admin:${POSTGRES_PASSWORD}@db:5432/nxtias_db
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-nxtias_app}:${POSTGRES_APP_PASSWORD}@db:5432/nxtias_db
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/1}
       DATABASE_SSL_REQUIRE: ${DATABASE_SSL_REQUIRE:-false}
+      POSTGRES_PASSWORD: ""
+      POSTGRES_APP_PASSWORD: ""
+      POSTGRES_MIGRATOR_PASSWORD: ""
     volumes:
       - static_vol:/app/staticfiles
       - media_vol:/app/media
@@ -41,11 +49,27 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     command: >
-      sh -c "if [ -z \"${REDIS_URL:-}\" ]; then python manage.py createcachetable; fi &&
-             python manage.py migrate --noinput &&
-             python manage.py collectstatic --noinput &&
+      sh -c "python manage.py collectstatic --noinput &&
              gunicorn nxtias.wsgi:application -c /app/deploy/gunicorn.conf.py"
+
+  migrate:
+    build: .
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_MIGRATOR_USER:-nxtias_migrator}:${POSTGRES_MIGRATOR_PASSWORD}@db:5432/nxtias_db
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/1}
+      DATABASE_SSL_REQUIRE: ${DATABASE_SSL_REQUIRE:-false}
+      POSTGRES_PASSWORD: ""
+      POSTGRES_APP_PASSWORD: ""
+    depends_on:
+      db:
+        condition: service_healthy
+    command: python manage.py migrate --noinput
 
   nginx:
     image: nginx:1.27-alpine
@@ -65,9 +89,12 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://nxtias_admin:${POSTGRES_PASSWORD}@db:5432/nxtias_db
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-nxtias_app}:${POSTGRES_APP_PASSWORD}@db:5432/nxtias_db
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/1}
       DATABASE_SSL_REQUIRE: ${DATABASE_SSL_REQUIRE:-false}
+      POSTGRES_PASSWORD: ""
+      POSTGRES_APP_PASSWORD: ""
+      POSTGRES_MIGRATOR_PASSWORD: ""
     depends_on:
       db:
         condition: service_healthy

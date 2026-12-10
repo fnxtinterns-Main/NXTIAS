@@ -182,8 +182,11 @@ def test_file_signature_validation_and_seo_canonical_robots():
 
     c = Client()
     pub_html = c.get("/courses?stage=Foundation").content.decode()
-    assert 'rel="canonical" href="http://testserver/courses"' in pub_html
+    assert 'rel="canonical" href="https://nxtias.in/courses"' in pub_html
+    assert 'rel="canonical" href="https://testserver/' not in pub_html
     assert "hreflang" not in pub_html
+    login_html = c.get("/login").content.decode()
+    assert 'name="robots" content="noindex,nofollow"' in login_html
 
     c.force_login(User.objects.get(username="aarav_ias"))
     stu_html = c.get("/student/dashboard").content.decode()

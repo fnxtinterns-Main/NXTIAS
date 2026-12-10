@@ -6,6 +6,10 @@ from django.utils import translation
 from django.utils.http import url_has_allowed_host_and_scheme
 
 
+def seo_context(request) -> dict[str, str]:
+    return {"canonical_site_url": settings.CANONICAL_SITE_URL}
+
+
 def safe_referer_redirect(request, fallback: str = "/"):
     """Redirect to HTTP_REFERER only if it targets this host."""
     referer = request.META.get("HTTP_REFERER", "")

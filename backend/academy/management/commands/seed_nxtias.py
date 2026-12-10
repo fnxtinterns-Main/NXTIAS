@@ -1,8 +1,9 @@
 """Seed script: 10 courses, 20 batches, 50 class sessions, faculty, coupons, and AI data."""
 
 from datetime import date, time, timedelta
+from django.conf import settings
 from django.contrib.auth.models import User
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from academy.models import (
     Attendance,
@@ -33,6 +34,8 @@ class Command(BaseCommand):
         if not options.get("demo"):
             self.stdout.write(self.style.WARNING("No --demo flag provided. Skipping demo data in production."))
             return
+        if not settings.ALLOW_DEMO_SEED:
+            raise CommandError("Demo seeding is disabled in this environment.")
         if CurrentAffairsArticle.objects.count() == 0:
             ca_items = [
                 ("digital-public-infrastructure-g20", "Digital Public Infrastructure (DPI) & Global South", "Economy & Governance", "India Stack (Aadhaar, UPI, DigiLocker) recognized as a global benchmark for inclusive service delivery."),
@@ -60,19 +63,21 @@ class Command(BaseCommand):
             return
 
         # 1. Users (Admin + Demo Student)
-        admin_user, _ = User.objects.get_or_create(
+        admin_user, admin_created = User.objects.get_or_create(
             username="admin",
             defaults={"email": "admin@nxtias.in", "is_staff": True, "is_superuser": True},
         )
-        admin_user.set_password("admin123")
-        admin_user.save()
+        if admin_created:
+            admin_user.set_unusable_password()
+            admin_user.save(update_fields=["password"])
 
-        student, _ = User.objects.get_or_create(
+        student, student_created = User.objects.get_or_create(
             username="aarav_ias",
             defaults={"first_name": "Aarav Sharma", "email": "aarav@nxtias.in"},
         )
-        student.set_password("nxtias123")
-        student.save()
+        if student_created:
+            student.set_unusable_password()
+            student.save(update_fields=["password"])
         UserProfile.objects.update_or_create(
             user=student,
             defaults={"role": "student", "dpdpa_consent": True, "email_verified": True},

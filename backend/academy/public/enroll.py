@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
+from django.db.models import Prefetch
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -27,8 +28,8 @@ def _compute_checkout_totals(course_fee: int, discount_amount: int) -> tuple[int
 @require_POST
 def create_razorpay_order(request, slug: str):
     """Step 1 of checkout: compute amount server-side and create a Razorpay Order."""
-    course = get_object_or_404(Course, slug=slug)
-    batch = get_object_or_404(Batch, id=request.POST.get("batch_id"), course=course)
+    course = get_object_or_404(Course, slug=slug, is_published=True)
+    batch = get_object_or_404(Batch, id=request.POST.get("batch_id"), course=course, is_active=True)
     coupon_code = request.POST.get("coupon_code", "").strip()
     referral_code = request.POST.get("referral_code", "").strip().upper()[:40]
 
@@ -125,7 +126,12 @@ def verify_razorpay_payment(request, slug: str):
 @login_required(login_url="/login")
 def course_enroll(request, slug: str):
     ctx = base_context(request)
-    course = get_object_or_404(Course.objects.prefetch_related("batches"), slug=slug)
+    course = get_object_or_404(
+        Course.objects.filter(is_published=True).prefetch_related(
+            Prefetch("batches", queryset=Batch.objects.filter(is_active=True))
+        ),
+        slug=slug,
+    )
     batches = course.batches.all()
     coupon_code = request.GET.get("coupon", "").strip()
     raw_batch_id = request.GET.get("batch_id", "").strip()

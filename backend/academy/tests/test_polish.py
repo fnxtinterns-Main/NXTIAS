@@ -600,8 +600,12 @@ class PolishRegressionTests(TestCase):
         my_attempt = TestAttempt.objects.create(user=self.student, test=test_obj, score=-0.66, wrong_count=1)
         TestAnswer.objects.create(attempt=my_attempt, question=q, selected_option="B", is_correct=False)
 
-        res_html = self.client.get(f"/student/tests/attempt/{my_attempt.id}").content.decode()
-        self.assertIn("2 / 2", res_html)
+        result_response = self.client.get(f"/student/tests/attempt/{my_attempt.id}")
+        self.assertEqual(result_response.context["rank"], 1)
+        self.assertEqual(result_response.context["total_attempts"], 1)
+        my_attempt.refresh_from_db()
+        self.assertEqual(result_response.context["topper_score"], my_attempt.score)
+        res_html = result_response.content.decode()
         self.assertIn("Topper Score", res_html)
 
         mistakes_html = self.client.get("/student/mistakes").content.decode()
@@ -875,9 +879,13 @@ class PolishRegressionTests(TestCase):
         self.assertEqual(t_user.profile.role, "faculty")
         self.assertTrue(t_user.groups.filter(name="Faculty").exists())
 
-    def test_batch_click_links_to_enroll_with_preselected_batch(self):
+    def test_batch_click_opens_public_detail_and_can_enroll_with_preselected_batch(self):
         detail_html = self.client.get(f"/courses/{self.course.slug}").content.decode()
-        self.assertIn(f"/courses/{self.course.slug}/enroll?batch_id={self.batch.id}", detail_html)
+        batch_url = f"/courses/{self.course.slug}/batches/{self.batch.id}"
+        self.assertIn(batch_url, detail_html)
+        batch_html = self.client.get(batch_url).content.decode()
+        self.assertIn(self.batch.name, batch_html)
+        self.assertIn(f"/courses/{self.course.slug}/enroll?batch_id={self.batch.id}", batch_html)
 
         self.client.force_login(self.student)
         enroll_html = self.client.get(f"/courses/{self.course.slug}/enroll?batch_id={self.batch.id}").content.decode()

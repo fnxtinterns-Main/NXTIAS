@@ -17,6 +17,11 @@ def checked_essay_upload_to(instance, filename: str) -> str:
     return f"essays/checked/{uuid.uuid4().hex}{ext}"
 
 
+def testimonial_photo_upload_to(instance, filename: str) -> str:
+    ext = Path(filename).suffix.lower() or ".webp"
+    return f"testimonials/{uuid.uuid4().hex}{ext}"
+
+
 class EssaySubmission(models.Model):
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="essay_submissions"
@@ -60,6 +65,7 @@ class CurrentAffairsArticle(models.Model):
     content = models.TextField()
     published_date = models.DateField(db_index=True)
     is_published = models.BooleanField(default=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         app_label = "academy"
@@ -91,7 +97,7 @@ class Testimonial(models.Model):
     name = models.CharField(max_length=120)
     course = models.CharField(max_length=140)
     quote = models.TextField()
-    photo = models.ImageField(upload_to="testimonials/", blank=True, null=True)
+    photo = models.ImageField(upload_to=testimonial_photo_upload_to, blank=True, null=True)
     consent_confirmed = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

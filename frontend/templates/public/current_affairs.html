@@ -47,7 +47,9 @@
             {% endif %}
           </div>
         </div>
-        <h2 class="text-lg font-bold text-highlight">{{ art.title }}</h2>
+        <h2 class="text-lg font-bold text-highlight">
+          <a href="{% url 'public:current_affairs_detail' art.slug %}" class="hover:underline">{{ art.title }}</a>
+        </h2>
         {% if art.is_locked %}
           <div class="rounded-lg bg-surface-hover border border-accent p-4 text-xs space-y-2">
             <div class="flex items-center gap-2 font-bold text-highlight">

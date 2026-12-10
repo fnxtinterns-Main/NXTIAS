@@ -12,7 +12,7 @@ from academy.shared.security import get_client_ip, is_rate_limited
 
 def contact_us(request):
     ctx = base_context(request)
-    courses = Course.objects.all()
+    courses = Course.objects.filter(is_published=True)
     if request.method == "POST":
         # Honeypot check: bots fill hidden 'website' field
         if request.POST.get("website", "").strip():
@@ -37,7 +37,11 @@ def contact_us(request):
             ctx["courses"] = courses
             return render(request, "public/contact.html", ctx, status=400)
 
-        course = Course.objects.filter(id=course_id).first() if course_id.isdigit() else None
+        course = (
+            Course.objects.filter(id=course_id, is_published=True).first()
+            if course_id.isdigit()
+            else None
+        )
         DemoBooking.objects.create(
             full_name=full_name[:140],
             email=email[:254],

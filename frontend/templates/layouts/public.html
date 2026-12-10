@@ -6,14 +6,17 @@
   <meta name="theme-color" content="#121212" />
   <title>{% block title %}NXT IAS — UPSC CSE Coaching & Mentorship Platform{% endblock %}</title>
   <meta name="description" content="{% block meta_description %}Premier UPSC CSE Coaching Platform with structured GS & Optional courses, live & recorded classes, Current Affairs, and Ex-IAS Mentorship.{% endblock %}" />
-  <link rel="canonical" href="{{ request.scheme }}://{{ request.get_host }}{{ request.path }}" />
+  <link rel="canonical" href="{{ canonical_site_url }}{{ request.path }}" />
+  {% if request.path == "/login" or request.path == "/logout" or "/password-reset" in request.path or "/reset/" in request.path or "/verify-email/" in request.path or "/enroll" in request.path or "/human-intervention" in request.path %}
+  <meta name="robots" content="noindex,nofollow" />
+  {% endif %}
   <link rel="icon" type="image/x-icon" href="{% static 'images/favicon.ico' %}" />
   <link rel="icon" type="image/png" sizes="32x32" href="{% static 'images/favicon-32x32.png' %}" />
   <link rel="apple-touch-icon" sizes="180x180" href="{% static 'images/apple-touch-icon.png' %}" />
   <link rel="manifest" href="{% static 'site.webmanifest' %}" />
   <meta property="og:title" content="{% block og_title %}NXT IAS — UPSC Civil Services Academy{% endblock %}" />
   <meta property="og:description" content="{% block og_description %}Structured UPSC CSE Foundation, Prelims, Mains & Interview guidance.{% endblock %}" />
-  <meta property="og:image" content="{% block og_image %}{{ request.scheme }}://{{ request.get_host }}{% static 'images/nxt-ias-hero-banner.jpg' %}{% endblock %}" />
+  <meta property="og:image" content="{% block og_image %}{{ canonical_site_url }}{% static 'images/nxt-ias-hero-banner.jpg' %}{% endblock %}" />
   <meta property="og:image:width" content="961" />
   <meta property="og:image:height" content="543" />
   <meta property="og:type" content="website" />
@@ -30,7 +33,7 @@
     "@type": "EducationalOrganization",
     "name": "NXT IAS Academy",
     "legalName": "Futurenxt Edutech Pvt. Ltd.",
-    "url": "https://nxtias.in",
+    "url": "{{ canonical_site_url }}",
     "address": {
       "@type": "PostalAddress",
       "streetAddress": "Main Road, Ranchi & S P Verma Road, Patna",

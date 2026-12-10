@@ -22,6 +22,7 @@
         <select aria-label="Batch Mode" name="mode" class="px-3 py-2 rounded-lg border border-line bg-background"><option>Online</option><option>Classroom</option></select>
         <input aria-label="Total Seats" type="number" name="seats_total" value="120" class="px-3 py-2 rounded-lg border border-line" />
       </div>
+      <label class="flex items-center gap-2"><input type="hidden" name="is_active" value="off" /><input type="checkbox" name="is_active" value="on" checked class="accent-highlight" /> Public and active</label>
       <button type="submit" class="btn btn-primary w-full">Create Batch</button>
     </form>
   </div>
@@ -32,7 +33,7 @@
       {% for b in batches %}
         <div class="p-3 rounded-lg bg-surface-hover border border-line flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div class="font-bold text-highlight">{{ b.course.title }} — {{ b.name }}</div>
+            <div class="font-bold text-highlight">{{ b.course.title }} — {{ b.name }} {% if b.is_active %}<span class="text-success">Active</span>{% else %}<span class="text-body">Inactive</span>{% endif %}</div>
             <div class="text-body">{{ b.start_date|date:"d M Y" }} • {{ b.timing }} • {{ b.mode }} • {{ b.seats_filled }}/{{ b.seats_total }} seats</div>
           </div>
           <details>
@@ -51,6 +52,7 @@
                 </select>
                 <input type="number" name="seats_total" value="{{ b.seats_total }}" min="1" max="5000" class="px-2 py-1 rounded border border-line" />
               </div>
+              <label class="flex items-center gap-2 text-[11px]"><input type="hidden" name="is_active" value="off" /><input type="checkbox" name="is_active" value="on" {% if b.is_active %}checked{% endif %} /> Public and active</label>
               <button type="submit" class="btn btn-primary w-full py-1 text-xs">Save Batch</button>
             </form>
           </details>

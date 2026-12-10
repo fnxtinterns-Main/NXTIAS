@@ -32,6 +32,9 @@ def create_batch(request):
                         batch.seats_total = seats_total
                 except (TypeError, ValueError):
                     pass
+                batch.is_active = request.POST.get(
+                    "is_active", "on" if batch.is_active else "off"
+                ) == "on"
                 batch.save()
                 log_audit(request, "BATCH_UPDATED", "Batch", batch.id)
                 messages.success(request, f"Batch '{batch.name}' updated!")
@@ -55,6 +58,7 @@ def create_batch(request):
                 timing=request.POST.get("timing", "08:00 AM - 10:30 AM IST"),
                 mode=request.POST.get("mode", "Online"),
                 seats_total=seats_total,
+                is_active=request.POST.get("is_active", "on") == "on",
             )
             log_audit(request, "BATCH_CREATED", "Batch", batch.id)
             messages.success(request, f"Batch '{name}' created!")

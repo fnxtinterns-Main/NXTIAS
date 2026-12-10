@@ -7,9 +7,10 @@ from django.contrib import messages
 from django.db import transaction
 from django.db.models import F
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from academy.models import Batch, Payment, Refund
+from academy.models import Batch, Course, Payment, Refund
 from academy.shared.common import base_context
 from academy.shared.permissions import admin_required
 from academy.shared.security import log_audit
@@ -62,8 +63,10 @@ def process_refund(request):
             pay.enrollment.save(update_fields=["status"])
             if was_active:
                 Batch.objects.filter(id=pay.enrollment.batch_id, seats_filled__gt=0).update(
-                    seats_filled=F("seats_filled") - 1
+                    seats_filled=F("seats_filled") - 1,
+                    updated_at=timezone.now(),
                 )
+                Course.objects.filter(id=pay.enrollment.course_id).update(updated_at=timezone.now())
             log_audit(request, "REFUND_PROCESSED", "Payment", pay.id, {"amount": pay.amount})
             messages.success(request, f"Refund processed for {pay.invoice_number} and enrollment cancelled.")
         return redirect("manage:process_refund")

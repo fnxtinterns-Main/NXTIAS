@@ -46,6 +46,9 @@ def create_course(request):
                 course.mode = request.POST.get("mode", course.mode)
                 course.medium = request.POST.get("medium", course.medium)
                 course.is_featured = request.POST.get("is_featured") == "on"
+                course.is_published = request.POST.get(
+                    "is_published", "on" if course.is_published else "off"
+                ) == "on"
                 poster = request.FILES.get("poster")
                 if poster:
                     ok, err = validate_uploaded_file(poster, ALLOWED_IMAGE_EXTENSIONS, max_mb=20)
@@ -87,6 +90,7 @@ def create_course(request):
                 description=request.POST.get("description", "Structured UPSC CSE batch.").strip(),
                 poster=poster,
                 is_featured=request.POST.get("is_featured") == "on",
+                is_published=request.POST.get("is_published", "on") == "on",
             )
             Batch.objects.create(
                 course=course,

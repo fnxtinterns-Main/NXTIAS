@@ -1,5 +1,8 @@
 """Public Current Affairs feed and student bookmark/revision views."""
 
+import json
+
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
@@ -38,7 +41,12 @@ def current_affairs(request):
         articles = articles.filter(category__iexact=category)
     if search:
         articles = articles.filter(Q(title__icontains=search) | Q(summary__icontains=search))
-    categories = CurrentAffairsArticle.objects.values_list("category", flat=True).distinct().order_by("category")
+    categories = (
+        CurrentAffairsArticle.objects.filter(is_published=True)
+        .values_list("category", flat=True)
+        .distinct()
+        .order_by("category")
+    )
 
     full_access = _has_full_ca_access(request.user, ctx.get("user_role", "anonymous"))
     free_ids = set(
@@ -62,6 +70,40 @@ def current_affairs(request):
         }
     )
     return render(request, "public/current_affairs.html", ctx)
+
+
+def current_affairs_detail(request, slug: str):
+    ctx = base_context(request)
+    article = get_object_or_404(CurrentAffairsArticle, slug=slug, is_published=True)
+    full_access = _has_full_ca_access(request.user, ctx.get("user_role", "anonymous"))
+    free_ids = set(
+        CurrentAffairsArticle.objects.filter(is_published=True).values_list("id", flat=True)[:2]
+    )
+    article.is_locked = not full_access and article.id not in free_ids
+    seo_description = (
+        article.summary
+        if not article.is_locked
+        else "Enroll in an NXT IAS course to access the full Current Affairs analysis."
+    )
+
+    schema_json = json.dumps(
+        {
+            "@context": "https://schema.org",
+            "@type": "BlogPosting",
+            "headline": article.title,
+            "description": seo_description,
+            "datePublished": article.published_date.isoformat(),
+            "dateModified": article.updated_at.isoformat(),
+            "mainEntityOfPage": f"{settings.CANONICAL_SITE_URL}/current-affairs/{article.slug}",
+            "publisher": {
+                "@type": "Organization",
+                "name": "NXT IAS Academy",
+                "url": settings.CANONICAL_SITE_URL,
+            },
+        }
+    ).replace("</", "<\\/")
+    ctx.update({"article": article, "schema_json": schema_json, "seo_description": seo_description})
+    return render(request, "public/current_affairs_detail.html", ctx)
 
 
 @login_required(login_url="/login")

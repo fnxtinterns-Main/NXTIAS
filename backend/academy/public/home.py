@@ -20,8 +20,9 @@ def home(request):
     cbt_display_count = 1500 + real_cbt_count
     ctx.update(
         {
-            "featured_courses": Course.objects.filter(is_featured=True).prefetch_related("batches")[:3],
-            "total_courses_count": Course.objects.count(),
+            "featured_courses": Course.objects.filter(is_featured=True, is_published=True)
+            .prefetch_related("batches")[:3],
+            "total_courses_count": Course.objects.filter(is_published=True).count(),
             "mentors": Faculty.objects.all()[:4],
             "total_mentors_count": Faculty.objects.count(),
             "prelims_questions": PrelimsQuestion.objects.filter(is_public=True)[:3],

@@ -1,18 +1,18 @@
 """Public Course Catalogue view with HTMX filtering and pagination."""
 
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, render
 
-from academy.models import Course
+from academy.models import Batch, Course
 from academy.shared.common import base_context
 from academy.student.dashboard import _serve_protected_media
 
 
 def course_poster(request, slug: str):
     """Serve public course poster via FileResponse (DEBUG) or Nginx X-Accel-Redirect (prod)."""
-    course = get_object_or_404(Course, slug=slug)
+    course = get_object_or_404(Course, slug=slug, is_published=True)
     if not course.poster:
         raise Http404("Course poster not found.")
     return _serve_protected_media(course.poster, as_attachment=False)
@@ -20,7 +20,10 @@ def course_poster(request, slug: str):
 
 def course_list(request):
     ctx = base_context(request)
-    qs = Course.objects.all().prefetch_related("batches", "faculty")
+    qs = Course.objects.filter(is_published=True).prefetch_related(
+        Prefetch("batches", queryset=Batch.objects.filter(is_active=True).order_by("start_date")),
+        "faculty",
+    )
 
     stage = request.GET.get("stage", "").strip()
     mode = request.GET.get("mode", "").strip()

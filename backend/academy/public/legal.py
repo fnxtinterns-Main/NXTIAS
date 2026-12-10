@@ -65,24 +65,129 @@ def terms_of_use(request):
         _("Terms & Conditions of Enrollment"),
         [
             {
-                "heading": _("1. Individual License"),
+                "heading": _("1. Agreement and Enrollment"),
                 "body": _(
-                    "All live streams, recorded lectures, CBT tests, and downloadable PDF notes on NXT IAS are licensed "
-                    "strictly for personal, non-commercial UPSC CSE preparation by the enrolled student."
+                    "By creating an account, enrolling in a course, or using the NXT IAS platform, you agree to these "
+                    "Terms. Course access is for the student named at enrollment and is subject to the course details "
+                    "shown at checkout."
                 ),
             },
             {
-                "heading": _("2. Prohibited Conduct"),
+                "heading": _("2. Account Information and Security"),
                 "body": _(
-                    "Account sharing, screen recording, redistribution of paid notes, or automated scraping of tests "
-                    "may result in immediate account suspension without refund."
+                    "You must provide accurate, current registration information and keep your login credentials "
+                    "confidential. You are responsible for activity through your account. Notify NXT IAS promptly if "
+                    "you suspect unauthorized access."
                 ),
             },
             {
-                "heading": _("3. Academic Disclaimers"),
+                "heading": _("3. Individual License"),
                 "body": _(
-                    "AI-assisted Mains feedback is a study aid and should be verified alongside standard textbooks and "
-                    "assigned faculty mentor reviews."
+                    "Live streams, recorded lectures, CBT tests, downloadable PDF notes, and other course materials "
+                    "are licensed to you on a limited, non-transferable basis for personal, non-commercial UPSC CSE "
+                    "preparation. Access is limited to the course and access period stated at enrollment. You do not "
+                    "acquire ownership of these materials."
+                ),
+            },
+            {
+                "heading": _("4. Prohibited Conduct"),
+                "body": _(
+                    "You must not share or transfer your account; record, copy, sell, publish, or redistribute paid "
+                    "content; share test questions or answer keys; scrape or automate access to the platform; bypass "
+                    "access controls; or interfere with platform security or other students' use."
+                ),
+            },
+            {
+                "heading": _("5. Fees, Payments, and Taxes"),
+                "body": _(
+                    "Course fees, applicable taxes, and payment terms are displayed during checkout. Enrollment is "
+                    "confirmed after successful payment and any required verification. Applicable taxes will be "
+                    "shown on your payment details or tax invoice."
+                ),
+            },
+            {
+                "heading": _("6. Classes and Course Changes"),
+                "body": _(
+                    "Class schedules, instructors, course content, and delivery formats may change when reasonably "
+                    "necessary. NXT IAS will make reasonable efforts to notify enrolled students of material changes "
+                    "through the platform or their registered contact details."
+                ),
+            },
+            {
+                "heading": _("7. Cancellations and Refunds"),
+                "body": _(
+                    "Cancellation, refund, and batch-transfer requests are handled under the Refund & Cancellation "
+                    "Policy published on NXT IAS. Please review that policy before enrolling. Nothing in these Terms "
+                    "limits rights that cannot be excluded under applicable law."
+                ),
+            },
+            {
+                "heading": _("8. Student Conduct"),
+                "body": _(
+                    "Students must interact respectfully with faculty, staff, and other students. Harassment, threats, "
+                    "impersonation, disruption of classes, or misuse of platform communications may lead to "
+                    "moderation or access restrictions."
+                ),
+            },
+            {
+                "heading": _("9. Academic Disclaimers"),
+                "body": _(
+                    "AI-assisted Mains feedback is a study aid, not an official UPSC evaluation or a guarantee of "
+                    "marks. Automated feedback may be incomplete or inaccurate and should be verified using standard "
+                    "textbooks and assigned faculty mentor reviews. NXT IAS does not guarantee examination results, "
+                    "selection, or any particular academic outcome."
+                ),
+            },
+            {
+                "heading": _("10. Platform Availability"),
+                "body": _(
+                    "NXT IAS aims to keep its platform and course materials available but cannot guarantee "
+                    "uninterrupted access. Maintenance, technical issues, network failures, or events outside our "
+                    "reasonable control may temporarily affect services. Contact our support team if you experience "
+                    "an access issue."
+                ),
+            },
+            {
+                "heading": _("11. Privacy and Communications"),
+                "body": _(
+                    "Personal information is handled as described in the NXT IAS Privacy Policy. Keep your registered "
+                    "contact details current so we can send enrollment, class, support, and service-related "
+                    "communications."
+                ),
+            },
+            {
+                "heading": _("12. Suspension and Termination"),
+                "body": _(
+                    "NXT IAS may investigate suspected account sharing, unauthorized distribution, automated "
+                    "scraping, non-payment, or other material breaches. Where reasonably practicable, we will notify "
+                    "you and allow you to respond. Access may be restricted or suspended to protect students, course "
+                    "materials, or platform security. Refunds, if any, remain subject to the published policy and "
+                    "applicable law."
+                ),
+            },
+            {
+                "heading": _("13. Limitation of Responsibility"),
+                "body": _(
+                    "To the extent permitted by applicable law, NXT IAS is not responsible for indirect or "
+                    "consequential losses arising from temporary platform unavailability, reliance on study "
+                    "materials, or examination outcomes. These Terms do not exclude liability that cannot legally "
+                    "be excluded or limited."
+                ),
+            },
+            {
+                "heading": _("14. Changes to These Terms"),
+                "body": _(
+                    "NXT IAS may update these Terms from time to time by publishing a revised version on the "
+                    "platform. We will make reasonable efforts to notify enrolled students of material changes. "
+                    "Continued use after an update takes effect constitutes acceptance where permitted by law."
+                ),
+            },
+            {
+                "heading": _("15. Governing Law and Contact"),
+                "body": _(
+                    "These Terms are governed by the laws of India, subject to applicable law. Disputes may be "
+                    "brought before courts or authorities with jurisdiction. For questions or complaints, contact "
+                    "the NXT IAS Grievance Officer using the contact details provided on this page."
                 ),
             },
         ],

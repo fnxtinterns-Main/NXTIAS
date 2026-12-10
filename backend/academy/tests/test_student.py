@@ -41,6 +41,24 @@ def test_cbt_test_engine_scoring_and_result_and_idor():
     assert other_client.get(f"/student/tests/attempt/{attempt.id}").status_code == 404
 
 
+def test_test_result_aggregates_are_scoped_to_the_current_student():
+    client = Client()
+    student = User.objects.get(username="aarav_ias")
+    other_student = User.objects.create_user(username="aggregate_peer", email="peer@example.com")
+    test_obj = Test.objects.create(title="Private aggregate test")
+    attempt = TestAttempt.objects.create(user=student, test=test_obj, score=12)
+    TestAttempt.objects.create(user=other_student, test=test_obj, score=99)
+    client.force_login(student)
+
+    response = client.get(f"/student/tests/attempt/{attempt.id}")
+
+    assert response.status_code == 200
+    assert response.context["rank"] == 1
+    assert response.context["total_attempts"] == 1
+    assert response.context["topper_score"] == 12
+    assert response.context["avg_score"] == 12
+
+
 def test_student_profile_doubts_and_teacher_resolution():
     client = Client()
     client.force_login(User.objects.get(username="aarav_ias"))

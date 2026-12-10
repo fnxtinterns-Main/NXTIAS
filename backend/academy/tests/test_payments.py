@@ -153,6 +153,14 @@ def test_duplicate_enrollment_and_full_batch_blocked_on_create_order():
         res_full = client.post(f"/courses/{course.slug}/enroll/create-order", {"batch_id": batch2.id, "dpdpa_consent": "on"})
         assert res_full.status_code == 400
 
+        batch2.is_active = False
+        batch2.save()
+        res_inactive = client.post(
+            f"/courses/{course.slug}/enroll/create-order",
+            {"batch_id": batch2.id, "dpdpa_consent": "on"},
+        )
+        assert res_inactive.status_code == 404
+
 
 def test_oversell_places_enrollment_on_waitlist_and_notifies_admin():
     course = Course.objects.last()

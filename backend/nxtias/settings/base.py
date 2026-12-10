@@ -2,6 +2,22 @@
 
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from django.core.exceptions import ImproperlyConfigured
+
+CANONICAL_SITE_URL = os.environ.get("CANONICAL_SITE_URL", "https://nxtias.in").strip().rstrip("/")
+_canonical_site_parts = urlsplit(CANONICAL_SITE_URL)
+if (
+    _canonical_site_parts.scheme != "https"
+    or not _canonical_site_parts.hostname
+    or _canonical_site_parts.username
+    or _canonical_site_parts.password
+    or _canonical_site_parts.path
+    or _canonical_site_parts.query
+    or _canonical_site_parts.fragment
+):
+    raise ImproperlyConfigured("CANONICAL_SITE_URL must be an HTTPS origin without a path.")
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 PROJECT_ROOT = BASE_DIR.parent
@@ -51,6 +67,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "academy.shared.common.seo_context",
             ],
         },
     },
@@ -63,6 +80,13 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 8}},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+ALLOW_DEMO_SEED = False
+
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.BCryptSHA256PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
 ]
 
 LANGUAGE_CODE = "en"
