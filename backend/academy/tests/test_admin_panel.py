@@ -4,6 +4,7 @@ import os
 import secrets
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 from django.contrib.auth.hashers import identify_hasher, make_password
 from django.contrib.auth.models import User
@@ -101,12 +102,101 @@ def test_admin_can_publish_courses_and_current_affairs():
     assert client.get("/manage/articles/publish").status_code == 200
 
 
-def test_demo_seed_has_no_default_passwords_and_is_disabled_in_production():
+def test_seed_does_not_create_application_accounts_and_demo_seed_is_disabled_in_production():
+    existing_user_count = User.objects.count()
+    call_command("seed_nxtias", demo=True)
+    assert User.objects.count() == existing_user_count
     assert not User.objects.get(username="admin").has_usable_password()
     assert not User.objects.get(username="aarav_ias").has_usable_password()
 
     with override_settings(ALLOW_DEMO_SEED=False), pytest.raises(CommandError):
         call_command("seed_nxtias", demo=True)
+
+
+def test_admin_creates_student_with_hashed_password_and_role_login():
+    from django.core import mail
+
+    mail.outbox.clear()
+    password = "Temporary!Student2027"
+    client = Client()
+    client.force_login(User.objects.get(username="admin"))
+    response = client.post(
+        "/manage/roles/update",
+        {
+            "action": "create_user",
+            "username": "managed_student",
+            "email": "managed_student@example.test",
+            "first_name": "Managed Student",
+            "role": "student",
+            "password1": password,
+            "password2": password,
+        },
+    )
+
+    assert response.status_code == 302
+    user = User.objects.get(username="managed_student")
+    assert user.check_password(password)
+    assert user.password != password
+    assert user.profile.role == "student"
+    assert not user.profile.email_verified
+    assert password not in response.content.decode()
+    assert len(mail.outbox) == 1
+    assert password not in mail.outbox[0].body
+
+    login_response = Client().post(
+        "/login",
+        {"username": user.email, "password": password},
+    )
+    assert login_response.status_code == 302
+    assert login_response.url == "/student/dashboard"
+
+
+@patch("academy.admin_panel.roles.send_verification_email", return_value=False)
+def test_admin_is_told_when_account_verification_email_fails(_send_verification_email):
+    client = Client()
+    client.force_login(User.objects.get(username="admin"))
+    response = client.post(
+        "/manage/roles/update",
+        {
+            "action": "create_user",
+            "username": "email_failure_student",
+            "email": "email_failure@example.test",
+            "first_name": "Email Failure",
+            "role": "student",
+            "password1": "Temporary!Student2027",
+            "password2": "Temporary!Student2027",
+        },
+        follow=True,
+    )
+
+    assert response.status_code == 200
+    assert User.objects.filter(username="email_failure_student").exists()
+    assert b"verification email was not sent" in response.content
+
+
+def test_initial_admin_setup_is_one_time_and_never_echoes_password(monkeypatch):
+    User.objects.get(username="admin").delete()
+    answers = iter(("first_admin", "first_admin@example.test", "First Admin"))
+    passwords = iter(("InitAdmin!Password2027", "InitAdmin!Password2027"))
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    monkeypatch.setattr(
+        "academy.management.commands.setup_initial_admin.getpass.getpass",
+        lambda _prompt="": next(passwords),
+    )
+
+    from io import StringIO
+
+    output = StringIO()
+    call_command("setup_initial_admin", stdout=output)
+    admin = User.objects.get(username="first_admin")
+    assert admin.is_staff and admin.is_superuser
+    assert admin.profile.role == "admin"
+    assert admin.check_password("InitAdmin!Password2027")
+    assert admin.password != "InitAdmin!Password2027"
+    assert "InitAdmin!Password2027" not in output.getvalue()
+
+    with pytest.raises(CommandError, match="An administrator already exists"):
+        call_command("setup_initial_admin")
 
 
 def test_passwords_use_bcrypt_and_upgrade_existing_pbkdf2_hashes():

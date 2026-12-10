@@ -24,11 +24,11 @@ def verify_email_token(token: str, max_age_seconds: int = 172800) -> dict | None
         return None
 
 
-def send_verification_email(user, verify_url: str) -> None:
+def send_verification_email(user, verify_url: str) -> bool:
     """Send account email verification link."""
     if not getattr(user, "email", ""):
-        return
-    send_mail(
+        return False
+    sent_count = send_mail(
         subject="Verify your email — NXT IAS",
         message=(
             f"Dear {user.first_name or user.username},\n\n"
@@ -40,6 +40,7 @@ def send_verification_email(user, verify_url: str) -> None:
         recipient_list=[user.email],
         fail_silently=True,
     )
+    return sent_count > 0
 
 
 def send_welcome_email(user) -> None:

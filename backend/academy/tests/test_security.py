@@ -40,22 +40,33 @@ def test_role_matrix_access_control():
     assert adm_client.get("/student/dashboard").status_code == 403
 
 
-def test_bcrypt_and_jwt_auth_flow():
+def test_bcrypt_jwt_auth_flow_and_public_registration_removed():
     hashed = hash_password_bcrypt("StrongPass123!")
     assert hashed != "StrongPass123!"
     assert verify_password_bcrypt("StrongPass123!", hashed) is True
     assert verify_password_bcrypt("WrongPass", hashed) is False
 
+    user = User.objects.create_user(
+        username="jwt_aspirant",
+        email="jwt@example.test",
+        password="Password123!",
+    )
     client = Client()
-    res_reg = client.post(
+    res_register = client.post(
         "/api/auth/register",
         data=json.dumps({"username": "jwt_aspirant", "email": "jwt@nxtias.in", "password": "Password123!", "full_name": "JWT User", "dpdpa_consent": True}),
         content_type="application/json",
     )
-    assert res_reg.status_code == 201
-    reg_data = res_reg.json()
-    access_token = reg_data["access_token"]
-    refresh_token = reg_data["refresh_token"]
+    assert res_register.status_code == 404
+
+    res_login = client.post(
+        "/api/auth/login",
+        data=json.dumps({"username": user.username, "password": "Password123!"}),
+        content_type="application/json",
+    )
+    assert res_login.status_code == 200
+    access_token = res_login.json()["access_token"]
+    refresh_token = res_login.json()["refresh_token"]
 
     assert client.get("/api/auth/me").status_code == 401
     assert client.get("/api/auth/me", HTTP_AUTHORIZATION="Bearer invalid.token.here").status_code == 401
@@ -244,9 +255,12 @@ def test_login_ignores_cross_role_next_param():
     cache.clear()
     c = Client()
     with override_settings(DEBUG=True):
-        res = c.post("/login?next=/manage/dashboard/", {"action": "demo_teacher"})
-        assert res.status_code == 302
-        assert res.url == "/teacher/dashboard"
+        res = c.post(
+            "/login?next=/manage/dashboard/",
+            {"action": "demo_teacher", "username": "faculty_ramanathan", "password": ""},
+        )
+        assert res.status_code == 400
+        assert not res.wsgi_request.user.is_authenticated
 
 
 def test_security_audit_profile_email_attendance_and_post_logout():

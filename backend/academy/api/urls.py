@@ -9,7 +9,6 @@ from . import admin_stats, auth
 app_name = "api"
 
 urlpatterns = [
-    path("auth/register", auth.api_jwt_register, name="jwt_register"),
     path("auth/login", auth.api_jwt_login, name="jwt_login"),
     path("auth/refresh", auth.api_jwt_refresh, name="jwt_refresh"),
     path("auth/me", auth.api_jwt_me, name="jwt_me"),

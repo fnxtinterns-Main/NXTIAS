@@ -4,6 +4,26 @@
 {% block admin_content %}
 <h1 class="text-2xl font-extrabold text-highlight">User &amp; Role Management</h1>
 
+<section class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-4 max-w-3xl">
+  <div>
+    <h2 class="text-base font-extrabold text-highlight">Create Student or Teacher Account</h2>
+    <p class="text-xs text-body mt-1">The temporary password is hashed immediately and is never displayed again. The account owner must verify their email before enrolling.</p>
+  </div>
+  <form method="post" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create_user" />
+    {% for field in create_user_form %}
+      <div class="space-y-1">
+        <label for="{{ field.id_for_label }}" class="block text-xs font-bold text-highlight">{{ field.label }}</label>
+        {{ field }}
+        {% for error in field.errors %}<p class="text-xs text-error">{{ error }}</p>{% endfor %}
+      </div>
+    {% endfor %}
+    {% for error in create_user_form.non_field_errors %}<p class="sm:col-span-2 text-xs text-error">{{ error }}</p>{% endfor %}
+    <button type="submit" class="sm:col-span-2 btn btn-primary text-sm w-full sm:w-fit">Create Account</button>
+  </form>
+</section>
+
 <section class="bg-background rounded-xl border border-line p-6 shadow-sm space-y-3 max-w-3xl">
   <h2 class="text-base font-extrabold text-highlight">Pending Teacher / Admin Approvals ({{ pending_requests|length }})</h2>
   {% for req in pending_requests %}

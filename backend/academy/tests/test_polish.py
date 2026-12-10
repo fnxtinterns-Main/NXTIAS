@@ -846,9 +846,8 @@ class PolishRegressionTests(TestCase):
         self.assertEqual(r3.status_code, 302)
         self.assertTrue(CurrentAffairsArticle.objects.filter(title="Word CA Brief", category="Science").exists())
 
-    def test_teacher_and_admin_registration_require_admin_approval(self):
-        # Register as faculty -> Pending until admin approves
-        resp = self.client.post(
+    def test_teacher_accounts_are_created_only_by_admin(self):
+        registration_response = self.client.post(
             "/login",
             {
                 "action": "register",
@@ -860,24 +859,37 @@ class PolishRegressionTests(TestCase):
                 "dpdpa_consent": "on",
             },
         )
-        self.assertEqual(resp.status_code, 302)
-        t_user = User.objects.get(username="pend_teacher")
-        self.assertEqual(t_user.profile.approval_status, "Pending")
-        self.assertEqual(t_user.profile.role, "student")
-        self.assertFalse(t_user.groups.filter(name="Faculty").exists())
+        self.assertEqual(registration_response.status_code, 200)
+        self.assertFalse(registration_response.wsgi_request.user.is_authenticated)
+        self.assertFalse(User.objects.filter(username="pend_teacher").exists())
 
-        # Admin approves teacher request
+        account_data = {
+            "action": "create_user",
+            "username": "managed_teacher",
+            "email": "managed_teacher@example.test",
+            "first_name": "Managed Teacher",
+            "role": "faculty",
+            "password1": "Temporary!Teacher2027",
+            "password2": "Temporary!Teacher2027",
+        }
+        self.client.force_login(self.student)
+        forbidden = self.client.post("/manage/roles/update", account_data)
+        self.assertEqual(forbidden.status_code, 403)
+        self.assertFalse(User.objects.filter(username="managed_teacher").exists())
+
         self.client.force_login(self.admin)
-        app_resp = self.client.post(
+        create_response = self.client.post(
             "/manage/roles/update",
-            {"action": "approve_request", "user_id": str(t_user.id)},
+            account_data,
         )
-        self.assertEqual(app_resp.status_code, 302)
-        t_user.refresh_from_db()
-        t_user.profile.refresh_from_db()
-        self.assertEqual(t_user.profile.approval_status, "Approved")
+        self.assertEqual(create_response.status_code, 302)
+        t_user = User.objects.get(username="managed_teacher")
+        self.assertTrue(t_user.check_password("Temporary!Teacher2027"))
+        self.assertNotEqual(t_user.password, "Temporary!Teacher2027")
         self.assertEqual(t_user.profile.role, "faculty")
+        self.assertFalse(t_user.profile.email_verified)
         self.assertTrue(t_user.groups.filter(name="Faculty").exists())
+        self.assertNotIn("Temporary!Teacher2027", create_response.content.decode())
 
     def test_batch_click_opens_public_detail_and_can_enroll_with_preselected_batch(self):
         detail_html = self.client.get(f"/courses/{self.course.slug}").content.decode()

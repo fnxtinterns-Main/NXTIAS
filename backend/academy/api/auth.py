@@ -3,14 +3,10 @@
 import json
 
 from django.contrib.auth.models import User
-from django.db import IntegrityError
 from django.http import JsonResponse
-from django.urls import reverse
-from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from academy.models import UserProfile
 from academy.public.login import _hit_rate_limit, authenticate_user_identifier
 from academy.shared.auth_jwt import (
     create_access_token,
@@ -20,73 +16,11 @@ from academy.shared.auth_jwt import (
 )
 from academy.shared.common import get_user_role
 from academy.shared.notifications import (
-    create_email_verification_token,
     send_otp,
-    send_verification_email,
-    send_welcome_email,
     verify_otp,
 )
-from academy.shared.schemas import validate_login_payload, validate_registration_payload
+from academy.shared.schemas import validate_login_payload
 from academy.shared.security import get_client_ip, log_audit, rate_limit
-
-
-@csrf_exempt
-@require_POST
-@rate_limit("api_register", limit=5, window_seconds=60)
-def api_jwt_register(request):
-    try:
-        data = json.loads(request.body.decode("utf-8"))
-    except Exception:
-        return JsonResponse({"error": "Invalid JSON payload."}, status=400)
-
-    val = validate_registration_payload(data, require_consent=True)
-    if not val.is_valid:
-        return JsonResponse({"error": val.error}, status=400)
-
-    cleaned = val.cleaned
-    if User.objects.filter(username__iexact=cleaned["username"]).exists():
-        return JsonResponse({"error": "Username already exists."}, status=409)
-    if User.objects.filter(email__iexact=cleaned["email"]).exists():
-        return JsonResponse({"error": "This email is already registered. Please log in."}, status=409)
-
-    try:
-        user = User.objects.create_user(
-            username=cleaned["username"],
-            email=cleaned["email"],
-            password=cleaned["password"],
-            first_name=cleaned["full_name"],
-        )
-    except IntegrityError:
-        return JsonResponse({"error": "Account already exists."}, status=409)
-
-    UserProfile.objects.update_or_create(
-        user=user,
-        defaults={
-            "role": "student",
-            "dpdpa_consent": True,
-            "dpdpa_consent_at": timezone.now(),
-            "dpdpa_policy_version": "2026-v1",
-            "email_verified": False,
-        },
-    )
-    token = create_email_verification_token(user)
-    verify_url = request.build_absolute_uri(reverse("public:verify_email", args=[token]))
-    send_verification_email(user, verify_url)
-    send_welcome_email(user)
-    log_audit(request, "JWT_USER_REGISTERED", "User", user.id)
-
-    role = "student"
-    access_token = create_access_token(user.id, user.username, role)
-    refresh_token = create_refresh_token(user.id, user.username, role)
-    return JsonResponse(
-        {
-            "user": {"id": user.id, "username": user.username, "email": user.email, "role": role},
-            "access_token": access_token,
-            "refresh_token": refresh_token,
-            "token_type": "Bearer",
-        },
-        status=201,
-    )
 
 
 @csrf_exempt

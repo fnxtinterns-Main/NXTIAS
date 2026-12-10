@@ -35,7 +35,32 @@ docker compose up -d --build
 curl -fsSL http://localhost/healthz
 ```
 
-## 3. Enable HTTPS with Certbot (Production)
+## 3. Create the Initial Administrator
+After the application is running and migrations have completed, create the first
+administrator interactively:
+```bash
+docker compose exec web python manage.py setup_initial_admin
+```
+
+The command prompts for the User ID, email, full name, and password; password
+input is hidden and never passed through shell arguments. It refuses to run if
+an administrator, staff, or superuser account already exists. Do not put
+passwords in `.env`, scripts, or command-line arguments.
+
+Administrators create Student and Teacher accounts from **Manage → User & Role
+Management**. The temporary password is hashed by Django before saving and is
+not included in responses or email. Provide it to the account owner through a
+separate trusted channel. Account email verification and the existing password
+reset email flow must be configured before production use.
+
+## 4. Configure Email
+Set the production SMTP environment variables used by Django before relying on
+email verification or password resets. Reset links expire after one hour and
+become invalid after the password changes. In local development, Django uses
+the console email backend; do not treat console output as a production delivery
+mechanism.
+
+## 5. Enable HTTPS with Certbot (Production)
 Once DNS points to your server, obtain a TLS certificate and switch Nginx / reverse proxy to HTTPS:
 ```bash
 sudo apt-get update && sudo apt-get install -y certbot
@@ -46,7 +71,7 @@ sudo certbot certonly --standalone -d nxtias.in -d www.nxtias.in
 docker compose up -d nginx
 ```
 
-## 4. Automated 30-Minute Live Class Reminders
+## 6. Automated 30-Minute Live Class Reminders
 The `reminder_cron` service in `docker-compose.yml` runs `python manage.py send_class_reminders` every 10 minutes (`sleep 600`). If running outside Docker, add a system cron job:
 ```cron
 */10 * * * * cd /var/www/nxtias/backend && /var/www/nxtias/.venv/bin/python manage.py send_class_reminders >> /var/log/nxtias_reminders.log 2>&1

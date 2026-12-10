@@ -92,7 +92,7 @@ def test_public_pages_current_affairs_resources_about_contact_and_legal():
     assert res_post.status_code == 302
 
 
-def test_sitemap_robots_and_debug_demo_gate():
+def test_sitemap_robots_and_demo_login_bypass_is_removed():
     client = Client()
     res_sm = client.get("/sitemap.xml")
     assert res_sm.status_code == 200
@@ -107,9 +107,17 @@ def test_sitemap_robots_and_debug_demo_gate():
     assert b"Disallow: /api/" in res_rb.content
     assert b"Sitemap: https://nxtias.in/sitemap.xml" in res_rb.content
 
+    login_page = client.get("/login")
+    assert b"Demo Student Login" not in login_page.content
+    assert b"Demo Teacher Login" not in login_page.content
+    assert b"Demo Admin Login" not in login_page.content
     with override_settings(DEBUG=False):
-        res_blocked = client.post("/login", {"action": "demo_admin"})
-        assert res_blocked.status_code == 403
+        res_blocked = client.post(
+            "/login",
+            {"action": "demo_admin", "username": "admin", "password": ""},
+        )
+        assert res_blocked.status_code == 400
+        assert not res_blocked.wsgi_request.user.is_authenticated
 
 
 def test_dynamic_sitemap_includes_only_published_accessible_content():

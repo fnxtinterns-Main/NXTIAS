@@ -1,7 +1,7 @@
 """URL configuration for public pages."""
 
 from django.contrib.auth import views as auth_views
-from django.urls import path
+from django.urls import path, reverse_lazy
 
 from academy.shared.common import toggle_language
 
@@ -52,8 +52,21 @@ urlpatterns = [
     path("terms", legal.terms_of_use, name="terms_of_use"),
     path("refund-policy", legal.refund_policy, name="refund_policy"),
     path("grievance", legal.grievance_officer, name="grievance_officer"),
-    path("password-reset", auth_views.PasswordResetView.as_view(), name="password_reset"),
+    path(
+        "password-reset",
+        auth_views.PasswordResetView.as_view(
+            email_template_name="registration/password_reset_email.html",
+            success_url=reverse_lazy("public:password_reset_done"),
+        ),
+        name="password_reset",
+    ),
     path("password-reset/done", auth_views.PasswordResetDoneView.as_view(), name="password_reset_done"),
-    path("reset/<uidb64>/<token>", auth_views.PasswordResetConfirmView.as_view(), name="password_reset_confirm"),
+    path(
+        "reset/<uidb64>/<token>",
+        auth_views.PasswordResetConfirmView.as_view(
+            success_url=reverse_lazy("public:password_reset_complete")
+        ),
+        name="password_reset_confirm",
+    ),
     path("reset/done", auth_views.PasswordResetCompleteView.as_view(), name="password_reset_complete"),
 ]

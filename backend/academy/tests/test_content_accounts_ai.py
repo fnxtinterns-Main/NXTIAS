@@ -3,6 +3,7 @@
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlsplit
 
 from django.contrib.auth.models import Group, User
 from django.core import mail
@@ -66,20 +67,14 @@ def test_teacher_recording_rejects_untrusted_video_host():
     assert sess.recording.video_url == "https://www.youtube.com/embed/abc123"
 
 
-def test_register_consent_unique_email_verify_and_email_login_lockout():
+def test_public_registration_removed_email_login_and_secure_password_reset():
+    from django.contrib.auth.models import User
+
     cache.clear()
     client = Client()
     mail.outbox.clear()
 
-    # Missing consent -> 400
-    res_noconsent = client.post(
-        "/login",
-        {"action": "register", "full_name": "Riya", "username": "riya_u", "email": "Riya@Example.com", "password": "Password123!"},
-    )
-    assert res_noconsent.status_code == 400
-
-    # Valid register
-    res_reg = client.post(
+    res_register = client.post(
         "/login",
         {
             "action": "register",
@@ -90,47 +85,49 @@ def test_register_consent_unique_email_verify_and_email_login_lockout():
             "dpdpa_consent": "on",
         },
     )
-    assert res_reg.status_code == 302
-    user = User.objects.get(username="riya_u")
-    assert user.email == "riya@example.com"
-    assert user.profile.dpdpa_consent is True
-    assert user.profile.dpdpa_consent_at is not None
-    assert user.profile.dpdpa_policy_version == "2026-v1"
-    assert user.profile.email_verified is False
+    assert res_register.status_code == 200
+    assert not res_register.wsgi_request.user.is_authenticated
+    assert not User.objects.filter(username="riya_u").exists()
+    assert client.post("/api/auth/register", data="{}", content_type="application/json").status_code == 404
 
-    # Unverified user cannot create razorpay order (403)
-    course = Course.objects.first()
-    batch = course.batches.first()
-    res_blocked = client.post(f"/courses/{course.slug}/enroll/create-order", {"batch_id": batch.id, "dpdpa_consent": "on"})
-    assert res_blocked.status_code == 403
+    user = User.objects.get(username="aarav_ias")
+    old_password = "OldSecurePassword!2046"
+    user.set_password(old_password)
+    user.save(update_fields=["password"])
 
-    # Verify via token from email
-    verify_mail = [m for m in mail.outbox if "Verify your email" in m.subject][0]
-    token_line = [ln for ln in verify_mail.body.splitlines() if "/verify-email/" in ln][0]
-    verify_path = "/verify-email/" + token_line.split("/verify-email/")[1].strip()
-    assert client.get(verify_path).status_code == 302
-    user.profile.refresh_from_db()
-    assert user.profile.email_verified is True
-
-    # Duplicate case-insensitive email -> 409
-    c2 = Client()
-    res_dup = c2.post(
+    res_email_login = client.post(
         "/login",
+        {"username": user.email, "password": old_password},
+    )
+    assert res_email_login.status_code == 302
+    assert res_email_login.url == "/student/dashboard"
+    client.logout()
+
+    reset_response = client.post("/password-reset", {"email": user.email})
+    assert reset_response.status_code == 302
+    assert len(mail.outbox) == 1
+    reset_url = next(
+        line.strip()
+        for line in mail.outbox[0].body.splitlines()
+        if "/reset/" in line and "http" in line
+    )
+    reset_path = urlsplit(reset_url).path
+    reset_link_response = client.get(reset_path)
+    assert reset_link_response.status_code == 302
+    confirm_path = reset_link_response.url
+    assert client.get(confirm_path).status_code == 200
+    reset_done = client.post(
+        confirm_path,
         {
-            "action": "register",
-            "full_name": "Riya2",
-            "username": "riya_u2",
-            "email": "RIYA@example.com",
-            "password": "Password123!",
-            "dpdpa_consent": "on",
+            "new_password1": "NewSecurePassword!2047",
+            "new_password2": "NewSecurePassword!2047",
         },
     )
-    assert res_dup.status_code == 409
-
-    # Login with email works (and lockout after 10 failures)
-    cache.clear()
-    res_email_login = c2.post("/login", {"username": "RIYA@example.com", "password": "Password123!"})
-    assert res_email_login.status_code == 302
+    assert reset_done.status_code == 302
+    user.refresh_from_db()
+    assert not user.check_password(old_password)
+    assert user.check_password("NewSecurePassword!2047")
+    assert b"invalid, expired, or has already been used" in client.get(confirm_path).content
 
     # Refresh token checks user.is_active
     rtok = create_refresh_token(user.id, user.username, "student")

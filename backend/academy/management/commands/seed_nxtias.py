@@ -2,17 +2,14 @@
 
 from datetime import date, time, timedelta
 from django.conf import settings
-from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
 
 from academy.models import (
-    Attendance,
     Batch,
     ClassSession,
     Coupon,
     Course,
     CurrentAffairsArticle,
-    Enrollment,
     EssaySubmission,
     Faculty,
     Notification,
@@ -20,7 +17,6 @@ from academy.models import (
     Recording,
     Test,
     TestQuestion,
-    UserProfile,
 )
 
 
@@ -62,28 +58,7 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("Database already seeded."))
             return
 
-        # 1. Users (Admin + Demo Student)
-        admin_user, admin_created = User.objects.get_or_create(
-            username="admin",
-            defaults={"email": "admin@nxtias.in", "is_staff": True, "is_superuser": True},
-        )
-        if admin_created:
-            admin_user.set_unusable_password()
-            admin_user.save(update_fields=["password"])
-
-        student, student_created = User.objects.get_or_create(
-            username="aarav_ias",
-            defaults={"first_name": "Aarav Sharma", "email": "aarav@nxtias.in"},
-        )
-        if student_created:
-            student.set_unusable_password()
-            student.save(update_fields=["password"])
-        UserProfile.objects.update_or_create(
-            user=student,
-            defaults={"role": "student", "dpdpa_consent": True, "email_verified": True},
-        )
-
-        # 2. Faculty
+        # 1. Faculty
         faculty_data = [
             ("Dr. V. K. Ramanathan, IAS (Retd.)", "Former Addl. Chief Secretary", "Essay, Ethics (GS-4) & Governance"),
             ("Prof. Ananya Deshmukh", "Senior Polity & Constitution Mentor", "Indian Polity, IR & Constitutional Law"),
@@ -94,19 +69,7 @@ class Command(BaseCommand):
             Faculty.objects.create(name=n, designation=d, subjects=s, bio=f"{n} — {d} specializing in {s}.")
             for n, d, s in faculty_data
         ]
-        if options.get("demo") and faculties:
-            from django.contrib.auth.models import Group
-
-            fac_group, _ = Group.objects.get_or_create(name="Faculty")
-            fac_user, _ = User.objects.get_or_create(
-                username="faculty_ramanathan",
-                defaults={"first_name": "Dr. V. K. Ramanathan (Faculty)", "email": "ramanathan@nxtias.in"},
-            )
-            fac_user.groups.add(fac_group)
-            faculties[0].user = fac_user
-            faculties[0].save(update_fields=["user"])
-
-        # 3. 10 Courses
+        # 2. 10 Courses
         courses_spec = [
             ("gs-foundation-2026-integrated", "GS Foundation Integrated (Prelims + Mains) 2026", "जीएस फाउंडेशन 2026", "Foundation", "Online", "English", "12 Months", 45000, True),
             ("sankalp-hindi-foundation-2026", "Sankalp GS Foundation (Hindi Medium)", "संकल्प जीएस फाउंडेशन (हिंदी)", "Foundation", "Classroom", "Hindi", "12 Months", 42000, True),
@@ -149,7 +112,7 @@ class Command(BaseCommand):
             c.faculty.add(*faculties[:2])
             courses.append(c)
 
-        # 4. 20 Batches (2 per course)
+        # 3. 20 Batches (2 per course)
         batches = []
         base_date = date.today() + timedelta(days=3)
         for idx, c in enumerate(courses):
@@ -169,7 +132,7 @@ class Command(BaseCommand):
             )
             batches.extend([b1, b2])
 
-        # 5. 50 Class Sessions + Recordings
+        # 4. 50 Class Sessions + Recordings
         subjects = ["Indian Polity", "Indian Economy", "Environment & Ecology", "Modern History", "Ethics & Governance"]
         sessions = []
         for i in range(50):
@@ -197,16 +160,11 @@ class Command(BaseCommand):
             )
             sessions.append(s)
 
-        # 6. Coupons
+        # 5. Coupons
         Coupon.objects.create(code="IAS2026", discount_percent=20, max_discount=8000, is_active=True)
         Coupon.objects.create(code="EARLYBIRD", discount_percent=15, max_discount=5000, is_active=True)
 
-        # 7. Demo Enrollment & Attendance for aarav_ias
-        Enrollment.objects.create(user=student, course=courses[0], batch=batches[0], status="Active", dpdpa_consent=True)
-        for s in ClassSession.objects.filter(batch=batches[0])[:3]:
-            Attendance.objects.create(user=student, session=s, status="Present")
-
-        # 8. Prelims Questions & Initial Essay
+        # 6. Prelims Questions & Initial Essay
         PrelimsQuestion.objects.create(
             subject="Indian Polity & Governance",
             topic="Basic Structure Doctrine & Judicial Review",
