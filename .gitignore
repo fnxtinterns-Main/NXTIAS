@@ -1,25 +1,16 @@
-# Python / Django
-.venv/
-__pycache__/
-*.pyc
-*.pyo
-*.sqlite3
-db.sqlite3
-.pytest_cache/
-backups/
-staticfiles/
-media/
-
-# Legacy Node / Next junk
-.next/
+# Dependencies & Build
 node_modules/
+.next/
+out/
+next-env.d.ts
 
-# Environment & IDE
+# Environment & Runtime Data
 .env
 .env.*
 !.env.example
 .data/
+
+# IDE & OS
 .idea/
 .vscode/
 .DS_Store
-logs/
