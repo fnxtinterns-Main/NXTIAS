@@ -1,77 +1,20 @@
-name: NXT IAS CI/CD
+name: NXT IAS Node.js CI
 
 on:
   push:
-    branches: [main, fix-deploy]
+    branches: [main]
   pull_request:
     branches: [main]
 
 jobs:
-  test-and-check:
-    runs-on: ubuntu-22.04
+  build-and-test:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.11"
-          cache: "pip"
-          cache-dependency-path: |
-            backend/requirements/dev.txt
-            backend/requirements/prod.txt
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r backend/requirements/dev.txt -r backend/requirements/prod.txt
-
-      - name: Tailwind CSS build check
-        if: hashFiles('package.json') != ''
-        run: |
-          npm ci
-          npm run build:css
-
-      - name: Verify migrations & Django system check
-        working-directory: backend
-        run: |
-          python manage.py makemigrations --check --dry-run
-          python manage.py check
-
-      - name: Run pytest suite
-        working-directory: backend
-        run: pytest -q
-
-      - name: Collectstatic & verify prod deploy check (dummy env)
-        working-directory: backend
-        env:
-          DJANGO_SETTINGS_MODULE: nxtias.settings.prod
-          DJANGO_SECRET_KEY: ci-dummy-secret-key-at-least-50-chars-long-for-check
-          DJANGO_ADMIN_URL: nxt-ci-admin-portal/
-          RAZORPAY_KEY_ID: rzp_test_ci
-          RAZORPAY_KEY_SECRET: rzp_secret_ci
-          COMPANY_GSTIN: 27AABCU9603R1ZM
-          COMPANY_ADDRESS: New Delhi
-          REDIS_URL: redis://127.0.0.1:6379/1
-          DATABASE_URL: sqlite:///ci.sqlite3
-        run: |
-          python manage.py collectstatic --noinput
-          python manage.py check --deploy --fail-level WARNING
-
-      - name: Dependency vulnerability report (non-blocking)
-        run: |
-          pip install pip-audit
-          pip-audit -r backend/requirements/prod.txt || true
-
-  deploy-vps:
-    needs: test-and-check
-    if: github.ref == 'refs/heads/main' && vars.ENABLE_SSH_DEPLOY == 'true'
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Deploy via SSH to Ubuntu VPS
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          script: bash /var/www/nxtias/deploy/scripts/deploy.sh
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run build:css
+      - run: npm test

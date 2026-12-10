@@ -19,7 +19,12 @@
     } catch (_) {
       return;
     }
-    if (!labels.length) return;
+    if (!labels.length) {
+      ctx.fillStyle = text;
+      ctx.font = "13px Inter, sans-serif";
+      ctx.fillText("No chart data yet", 20, 40);
+      return;
+    }
     const w = canvas.width;
     const h = canvas.height;
     const pad = 32;

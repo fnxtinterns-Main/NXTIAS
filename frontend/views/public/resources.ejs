@@ -1,0 +1,10 @@
+<%- include('../partials/head', { pageTitle: 'Study Resources | NXT IAS' }) %>
+<div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
+  <h1 class="text-3xl font-extrabold text-highlight"><%= t("Study Resources") %></h1>
+  <p class="text-sm text-body">NCERT compendiums, Polity &amp; Economy digests, and Mains answer-writing guides for UPSC CSE aspirants.</p>
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+    <div class="bg-background rounded-xl border border-line p-5 space-y-2"><h2 class="text-base font-bold text-highlight">UPSC Prelims Syllabus &amp; Strategy</h2><p class="text-body">Complete GS Paper I &amp; CSAT topic breakdown.</p><a href="/ai-pilot" class="btn btn-outline text-xs">Practice MCQs →</a></div>
+    <div class="bg-background rounded-xl border border-line p-5 space-y-2"><h2 class="text-base font-bold text-highlight">Mains Answer Writing Rubric</h2><p class="text-body">4-pillar UPSC evaluation framework used by Ex-IAS mentors.</p><a href="/human-intervention" class="btn btn-outline text-xs">Open Mains Portal →</a></div>
+  </div>
+</div>
+<%- include('../partials/footer') %>

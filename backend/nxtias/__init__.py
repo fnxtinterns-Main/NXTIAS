@@ -1,1 +1,0 @@
-"""NXT IAS Django Project."""

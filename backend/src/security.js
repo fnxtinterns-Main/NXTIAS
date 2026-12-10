@@ -1,0 +1,252 @@
+"use strict";
+
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const { db } = require("./db");
+
+const MEDIA_ROOT = path.join(__dirname, "..", "media");
+if (!fs.existsSync(MEDIA_ROOT)) fs.mkdirSync(MEDIA_ROOT, { recursive: true });
+
+const ALLOWED_IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+const ALLOWED_DOC_EXT = new Set([".pdf", ".txt", ".md"]);
+const ALLOWED_VIDEO_EXT = new Set([".mp4", ".webm", ".mkv"]);
+
+// In-memory TTL store for rate limits, lockouts, OTPs, and promo cache
+const _memStore = new Map();
+function cacheGet(key) {
+  const entry = _memStore.get(key);
+  if (!entry) return undefined;
+  if (entry.exp && Date.now() > entry.exp) {
+    _memStore.delete(key);
+    return undefined;
+  }
+  return entry.val;
+}
+function cacheSet(key, val, ttlSeconds = 60) {
+  _memStore.set(key, { val, exp: Date.now() + ttlSeconds * 1000 });
+}
+function cacheDel(key) {
+  _memStore.delete(key);
+}
+
+// Periodic 60s sweep of expired in-memory rate-limit keys and SQLite sessions
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, entry] of _memStore.entries()) {
+    if (entry.exp && now > entry.exp) _memStore.delete(k);
+  }
+  try {
+    db.prepare("DELETE FROM http_sessions WHERE expires_at <= ?").run(now);
+    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE revoked = 0 AND datetime(expires_at) <= datetime('now')").run();
+  } catch (_) {}
+}, 60 * 1000).unref();
+
+function createSqliteSessionStore(session) {
+  class SqliteSessionStore extends session.Store {
+    get(sid, cb) {
+      try {
+        const row = db.prepare("SELECT sess_json, expires_at FROM http_sessions WHERE sid = ?").get(sid);
+        if (!row) return cb(null, null);
+        if (row.expires_at <= Date.now()) {
+          db.prepare("DELETE FROM http_sessions WHERE sid = ?").run(sid);
+          return cb(null, null);
+        }
+        return cb(null, JSON.parse(row.sess_json));
+      } catch (err) {
+        return cb(err);
+      }
+    }
+    set(sid, sess, cb) {
+      try {
+        const maxAge = sess?.cookie?.maxAge || 7 * 24 * 60 * 60 * 1000;
+        const exp = sess?.cookie?.expires ? new Date(sess.cookie.expires).getTime() : Date.now() + maxAge;
+        db.prepare(
+          "INSERT INTO http_sessions (sid, sess_json, expires_at) VALUES (?, ?, ?) ON CONFLICT(sid) DO UPDATE SET sess_json = excluded.sess_json, expires_at = excluded.expires_at"
+        ).run(sid, JSON.stringify(sess), exp);
+        return cb && cb(null);
+      } catch (err) {
+        return cb && cb(err);
+      }
+    }
+    destroy(sid, cb) {
+      try {
+        db.prepare("DELETE FROM http_sessions WHERE sid = ?").run(sid);
+        return cb && cb(null);
+      } catch (err) {
+        return cb && cb(err);
+      }
+    }
+    touch(sid, sess, cb) {
+      return this.set(sid, sess, cb);
+    }
+  }
+  return new SqliteSessionStore();
+}
+
+function getClientIp(req) {
+  const xff = req.headers["x-forwarded-for"];
+  if (xff) return String(xff).split(",")[0].trim();
+  return req.socket?.remoteAddress || "127.0.0.1";
+}
+
+function isRateLimited(scopeKey, limit = 30, windowSeconds = 60) {
+  const existing = cacheGet(scopeKey);
+  const count = (typeof existing === "number" ? existing : 0) + 1;
+  cacheSet(scopeKey, count, windowSeconds);
+  return count > limit;
+}
+
+function rateLimitMiddleware(scope, limit = 5, windowSeconds = 60) {
+  return (req, res, next) => {
+    const ip = getClientIp(req);
+    if (isRateLimited(`rl:${scope}:${ip}`, limit, windowSeconds)) {
+      return res.status(429).json({ error: "Too many requests. Please try again shortly." });
+    }
+    next();
+  };
+}
+
+function logAudit(req, action, targetModel = "", targetId = "", metadata = {}) {
+  try {
+    const actorId = req?.user?.id || null;
+    const ip = req ? getClientIp(req) : "";
+    db.prepare(
+      "INSERT INTO audit_logs (actor_id, action, target_model, target_id, ip_address, metadata_json) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run(actorId, action, targetModel, String(targetId || ""), ip, JSON.stringify(metadata || {}));
+  } catch (_) {}
+}
+
+function matchesSignature(ext, buf) {
+  if (!buf || buf.length === 0) return false;
+  if (ext === ".pdf") return buf.subarray(0, 4).toString("ascii") === "%PDF";
+  if (ext === ".png") return buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (ext === ".jpg" || ext === ".jpeg") return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (ext === ".webp") return buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
+  if (ext === ".mp4") return buf.subarray(0, 16).includes(Buffer.from("ftyp"));
+  if (ext === ".webm" || ext === ".mkv") return buf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+  if (ext === ".txt" || ext === ".md") return !buf.includes(0x00);
+  if (ext === ".docx") return buf.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  return true;
+}
+
+function validateAndSaveUpload(file, subdir, allowedExts, maxMb = 15) {
+  if (!file) return { ok: false, error: "No file provided." };
+  const ext = path.extname(file.originalname || "").toLowerCase();
+  if (!allowedExts.has(ext)) {
+    return { ok: false, error: `Unsupported file type '${ext}'. Allowed: ${Array.from(allowedExts).sort().join(", ")}` };
+  }
+  if (file.size > maxMb * 1024 * 1024) {
+    return { ok: false, error: `File exceeds maximum allowed size of ${maxMb} MB.` };
+  }
+  const buf = file.buffer || (file.path ? fs.readFileSync(file.path) : null);
+  if (!matchesSignature(ext, buf ? buf.subarray(0, 32) : null)) {
+    return { ok: false, error: `File content does not match declared type '${ext}'.` };
+  }
+  const destDir = path.join(MEDIA_ROOT, subdir);
+  if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
+  const fname = `${crypto.randomUUID().replace(/-/g, "")}${ext}`;
+  const relPath = `${subdir}/${fname}`.replace(/\\/g, "/");
+  fs.writeFileSync(path.join(MEDIA_ROOT, relPath), buf);
+  return { ok: true, relPath };
+}
+
+function serveProtectedMedia(res, relPath, asAttachment = false) {
+  if (!relPath) return res.status(404).send("Not found");
+  const abs = path.resolve(MEDIA_ROOT, relPath);
+  if (!abs.startsWith(path.resolve(MEDIA_ROOT)) || !fs.existsSync(abs)) {
+    return res.status(404).send("File not found");
+  }
+  if (asAttachment) {
+    res.setHeader("Content-Disposition", `attachment; filename="${path.basename(abs)}"`);
+  }
+  return res.sendFile(abs);
+}
+
+const MULTIPART_CSRF_PATHS = new Set([
+  "/human-intervention",
+  "/student/mains",
+  "/teacher/recordings",
+  "/teacher/notes",
+  "/teacher/mains-review",
+  "/manage/courses/create",
+  "/manage/testimonials",
+]);
+
+function csrfMiddleware(req, res, next) {
+  if (!req.session) return next();
+  if (!req.session.csrfToken) {
+    req.session.csrfToken = crypto.randomBytes(24).toString("hex");
+  }
+  res.locals.csrfToken = req.session.csrfToken;
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  if (req.path.startsWith("/api/") || req.path === "/oauth/token" || req.path === "/auth/refresh" || req.path === "/auth/revoke") {
+    return next();
+  }
+  const ct = String(req.headers["content-type"] || "").toLowerCase();
+  if (ct.startsWith("multipart/form-data") && MULTIPART_CSRF_PATHS.has(req.path) && !req.headers["x-csrftoken"]) {
+    return next();
+  }
+  const submitted = req.body?.csrfmiddlewaretoken || req.headers["x-csrftoken"];
+  if (!submitted || submitted !== req.session.csrfToken) {
+    return res.status(403).send("CSRF verification failed.");
+  }
+  next();
+}
+
+function verifyMultipartCsrf(req, res, next) {
+  const expected = req.session?.csrfToken;
+  const submitted = req.body?.csrfmiddlewaretoken || req.headers["x-csrftoken"];
+  if (!expected || !submitted || submitted !== expected) {
+    return res.status(403).send("CSRF verification failed.");
+  }
+  next();
+}
+
+const DECK_ROUTES = {
+  student: "/student/dashboard",
+  teacher: "/teacher/dashboard",
+  admin: "/manage/dashboard",
+};
+
+function getDeckUrl(role) {
+  return DECK_ROUTES[role] || DECK_ROUTES.student;
+}
+
+function safeRedirectTarget(role, nextUrl) {
+  const fallback = getDeckUrl(role);
+  if (!nextUrl || typeof nextUrl !== "string") return fallback;
+  const clean = nextUrl.trim();
+  if (!clean.startsWith("/") || clean.startsWith("//")) return fallback;
+  const allowedPrefixes = {
+    student: ["/student"],
+    teacher: ["/teacher"],
+    admin: ["/manage"],
+  }[role] || [];
+  if (allowedPrefixes.some((p) => clean === p || clean.startsWith(`${p}/`) || clean.startsWith(`${p}?`))) {
+    return clean;
+  }
+  return fallback;
+}
+
+module.exports = {
+  MEDIA_ROOT,
+  ALLOWED_IMAGE_EXT,
+  ALLOWED_DOC_EXT,
+  ALLOWED_VIDEO_EXT,
+  DECK_ROUTES,
+  getDeckUrl,
+  cacheGet,
+  cacheSet,
+  cacheDel,
+  getClientIp,
+  isRateLimited,
+  rateLimitMiddleware,
+  logAudit,
+  validateAndSaveUpload,
+  serveProtectedMedia,
+  csrfMiddleware,
+  verifyMultipartCsrf,
+  createSqliteSessionStore,
+  safeRedirectTarget,
+};

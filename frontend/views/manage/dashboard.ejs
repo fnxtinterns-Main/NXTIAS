@@ -1,0 +1,76 @@
+<%- include('../partials/head', { title: 'Admin Executive Deck • NXT IAS', extraJs: '/static/js/admin_panel/charts.js' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<div class="d-flex justify-between align-center flex-wrap gap-1 mb-2">
+  <div>
+    <h1 class="gold-title">Admin Executive Deck</h1>
+    <p class="muted-text">Admissions, revenue, referral attribution, and academic operations.</p>
+  </div>
+  <div class="d-flex gap-1 flex-wrap">
+    <a href="/manage/courses/create" class="btn btn-crimson btn-sm">+ Manage Courses</a>
+    <a href="/manage/demo-bookings" class="btn btn-outline-gold btn-sm">Counselling Leads</a>
+  </div>
+</div>
+
+<div class="stats-grid mb-2">
+  <div class="stat-card">
+    <div class="stat-num">₹<%= Number(totalRevenue || 0).toLocaleString('en-IN') %></div>
+    <div class="stat-label">Verified Revenue</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-num"><%= totalEnrollments %></div>
+    <div class="stat-label">Active Enrollments</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-num"><%= conversionRate %>%</div>
+    <div class="stat-label">Demo Conversion</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-num"><%= totalCourses %> / <%= totalBatches %></div>
+    <div class="stat-label">Courses / Batches</div>
+  </div>
+</div>
+
+<div class="grid-2 mb-2">
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Courses by Stage</h2>
+    <canvas id="revenueChart" data-chart-canvas width="520" height="200" class="w-full max-w-full h-auto" data-labels='<%- chartLabelsJson %>' data-values='<%- chartValuesJson %>'></canvas>
+  </div>
+
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Referral & Coupon Attribution</h2>
+    <div class="mb-1">
+      <strong style="color: var(--gold);">Promo Coupons</strong>
+      <% if (!couponStats.length) { %>
+        <p class="muted-text small">No coupon-attributed payments yet.</p>
+      <% } else { %>
+        <div class="stack-list mt-1">
+          <% couponStats.forEach(c => { %>
+            <div class="list-row">
+              <span><strong><%= c.coupon_code %></strong> (<%= c.admissions %> admissions)</span>
+              <span style="color: var(--gold);">₹<%= Number(c.revenue || 0).toLocaleString('en-IN') %></span>
+            </div>
+          <% }) %>
+        </div>
+      <% } %>
+    </div>
+    <div>
+      <strong style="color: var(--gold);">Referral Codes</strong>
+      <% if (!referralStats.length) { %>
+        <p class="muted-text small">No referral-attributed payments yet.</p>
+      <% } else { %>
+        <div class="stack-list mt-1">
+          <% referralStats.forEach(r => { %>
+            <div class="list-row">
+              <span><strong><%= r.referral_code %></strong> (<%= r.admissions %> admissions)</span>
+              <span style="color: var(--gold);">₹<%= Number(r.revenue || 0).toLocaleString('en-IN') %></span>
+            </div>
+          <% }) %>
+        </div>
+      <% } %>
+    </div>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

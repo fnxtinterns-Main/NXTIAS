@@ -1,0 +1,547 @@
+"use strict";
+
+const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const { db } = require("./db");
+const { cacheGet, cacheSet, cacheDel, getClientIp, getDeckUrl, logAudit } = require("./security");
+
+const _EPHEMERAL_DEV_JWT = crypto.randomBytes(32).toString("hex");
+const ACCESS_MINS = Number(process.env.JWT_ACCESS_MINUTES || 30);
+const REFRESH_DAYS = Number(process.env.JWT_REFRESH_DAYS || 7);
+
+const SESSION_COOKIE = "nxtias_session_key";
+const ACCESS_COOKIE = "nxtias_access_token";
+const REFRESH_COOKIE = "nxtias_refresh_token";
+const USER_COLUMNS =
+  "id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified, dpdpa_consent, dpdpa_consent_at, phone, medium, target_year, optional_subject, erasure_requested_at, created_at, oauth_provider, oauth_sub";
+
+function getJwtSecret() {
+  const env = (process.env.JWT_SECRET_KEY || process.env.JWT_SECRET || "").trim();
+  if (env) return env;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("JWT_SECRET_KEY environment variable is required in production.");
+  }
+  return _EPHEMERAL_DEV_JWT;
+}
+
+function hashPassword(plain) {
+  return bcrypt.hashSync(plain, 10);
+}
+
+function sanitizeUser(user) {
+  if (!user) return null;
+  const safeUser = { ...user };
+  delete safeUser.password_hash;
+  return safeUser;
+}
+
+function verifyPassword(plain, hashed) {
+  try {
+    return bcrypt.compareSync(plain, hashed);
+  } catch {
+    return false;
+  }
+}
+
+function getUserRole(user) {
+  if (!user) return "anonymous";
+  if (user.is_staff || user.role === "admin") return "admin";
+  if (user.role === "faculty" || user.role === "teacher") return "teacher";
+  return "student";
+}
+
+function getDeckScope(role) {
+  return `deck:${role}`;
+}
+
+function createAccessToken(user, sessionKey = "", jti = "") {
+  const role = getUserRole(user);
+  return jwt.sign(
+    {
+      sub: String(user.id),
+      username: user.username,
+      role,
+      scope: getDeckScope(role),
+      sid: sessionKey,
+      jti: jti || crypto.randomUUID(),
+      type: "access",
+    },
+    getJwtSecret(),
+    { expiresIn: `${ACCESS_MINS}m` }
+  );
+}
+
+function createRefreshToken(user, sessionKey = "", jti = "") {
+  const role = getUserRole(user);
+  return jwt.sign(
+    {
+      sub: String(user.id),
+      username: user.username,
+      role,
+      scope: getDeckScope(role),
+      sid: sessionKey,
+      jti: jti || crypto.randomUUID(),
+      type: "refresh",
+    },
+    getJwtSecret(),
+    { expiresIn: `${REFRESH_DAYS}d` }
+  );
+}
+
+function decodeJwt(token, expectedType = "access") {
+  if (!token) return { payload: null, error: "Missing authentication token." };
+  try {
+    const payload = jwt.verify(token, getJwtSecret());
+    if (payload.type !== expectedType) {
+      return { payload: null, error: `Invalid token type; expected '${expectedType}'.` };
+    }
+    return { payload, error: null };
+  } catch (err) {
+    return {
+      payload: null,
+      error: err.name === "TokenExpiredError" ? "Token has expired." : "Invalid authentication token.",
+      expired: err.name === "TokenExpiredError",
+    };
+  }
+}
+
+function setAuthCookies(res, sessionKey, accessToken, refreshToken) {
+  if (!res) return;
+  const isProd = process.env.NODE_ENV === "production";
+  const baseOpts = { httpOnly: true, sameSite: "lax", secure: isProd, path: "/" };
+  res.cookie(SESSION_COOKIE, sessionKey, { ...baseOpts, maxAge: REFRESH_DAYS * 86400000 });
+  res.cookie(ACCESS_COOKIE, accessToken, { ...baseOpts, maxAge: ACCESS_MINS * 60000 });
+  res.cookie(REFRESH_COOKIE, refreshToken, { ...baseOpts, maxAge: REFRESH_DAYS * 86400000 });
+}
+
+function clearAuthCookies(res) {
+  if (!res) return;
+  res.clearCookie(SESSION_COOKIE, { path: "/" });
+  res.clearCookie(ACCESS_COOKIE, { path: "/" });
+  res.clearCookie(REFRESH_COOKIE, { path: "/" });
+}
+
+/**
+ * Unified issuer for Email/Password, OAuth 2.0, Registration, and API logins.
+ * Persists a role-bound Session Key + OAuth Access/Refresh token pair.
+ */
+function issueAuthSession(req, res, user, authMethod = "password") {
+  const role = getUserRole(user);
+  const scope = getDeckScope(role);
+  const sessionKey = crypto.randomBytes(32).toString("hex");
+  const accessJti = crypto.randomUUID();
+  const refreshJti = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + REFRESH_DAYS * 86400000).toISOString();
+  const ip = req ? getClientIp(req) : "";
+  const ua = req ? String(req.headers?.["user-agent"] || "").slice(0, 250) : "";
+
+  db.prepare(
+    `INSERT INTO auth_sessions (session_key, user_id, role, auth_method, access_jti, refresh_jti, ip_address, user_agent, expires_at, revoked)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+  ).run(sessionKey, user.id, role, authMethod, accessJti, refreshJti, ip, ua, expiresAt);
+
+  const accessToken = createAccessToken(user, sessionKey, accessJti);
+  const refreshToken = createRefreshToken(user, sessionKey, refreshJti);
+
+  if (req && req.session) {
+    req.session.userId = user.id;
+    req.session.sessionKey = sessionKey;
+    req.session.role = role;
+  }
+  setAuthCookies(res, sessionKey, accessToken, refreshToken);
+
+  if (req) {
+    req.user = sanitizeUser(user);
+    logAudit(req, "AUTH_SESSION_ISSUED", "AuthSession", sessionKey.slice(0, 12), { role, auth_method: authMethod });
+  }
+
+  return {
+    session_key: sessionKey,
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    token_type: "Bearer",
+    expires_in: ACCESS_MINS * 60,
+    role,
+    scope,
+    deck_url: getDeckUrl(role),
+  };
+}
+
+function rotateRefreshSession(refreshToken, req = null, res = null, explicitSessionKey = "") {
+  const { payload, error } = decodeJwt(refreshToken, "refresh");
+  if (error || !payload) return { bundle: null, user: null, session: null, error: error || "Invalid refresh token." };
+
+  if (!payload.sid || !payload.jti) {
+    return { bundle: null, user: null, session: null, error: "Refresh token is not bound to a valid session key." };
+  }
+
+  const callerSid =
+    explicitSessionKey ||
+    (req?.body?.session_key ? String(req.body.session_key).trim() : "") ||
+    (req?.headers?.["x-session-key"] ? String(req.headers["x-session-key"]).trim() : "") ||
+    (!req?.body?.refresh_token ? String(req?.session?.sessionKey || req?.cookies?.[SESSION_COOKIE] || "").trim() : "");
+
+  if (callerSid && callerSid !== payload.sid) {
+    return { bundle: null, user: null, session: null, error: "Session key does not match refresh token." };
+  }
+
+  const sess = db.prepare("SELECT * FROM auth_sessions WHERE session_key = ? AND revoked = 0").get(payload.sid);
+  if (!sess) return { bundle: null, user: null, session: null, error: "Session key has been revoked or does not exist." };
+  if (new Date(sess.expires_at).getTime() <= Date.now()) {
+    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sess.session_key);
+    return { bundle: null, user: null, session: null, error: "Session key has expired." };
+  }
+
+  const user = db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ? AND is_active = 1`).get(Number(payload.sub));
+  if (!user || user.id !== sess.user_id) {
+    return { bundle: null, user: null, session: null, error: "User account is inactive or missing." };
+  }
+
+  const dbRole = getUserRole(user);
+  if (sess.refresh_jti !== payload.jti || sess.role !== dbRole || payload.role !== dbRole || payload.scope !== getDeckScope(dbRole)) {
+    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sess.session_key);
+    return { bundle: null, user: null, session: null, error: "Role binding mismatch or refresh token replay detected." };
+  }
+
+  const newAccessJti = crypto.randomUUID();
+  const newRefreshJti = crypto.randomUUID();
+  db.prepare("UPDATE auth_sessions SET access_jti = ?, refresh_jti = ? WHERE session_key = ?").run(
+    newAccessJti,
+    newRefreshJti,
+    sess.session_key
+  );
+
+  const accessToken = createAccessToken(user, sess.session_key, newAccessJti);
+  const refreshTokenNew = createRefreshToken(user, sess.session_key, newRefreshJti);
+  if (req && req.session) {
+    req.session.userId = user.id;
+    req.session.sessionKey = sess.session_key;
+    req.session.role = dbRole;
+  }
+  setAuthCookies(res, sess.session_key, accessToken, refreshTokenNew);
+
+  const updatedSess = { ...sess, access_jti: newAccessJti, refresh_jti: newRefreshJti };
+  return {
+    user,
+    session: updatedSess,
+    error: null,
+    bundle: {
+      session_key: sess.session_key,
+      access_token: accessToken,
+      refresh_token: refreshTokenNew,
+      token_type: "Bearer",
+      expires_in: ACCESS_MINS * 60,
+      role: dbRole,
+      scope: getDeckScope(dbRole),
+      deck_url: getDeckUrl(dbRole),
+    },
+  };
+}
+
+function revokeAuthSession(req, res) {
+  const candidates = new Set();
+  if (req?.session?.sessionKey) candidates.add(req.session.sessionKey);
+  if (req?.cookies?.[SESSION_COOKIE]) candidates.add(req.cookies[SESSION_COOKIE]);
+  if (req?.headers?.["x-session-key"]) candidates.add(String(req.headers["x-session-key"]).trim());
+
+  const authHdr = req?.headers?.authorization || "";
+  const tok = authHdr.startsWith("Bearer ") ? authHdr.slice(7).trim() : req?.cookies?.[ACCESS_COOKIE] || "";
+  if (tok) {
+    try {
+      const decoded = jwt.decode(tok);
+      if (decoded?.sid) candidates.add(decoded.sid);
+    } catch (_) {}
+  }
+
+  for (const sk of candidates) {
+    if (sk) db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sk);
+  }
+  clearAuthCookies(res);
+}
+
+function revokeAllUserSessions(userId) {
+  if (!userId) return;
+  db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE user_id = ?").run(Number(userId));
+}
+
+/**
+ * Validates BOTH the OAuth 2.0 Access Token AND the server-side Session Key + Role Binding.
+ */
+function resolveAuthenticatedContext(req, res) {
+  const authHdr = req.headers.authorization || "";
+  const hasBearer = authHdr.startsWith("Bearer ");
+  const bearerToken = hasBearer ? authHdr.slice(7).trim() : "";
+  const headerSessionKey = req.headers["x-session-key"] ? String(req.headers["x-session-key"]).trim() : "";
+
+  if (hasBearer) {
+    const { payload, error } = decodeJwt(bearerToken, "access");
+    if (error || !payload) return { user: null, role: "anonymous", error: error || "Invalid access token." };
+    if (!payload.sid || !payload.jti) return { user: null, role: "anonymous", error: "Token missing session key binding." };
+    if (headerSessionKey && headerSessionKey !== payload.sid) {
+      return { user: null, role: "anonymous", error: "Session key header does not match OAuth token." };
+    }
+    return verifyPayloadAgainstSession(payload);
+  }
+
+  const sessionKey = headerSessionKey || req.session?.sessionKey || req.cookies?.[SESSION_COOKIE] || "";
+  const cookieAccess = (req.cookies?.[ACCESS_COOKIE] || "").trim();
+  const cookieRefresh = (req.cookies?.[REFRESH_COOKIE] || "").trim();
+
+  if (!sessionKey) {
+    return { user: null, role: "anonymous", error: "Missing session key." };
+  }
+  if (req.session?.sessionKey && req.cookies?.[SESSION_COOKIE] && req.session.sessionKey !== req.cookies[SESSION_COOKIE]) {
+    return { user: null, role: "anonymous", error: "Session key mismatch." };
+  }
+
+  if (cookieAccess) {
+    const { payload, error, expired } = decodeJwt(cookieAccess, "access");
+    if (!error && payload) {
+      if (payload.sid !== sessionKey) {
+        return { user: null, role: "anonymous", error: "OAuth token session binding mismatch." };
+      }
+      const checked = verifyPayloadAgainstSession(payload);
+      if (checked.user) return checked;
+      return checked;
+    }
+    if (!expired) {
+      return { user: null, role: "anonymous", error: error || "Invalid access token." };
+    }
+  }
+
+  // Access token missing or expired -> attempt seamless refresh rotation bound to the exact same sessionKey
+  if (cookieRefresh) {
+    const rotated = rotateRefreshSession(cookieRefresh, req, res);
+    if (rotated.user && rotated.session && rotated.session.session_key === sessionKey) {
+      const role = getUserRole(rotated.user);
+      return {
+        user: rotated.user,
+        role,
+        session: rotated.session,
+        jwtPayload: {
+          sub: String(rotated.user.id),
+          username: rotated.user.username,
+          role,
+          scope: getDeckScope(role),
+          sid: sessionKey,
+          jti: rotated.session.access_jti,
+          type: "access",
+        },
+        error: null,
+      };
+    }
+  }
+
+  return { user: null, role: "anonymous", error: "Authentication expired or invalid." };
+}
+
+function verifyPayloadAgainstSession(payload) {
+  const sess = db.prepare("SELECT * FROM auth_sessions WHERE session_key = ? AND revoked = 0").get(payload.sid);
+  if (!sess) return { user: null, role: "anonymous", error: "Session key is revoked or invalid." };
+  if (new Date(sess.expires_at).getTime() <= Date.now()) {
+    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sess.session_key);
+    return { user: null, role: "anonymous", error: "Session key has expired." };
+  }
+  if (sess.access_jti !== payload.jti || sess.user_id !== Number(payload.sub)) {
+    return { user: null, role: "anonymous", error: "OAuth token does not match active session." };
+  }
+
+  const user = db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ? AND is_active = 1`).get(sess.user_id);
+  if (!user) return { user: null, role: "anonymous", error: "User account is inactive or missing." };
+
+  const dbRole = getUserRole(user);
+  if (sess.role !== dbRole || payload.role !== dbRole || payload.scope !== getDeckScope(dbRole)) {
+    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sess.session_key);
+    return { user: null, role: "anonymous", error: "Session role mismatch; please sign in again." };
+  }
+
+  return { user, role: dbRole, session: sess, jwtPayload: { ...payload, role: dbRole }, error: null };
+}
+
+function loadUserMiddleware(req, res, next) {
+  const isTokenRefreshRoute = req.path === "/auth/refresh" || req.path === "/api/auth/refresh" || req.path === "/oauth/token";
+  if (isTokenRefreshRoute) {
+    req.user = null;
+    req.authSession = null;
+    req.jwtUser = null;
+    res.locals.user = null;
+    res.locals.userRole = "anonymous";
+    res.locals.deckUrl = "/login";
+    return next();
+  }
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx.user) {
+    const hadStaleBrowserAuth = Boolean(
+      req.session?.userId ||
+        req.session?.sessionKey ||
+        req.cookies?.[SESSION_COOKIE] ||
+        req.cookies?.[ACCESS_COOKIE] ||
+        req.cookies?.[REFRESH_COOKIE]
+    );
+    if (hadStaleBrowserAuth && !req.headers.authorization && !req.headers["x-session-key"]) {
+      if (req.session) {
+        delete req.session.userId;
+        delete req.session.sessionKey;
+        delete req.session.role;
+      }
+      clearAuthCookies(res);
+    }
+  }
+  req.user = sanitizeUser(ctx.user);
+  req.authSession = ctx.session || null;
+  req.jwtUser = ctx.jwtPayload || null;
+  res.locals.user = req.user;
+  res.locals.userRole = ctx.user ? ctx.role : "anonymous";
+  res.locals.deckUrl = ctx.user ? getDeckUrl(ctx.role) : "/login";
+  next();
+}
+
+function roleRequired(...allowedRoles) {
+  const allowed = new Set(allowedRoles);
+  return (req, res, next) => {
+    if (!req.user || !req.authSession) {
+      if (req.xhr || String(req.headers.accept || "").includes("application/json")) {
+        return res.status(401).json({ error: "Session revoked or unauthenticated.", redirect_to: "/login" });
+      }
+      return res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
+    }
+    const role = getUserRole(req.user);
+    const expectedScope = getDeckScope(role);
+    const ownDeck = getDeckUrl(role);
+    if (!allowed.has(role) || req.authSession.role !== role || req.jwtUser?.scope !== expectedScope) {
+      logAudit(req, "PERMISSION_DENIED", "Deck", req.originalUrl, {
+        user_role: role,
+        required: [...allowed],
+        deck_url: ownDeck,
+      });
+      res.setHeader("X-Redirect-Deck", ownDeck);
+      res.setHeader("Refresh", `0; url=${ownDeck}`);
+      if (req.xhr || String(req.headers.accept || "").includes("application/json")) {
+        return res.status(403).json({
+          error: "Cross-deck access forbidden.",
+          role,
+          redirect_to: ownDeck,
+          allowed_deck: ownDeck,
+        });
+      }
+      return res.status(403).render("errors/403", {
+        requiredRoles: [...allowed],
+        userRole: role,
+        deckUrl: ownDeck,
+        autoRedirectDeck: ownDeck,
+      });
+    }
+    next();
+  };
+}
+
+function loginRequired(req, res, next) {
+  if (!req.user || !req.authSession) {
+    return res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
+  }
+  next();
+}
+
+function jwtRequired(allowedRoles = null) {
+  const allowed = allowedRoles ? new Set(allowedRoles) : null;
+  return (req, res, next) => {
+    const ctx = resolveAuthenticatedContext(req, res);
+    if (!ctx.user || !ctx.session) {
+      return res.status(401).json({
+        error: ctx.error || "Unauthorized: valid OAuth token and Session Key required.",
+        redirect_to: "/login",
+      });
+    }
+    if (allowed && !allowed.has(ctx.role)) {
+      const ownDeck = getDeckUrl(ctx.role);
+      logAudit(req, "API_PERMISSION_DENIED", "Endpoint", req.originalUrl, {
+        user_role: ctx.role,
+        required: [...allowed],
+        redirect_to: ownDeck,
+      });
+      res.setHeader("X-Redirect-Deck", ownDeck);
+      return res.status(403).json({
+        error: "Cross-deck access forbidden.",
+        role: ctx.role,
+        redirect_to: ownDeck,
+        allowed_deck: ownDeck,
+      });
+    }
+    req.user = sanitizeUser(ctx.user);
+    req.authSession = ctx.session;
+    req.jwtUser = ctx.jwtPayload;
+    next();
+  };
+}
+
+function authenticateIdentifier(identifier, password) {
+  const norm = (identifier || "").trim().toLowerCase();
+  if (!norm || !password) return { user: null, locked: false };
+  const lockKey = `auth_lock:${norm}`;
+  const failKey = `auth_fail:${norm}`;
+  if (cacheGet(lockKey)) return { user: null, locked: true };
+
+  const user =
+    db.prepare(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(username) = ? AND is_active = 1`).get(norm) ||
+    (norm.includes("@")
+      ? db.prepare(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(email) = ? AND is_active = 1`).get(norm)
+      : null);
+
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    const fails = (cacheGet(failKey) || 0) + 1;
+    cacheSet(failKey, fails, 900);
+    if (fails >= 10) cacheSet(lockKey, true, 900);
+    return { user: null, locked: false };
+  }
+  cacheDel(failKey);
+  cacheDel(lockKey);
+  return { user: sanitizeUser(user), locked: false };
+}
+
+function createEmailVerifyToken(user) {
+  return jwt.sign(
+    { sub: String(user.id), email: String(user.email || "").trim().toLowerCase(), type: "email_verify" },
+    getJwtSecret(),
+    { expiresIn: "24h" }
+  );
+}
+
+function verifyEmailToken(token) {
+  const { payload, error } = decodeJwt(token, "email_verify");
+  if (error || !payload || !payload.sub || !payload.email) return null;
+  return { userId: Number(payload.sub), email: String(payload.email).toLowerCase() };
+}
+
+function getTeacherFaculty(user) {
+  if (!user) return null;
+  return db.prepare("SELECT * FROM faculty WHERE user_id = ?").get(user.id) || null;
+}
+
+module.exports = {
+  SESSION_COOKIE,
+  ACCESS_COOKIE,
+  REFRESH_COOKIE,
+  hashPassword,
+  verifyPassword,
+  getUserRole,
+  getDeckScope,
+  createAccessToken,
+  createRefreshToken,
+  createEmailVerifyToken,
+  verifyEmailToken,
+  decodeJwt,
+  issueAuthSession,
+  rotateRefreshSession,
+  revokeAuthSession,
+  revokeAllUserSessions,
+  loadUserMiddleware,
+  roleRequired,
+  loginRequired,
+  studentRequired: roleRequired("student"),
+  teacherRequired: roleRequired("teacher"),
+  adminRequired: roleRequired("admin"),
+  jwtRequired,
+  authenticateIdentifier,
+  getTeacherFaculty,
+};

@@ -1,0 +1,108 @@
+<%- include('../partials/head', { title: 'Manage Batches • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Manage Batches</h1>
+<p class="muted-text mb-2">Create and update course batches, schedules, and delivery modes.</p>
+
+<div class="grid-2">
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">+ Create New Batch</h2>
+    <form method="POST" action="/manage/batches/create" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="action" value="create_batch" />
+      <div class="form-group">
+        <label>Course</label>
+        <select name="course_id" required>
+          <% courses.forEach(c => { %>
+            <option value="<%= c.id %>"><%= c.title %></option>
+          <% }) %>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Batch Name</label>
+        <input type="text" name="name" placeholder="Batch 01 — Morning" required />
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Start Date</label>
+          <input type="date" name="start_date" required />
+        </div>
+        <div class="form-group">
+          <label>Timing</label>
+          <input type="text" name="timing" value="08:00 AM - 10:30 AM IST" />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Mode</label>
+          <select name="mode">
+            <option value="Online">Online</option>
+            <option value="Offline">Offline (Patna / Ranchi)</option>
+            <option value="Hybrid">Hybrid</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Capacity</label>
+          <input type="number" name="seats_total" value="120" min="1" />
+        </div>
+      </div>
+      <button type="submit" class="btn btn-crimson">Create Batch</button>
+    </form>
+  </div>
+
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">All Batches (<%= batches.length %>)</h2>
+    <div class="stack-list">
+      <% batches.forEach(b => { %>
+        <div class="surface-card" style="padding: 1rem;">
+          <div class="d-flex justify-between align-center flex-wrap gap-1">
+            <div>
+              <strong><%= b.course_title %> — <%= b.name %></strong>
+              <div class="muted-text small"><%= b.start_date %> • <%= b.timing %> • <%= b.mode %></div>
+            </div>
+          </div>
+          <details class="mt-1">
+            <summary style="cursor: pointer; color: var(--gold); font-size: 0.88rem;">Edit Batch</summary>
+            <form method="POST" action="/manage/batches/create" class="royal-form mt-1">
+              <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+              <input type="hidden" name="action" value="edit_batch" />
+              <input type="hidden" name="batch_id" value="<%= b.id %>" />
+              <div class="form-group">
+                <label>Batch Name</label>
+                <input type="text" name="name" value="<%= b.name %>" required />
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Start Date</label>
+                  <input type="date" name="start_date" value="<%= b.start_date %>" />
+                </div>
+                <div class="form-group">
+                  <label>Timing</label>
+                  <input type="text" name="timing" value="<%= b.timing %>" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Mode</label>
+                  <select name="mode">
+                    <option value="Online" <%= b.mode === 'Online' ? 'selected' : '' %>>Online</option>
+                    <option value="Offline" <%= b.mode === 'Offline' ? 'selected' : '' %>>Offline</option>
+                    <option value="Hybrid" <%= b.mode === 'Hybrid' ? 'selected' : '' %>>Hybrid</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Capacity</label>
+                  <input type="number" name="seats_total" value="<%= b.seats_total %>" min="1" />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-crimson btn-sm">Update Batch</button>
+            </form>
+          </details>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

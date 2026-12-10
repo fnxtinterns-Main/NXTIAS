@@ -1,0 +1,15 @@
+<%- include('../partials/head', { pageTitle: 'Class Schedule | NXT IAS' }) %>
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+  <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">Live &amp; Hybrid Class Schedule</h1>
+  <div class="bg-background rounded-xl border border-line overflow-x-auto">
+    <table class="w-full text-left text-xs border-collapse responsive-table">
+      <thead><tr class="bg-secondary text-on-secondary"><th class="p-3">Date</th><th class="p-3">Course / Batch</th><th class="p-3">Topic</th><th class="p-3">Faculty</th><th class="p-3">Timing</th></tr></thead>
+      <tbody>
+        <% for (const s of sessions) { %>
+          <tr class="border-b border-line"><td class="p-3"><%= s.session_date %></td><td class="p-3"><%= s.course_title %> (<%= s.batch_name %>)</td><td class="p-3 font-bold text-highlight"><%= s.title %></td><td class="p-3"><%= s.faculty_name || 'Faculty' %></td><td class="p-3"><%= s.start_time %> – <%= s.end_time %></td></tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
+<%- include('../partials/footer') %>

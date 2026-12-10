@@ -1,0 +1,70 @@
+<%- include('../partials/head', { title: 'Counselling & Demo Leads • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<div class="d-flex justify-between align-center flex-wrap gap-1 mb-2">
+  <div>
+    <h1 class="gold-title">Counselling & Demo Bookings</h1>
+    <p class="muted-text">1-Click WhatsApp follow-up and lead status pipeline.</p>
+  </div>
+  <form method="GET" action="/manage/demo-bookings" class="d-flex gap-1 align-center">
+    <select name="status" data-autosubmit>
+      <option value="">All Statuses</option>
+      <option value="New" <%= statusFilter === 'New' ? 'selected' : '' %>>New</option>
+      <option value="Called" <%= statusFilter === 'Called' ? 'selected' : '' %>>Called</option>
+      <option value="Enrolled" <%= statusFilter === 'Enrolled' ? 'selected' : '' %>>Enrolled</option>
+    </select>
+  </form>
+</div>
+
+<div class="surface-card">
+  <% if (!bookings.length) { %>
+    <p class="muted-text">No counselling bookings found.</p>
+  <% } else { %>
+    <div class="table-wrap">
+      <table class="royal-table">
+        <thead>
+          <tr>
+            <th>Student</th>
+            <th>Phone & Email</th>
+            <th>Course / Mode</th>
+            <th>Status</th>
+            <th>Follow-Up</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% bookings.forEach(b => { %>
+            <tr>
+              <td><strong><%= b.full_name %></strong></td>
+              <td>
+                <div><%= b.phone %></div>
+                <div class="muted-text small"><%= b.email %></div>
+              </td>
+              <td><%= b.course_title || 'General UPSC' %> (<%= b.preferred_mode %>)</td>
+              <td>
+                <form method="POST" action="/manage/demo-bookings" class="d-flex gap-1 align-center">
+                  <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+                  <input type="hidden" name="booking_id" value="<%= b.id %>" />
+                  <select name="status" data-autosubmit style="max-width: 130px;">
+                    <option value="New" <%= b.status === 'New' ? 'selected' : '' %>>New</option>
+                    <option value="Called" <%= b.status === 'Called' ? 'selected' : '' %>>Called</option>
+                    <option value="Enrolled" <%= b.status === 'Enrolled' ? 'selected' : '' %>>Enrolled</option>
+                  </select>
+                </form>
+              </td>
+              <td>
+                <% if (b.whatsapp_url) { %>
+                  <a href="<%= b.whatsapp_url %>" target="_blank" rel="noopener" class="btn btn-crimson btn-sm">WhatsApp</a>
+                <% } else { %>
+                  <span class="muted-text small">No phone</span>
+                <% } %>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

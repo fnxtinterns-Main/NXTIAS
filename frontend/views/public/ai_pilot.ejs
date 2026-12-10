@@ -1,0 +1,30 @@
+<%- include('../partials/head', { pageTitle: 'Prelims AI Pilot | NXT IAS' }) %>
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+    <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">Prelims AI Pilot Practice</h1>
+    <form method="get" class="flex gap-2 text-xs">
+      <select name="subject" class="px-3 py-2 rounded-lg border border-line">
+        <option value="All">All Subjects</option>
+        <option value="Polity" <%= selectedSubject === 'Polity' ? 'selected' : '' %>>Indian Polity</option>
+        <option value="Economy" <%= selectedSubject === 'Economy' ? 'selected' : '' %>>Economy</option>
+      </select>
+      <button type="submit" class="btn btn-secondary text-xs">Filter</button>
+    </form>
+  </div>
+  <div class="space-y-4">
+    <% for (const q of questions) { %>
+      <div class="bg-background rounded-xl border border-line p-5 space-y-2 text-xs">
+        <div class="font-bold text-highlight"><%= q.subject %> • <%= q.topic %></div>
+        <p class="text-sm font-semibold text-body"><%= q.question %></p>
+        <ul class="space-y-1 text-body">
+          <% for (const opt of q.options) { %><li><strong><%= opt.key %>.</strong> <%= opt.text %></li><% } %>
+        </ul>
+        <details class="bg-surface-hover p-3 rounded-lg border border-line">
+          <summary class="cursor-pointer font-bold text-highlight">Show Answer &amp; AI Breakdown</summary>
+          <p class="mt-2"><strong>Correct:</strong> <%= q.correct_answer %> — <%= q.ai.coreConcept || '' %></p>
+        </details>
+      </div>
+    <% } %>
+  </div>
+</div>
+<%- include('../partials/footer') %>

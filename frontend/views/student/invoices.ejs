@@ -1,0 +1,23 @@
+<%- include('../partials/head', { pageTitle: 'Invoices | NXT IAS' }) %>
+<%- include('../partials/portal_start', { portalTitle: 'Student Portal', navItems: [
+  { href: '/student/dashboard', label: 'My Classes' },
+  { href: '/student/tests', label: 'Tests' },
+  { href: '/student/mistakes', label: 'Mistake Bank' },
+  { href: '/student/doubts', label: 'Doubts' },
+  { href: '/student/invoices', label: 'Invoices' },
+  { href: '/student/profile', label: 'Profile' },
+  { href: '/student/mains', label: 'Mains Evaluation' },
+] }) %>
+<h1 class="text-2xl font-extrabold text-highlight">GST Tax Invoices</h1>
+<div class="bg-background rounded-xl border border-line overflow-x-auto">
+  <table class="w-full text-left text-xs border-collapse responsive-table">
+    <thead><tr class="bg-secondary text-on-secondary"><th class="p-3">Invoice</th><th class="p-3">Course</th><th class="p-3">Amount</th><th class="p-3">Status</th><th class="p-3">PDF</th></tr></thead>
+    <tbody>
+      <% for (const p of payments) { %>
+        <tr class="border-b border-line"><td class="p-3 font-bold text-highlight"><%= p.invoice_number %></td><td class="p-3"><%= p.course_title %> (<%= p.batch_name %>)</td><td class="p-3">₹<%= p.amount %></td><td class="p-3"><%= p.status %></td><td class="p-3"><% if (p.status === 'Paid') { %><a href="/student/payments/<%= p.id %>/invoice" class="btn btn-outline text-xs px-2.5 py-1">Download PDF ↓</a><% } else { %><span class="text-muted">—</span><% } %></td></tr>
+      <% } %>
+    </tbody>
+  </table>
+</div>
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

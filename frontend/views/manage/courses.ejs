@@ -1,0 +1,126 @@
+<%- include('../partials/head', { title: 'Manage Courses • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Manage Courses</h1>
+<p class="muted-text mb-2">Create, edit, or delete UPSC programs. Poster images support up to 20 MB (JPG/PNG/WEBP).</p>
+
+<div class="grid-2 mb-2">
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">+ Create New Course</h2>
+    <form method="POST" action="/manage/courses/create" enctype="multipart/form-data" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="action" value="create_course" />
+      <div class="form-group">
+        <label>Course Title</label>
+        <input type="text" name="title" placeholder="GS Foundation 2027" required />
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Stage</label>
+          <select name="stage">
+            <option value="Foundation">Foundation</option>
+            <option value="Prelims">Prelims</option>
+            <option value="Mains">Mains</option>
+            <option value="Optional">Optional</option>
+            <option value="Interview">Interview</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Base Fee (₹, + 18% GST)</label>
+          <input type="number" name="fee" value="49999" min="1" required />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Mode</label>
+          <select name="mode">
+            <option value="Hybrid">Hybrid</option>
+            <option value="Online">Online</option>
+            <option value="Offline">Offline (Patna / Ranchi)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Duration</label>
+          <input type="text" name="duration" value="12 Months" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Description</label>
+        <textarea name="description" rows="3"></textarea>
+      </div>
+      <div class="form-group">
+        <label>Course Poster Image (Max 20 MB)</label>
+        <input type="file" name="poster" accept="image/jpeg,image/png,image/webp" />
+      </div>
+      <div class="form-group">
+        <label><input type="checkbox" name="is_featured" checked /> Feature on Home Page</label>
+      </div>
+      <button type="submit" class="btn btn-crimson">Create Course</button>
+    </form>
+  </div>
+
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Existing Courses (<%= courses.length %>)</h2>
+    <div class="stack-list">
+      <% courses.forEach(c => { %>
+        <div class="surface-card" style="padding: 1rem;">
+          <div class="d-flex justify-between align-center flex-wrap gap-1 mb-1">
+            <div>
+              <strong><%= c.title %></strong>
+              <div class="muted-text small">₹<%= Number(c.fee).toLocaleString('en-IN') %> + 18% GST • <%= c.stage %> • <%= c.mode %></div>
+            </div>
+            <form method="POST" action="/manage/courses/create" data-confirm="Delete this course?">
+              <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+              <input type="hidden" name="action" value="delete_course" />
+              <input type="hidden" name="course_id" value="<%= c.id %>" />
+              <button type="submit" class="btn btn-outline-gold btn-sm">Delete</button>
+            </form>
+          </div>
+          <details>
+            <summary style="cursor: pointer; color: var(--gold); font-size: 0.88rem;">Edit Course Details / Poster</summary>
+            <form method="POST" action="/manage/courses/create" enctype="multipart/form-data" class="royal-form mt-1">
+              <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+              <input type="hidden" name="action" value="edit_course" />
+              <input type="hidden" name="course_id" value="<%= c.id %>" />
+              <div class="form-group">
+                <label>Title</label>
+                <input type="text" name="title" value="<%= c.title %>" required />
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Fee (₹)</label>
+                  <input type="number" name="fee" value="<%= c.fee %>" required />
+                </div>
+                <div class="form-group">
+                  <label>Stage</label>
+                  <input type="text" name="stage" value="<%= c.stage %>" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Mode</label>
+                  <input type="text" name="mode" value="<%= c.mode %>" />
+                </div>
+                <div class="form-group">
+                  <label>Duration</label>
+                  <input type="text" name="duration" value="<%= c.duration %>" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Replace Poster (Max 20 MB)</label>
+                <input type="file" name="poster" accept="image/jpeg,image/png,image/webp" />
+              </div>
+              <div class="form-group">
+                <label><input type="checkbox" name="is_featured" <%= c.is_featured ? 'checked' : '' %> /> Featured</label>
+              </div>
+              <button type="submit" class="btn btn-crimson btn-sm">Save Changes</button>
+            </form>
+          </details>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

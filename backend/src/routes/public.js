@@ -1,0 +1,673 @@
+"use strict";
+
+const crypto = require("crypto");
+const express = require("express");
+const multer = require("multer");
+const { db } = require("../db");
+const {
+  ALLOWED_IMAGE_EXT,
+  ALLOWED_DOC_EXT,
+  getClientIp,
+  getDeckUrl,
+  isRateLimited,
+  logAudit,
+  safeRedirectTarget,
+  serveProtectedMedia,
+  validateAndSaveUpload,
+  verifyMultipartCsrf,
+} = require("../security");
+const {
+  authenticateIdentifier,
+  createEmailVerifyToken,
+  getUserRole,
+  hashPassword,
+  issueAuthSession,
+  loginRequired,
+  revokeAuthSession,
+  verifyEmailToken,
+} = require("../auth");
+const {
+  calculateCouponDiscount,
+  computeCheckoutTotals,
+  evaluateWithGemini,
+  finalizePaidEnrollment,
+  istDateString,
+  sendMailSafe,
+  verifyRazorpaySignature,
+} = require("../services");
+
+const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+const ADMIN_LOGIN_PATH = (process.env.ADMIN_LOGIN_PATH || "").trim();
+
+if (ADMIN_LOGIN_PATH && (!/^\/[A-Za-z0-9][A-Za-z0-9_-]{0,100}$/.test(ADMIN_LOGIN_PATH) || ADMIN_LOGIN_PATH === "/login")) {
+  throw new Error("ADMIN_LOGIN_PATH must be a single path segment distinct from /login.");
+}
+
+function setFlash(req, type, text) {
+  req.session.flashes = req.session.flashes || [];
+  req.session.flashes.push({ type, text });
+}
+
+router.get("/lang/toggle", (req, res) => {
+  const cur = req.cookies?.nxtias_lang === "hi" ? "hi" : "en";
+  const nextLang = cur === "en" ? "hi" : "en";
+  res.cookie("nxtias_lang", nextLang, { httpOnly: false, sameSite: "lax" });
+  const ref = req.get("Referer") || "/";
+  try {
+    const u = new URL(ref, `${req.protocol}://${req.get("host")}`);
+    if (u.host === req.get("host")) return res.redirect(u.pathname + u.search);
+  } catch {}
+  return res.redirect("/");
+});
+
+function attachNextBatches(courses) {
+  if (!courses.length) return;
+  const ids = courses.map((c) => c.id);
+  const rows = db
+    .prepare(`SELECT * FROM batches WHERE course_id IN (${ids.map(() => "?").join(",")}) ORDER BY start_date ASC, id ASC`)
+    .all(...ids);
+  const firstByCourse = new Map();
+  for (const b of rows) {
+    if (!firstByCourse.has(b.course_id)) firstByCourse.set(b.course_id, b);
+  }
+  for (const c of courses) {
+    c.next_batch = firstByCourse.get(c.id) || null;
+  }
+}
+
+router.get("/", (req, res) => {
+  const featuredCourses = db.prepare("SELECT * FROM courses WHERE is_featured = 1 ORDER BY id LIMIT 3").all();
+  attachNextBatches(featuredCourses);
+  const mentors = db.prepare("SELECT * FROM faculty ORDER BY id LIMIT 4").all();
+  const prelimsQuestions = db
+    .prepare("SELECT * FROM prelims_questions WHERE is_public = 1 ORDER BY id LIMIT 3")
+    .all()
+    .map((q) => ({ ...q, options: JSON.parse(q.options_json || "[]"), ai: JSON.parse(q.ai_analysis_json || "{}") }));
+  const latestAffairs = db
+    .prepare("SELECT * FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT 3")
+    .all();
+  const testimonials = db.prepare("SELECT * FROM testimonials WHERE consent_confirmed = 1 ORDER BY id DESC LIMIT 6").all();
+  const counts = {
+    courses: db.prepare("SELECT COUNT(*) AS c FROM courses").get().c,
+    mentors: db.prepare("SELECT COUNT(*) AS c FROM faculty").get().c,
+    attempts: 1500 + db.prepare("SELECT COUNT(*) AS c FROM test_attempts").get().c,
+  };
+  res.render("public/home", { featuredCourses, mentors, prelimsQuestions, latestAffairs, testimonials, counts });
+});
+
+router.get("/courses", (req, res) => {
+  const stage = (req.query.stage || "").trim();
+  const mode = (req.query.mode || "").trim();
+  const q = (req.query.q || "").trim();
+  let sql = "SELECT * FROM courses WHERE 1=1";
+  const params = [];
+  if (stage) { sql += " AND stage = ?"; params.push(stage); }
+  if (mode) { sql += " AND mode = ?"; params.push(mode); }
+  if (q) { sql += " AND (title LIKE ? OR description LIKE ?)"; params.push(`%${q}%`, `%${q}%`); }
+  sql += " ORDER BY is_featured DESC, id ASC";
+  const courses = db.prepare(sql).all(...params);
+  attachNextBatches(courses);
+  res.render("public/courses", { courses, stage, mode, q });
+});
+
+router.get("/courses/:slug", (req, res) => {
+  const course = db.prepare("SELECT * FROM courses WHERE slug = ?").get(req.params.slug);
+  if (!course) return res.status(404).render("errors/404");
+  const batches = db.prepare("SELECT * FROM batches WHERE course_id = ? ORDER BY start_date").all(course.id);
+  const facultyList = db
+    .prepare("SELECT f.* FROM faculty f JOIN course_faculty cf ON cf.faculty_id = f.id WHERE cf.course_id = ?")
+    .all(course.id);
+  const related = db.prepare("SELECT * FROM courses WHERE id != ? ORDER BY id LIMIT 3").all(course.id);
+  const schemaJson = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "Course",
+    name: course.title,
+    description: course.description,
+    provider: { "@type": "Organization", name: "NXT IAS Academy", sameAs: "https://nxtias.in" },
+  }).replace(/<\//g, "<\\/");
+  res.render("public/course_detail", { course, batches, facultyList, related, schemaJson });
+});
+
+router.get("/courses/:slug/poster", (req, res) => {
+  const course = db.prepare("SELECT poster FROM courses WHERE slug = ?").get(req.params.slug);
+  if (!course || !course.poster) return res.status(404).send("Not found");
+  return serveProtectedMedia(res, course.poster, false);
+});
+
+router.get("/courses/:slug/enroll", loginRequired, (req, res) => {
+  const course = db.prepare("SELECT * FROM courses WHERE slug = ?").get(req.params.slug);
+  if (!course) return res.status(404).render("errors/404");
+  const batches = db.prepare("SELECT * FROM batches WHERE course_id = ? ORDER BY start_date").all(course.id);
+  const couponCode = (req.query.coupon || "").trim();
+  const selectedBatchId = /^\d+$/.test(req.query.batch_id || "") ? Number(req.query.batch_id) : null;
+  const { discount, code, msg } = calculateCouponDiscount(course.fee, couponCode, req.user.id);
+  const { gstAmount, finalAmount } = computeCheckoutTotals(course.fee, discount);
+  const hasOpenBatch = batches.some((b) => b.seats_total - b.seats_filled > 0);
+  res.render("public/enroll", {
+    course,
+    batches,
+    hasOpenBatch,
+    selectedBatchId,
+    discountAmount: discount,
+    appliedCoupon: code,
+    couponMsg: msg,
+    gstAmount,
+    finalAmount,
+    razorpayKeyId: (process.env.RAZORPAY_KEY_ID || "").trim(),
+  });
+});
+
+router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res) => {
+  const course = db.prepare("SELECT * FROM courses WHERE slug = ?").get(req.params.slug);
+  if (!course) return res.status(404).json({ error: "Course not found." });
+  const batch = db.prepare("SELECT * FROM batches WHERE id = ? AND course_id = ?").get(Number(req.body.batch_id), course.id);
+  if (!batch) return res.status(404).json({ error: "Batch not found." });
+
+  if (db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status = 'Active'").get(req.user.id, course.id, batch.id)) {
+    return res.status(400).json({ error: "You are already enrolled in this batch." });
+  }
+  if (!req.user.email_verified) {
+    return res.status(403).json({ error: "Please verify your email address before enrolling." });
+  }
+  if (batch.seats_filled >= batch.seats_total) {
+    return res.status(400).json({ error: "This batch is full." });
+  }
+
+  const couponCode = (req.body.coupon_code || "").trim();
+  const referralCode = (req.body.referral_code || "").trim().toUpperCase().slice(0, 40);
+  const { discount, code } = calculateCouponDiscount(course.fee, couponCode, req.user.id);
+  const { finalAmount } = computeCheckoutTotals(course.fee, discount);
+  const payable = Math.max(1, finalAmount);
+
+  const keyId = (process.env.RAZORPAY_KEY_ID || "").trim();
+  const keySecret = (process.env.RAZORPAY_KEY_SECRET || "").trim();
+  let rzpOrderId = "";
+  if (keyId && keySecret) {
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+    const r = await fetch("https://api.razorpay.com/v1/orders", {
+      method: "POST",
+      headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ amount: payable * 100, currency: "INR", payment_capture: 1 }),
+    });
+    if (!r.ok) return res.status(502).json({ error: "Payment gateway order creation failed." });
+    const data = await r.json();
+    rzpOrderId = data.id;
+  } else if (process.env.NODE_ENV !== "production") {
+    rzpOrderId = `order_dev_${crypto.randomBytes(5).toString("hex")}`;
+  } else {
+    return res.status(503).json({ error: "Online payment is temporarily unavailable." });
+  }
+
+  const enrRes = db
+    .prepare("INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Pending', ?)")
+    .run(req.user.id, course.id, batch.id, req.body.dpdpa_consent === "on" ? 1 : 0);
+  const invNo = `NXTIAS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+  const payRes = db
+    .prepare(
+      "INSERT INTO payments (enrollment_id, razorpay_order_id, amount, discount_amount, coupon_code, referral_code, status, invoice_number) VALUES (?, ?, ?, ?, ?, ?, 'Created', ?)"
+    )
+    .run(enrRes.lastInsertRowid, rzpOrderId, payable, discount, code, referralCode, invNo);
+
+  return res.json({ order_id: rzpOrderId, amount: payable * 100, currency: "INR", key_id: keyId, payment_id: payRes.lastInsertRowid });
+});
+
+router.post("/courses/:slug/enroll/verify", loginRequired, (req, res) => {
+  const orderId = (req.body.razorpay_order_id || "").trim();
+  const paymentId = (req.body.razorpay_payment_id || "").trim();
+  const signature = (req.body.razorpay_signature || "").trim();
+  const pay = db
+    .prepare(
+      "SELECT p.* FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE p.razorpay_order_id = ? AND e.user_id = ?"
+    )
+    .get(orderId, req.user.id);
+  if (!pay) return res.status(404).json({ error: "Payment record not found." });
+
+  if (!verifyRazorpaySignature(orderId, paymentId, signature)) {
+    db.prepare("UPDATE payments SET status = 'Failed' WHERE id = ?").run(pay.id);
+    return res.status(400).json({ error: "Invalid payment signature." });
+  }
+  finalizePaidEnrollment(pay.id, paymentId);
+  const enr = db.prepare("SELECT status FROM enrollments WHERE id = ?").get(pay.enrollment_id);
+  return res.json({
+    success: true,
+    invoice_number: pay.invoice_number,
+    payment_id: pay.id,
+    enrollment_status: enr.status,
+    message: enr.status === "Waitlist" ? "Batch is full; placed on Waitlist." : "Enrollment confirmed!",
+  });
+});
+
+router.get("/classes", (req, res) => {
+  const sessions = db
+    .prepare(
+      "SELECT s.*, b.name AS batch_name, c.title AS course_title, f.name AS faculty_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id JOIN courses c ON c.id = b.course_id LEFT JOIN faculty f ON f.id = s.faculty_id ORDER BY s.session_date DESC LIMIT 30"
+    )
+    .all();
+  res.render("public/classes", { sessions });
+});
+
+router.get("/current-affairs", (req, res) => {
+  const category = (req.query.category || "").trim();
+  const q = (req.query.q || "").trim();
+  const onlyBookmarked = req.query.bookmarked === "1";
+  let bookmarkedIds = new Set();
+  if (req.user) {
+    for (const r of db.prepare("SELECT article_id FROM article_bookmarks WHERE user_id = ?").all(req.user.id)) {
+      bookmarkedIds.add(r.article_id);
+    }
+  }
+  let sql = "SELECT * FROM current_affairs_articles WHERE is_published = 1";
+  const params = [];
+  if (category) { sql += " AND lower(category) = lower(?)"; params.push(category); }
+  if (q) { sql += " AND (title LIKE ? OR summary LIKE ?)"; params.push(`%${q}%`, `%${q}%`); }
+  sql += " ORDER BY published_date DESC, id DESC LIMIT 25";
+  let articles = db.prepare(sql).all(...params);
+  if (onlyBookmarked && req.user) {
+    articles = articles.filter((a) => bookmarkedIds.has(a.id));
+  }
+  const categories = db.prepare("SELECT DISTINCT category FROM current_affairs_articles WHERE is_published = 1 ORDER BY category").all().map((r) => r.category);
+  res.render("public/current_affairs", { articles, categories, category, q, onlyBookmarked, bookmarkedIds });
+});
+
+router.post("/current-affairs/:id/bookmark", loginRequired, (req, res) => {
+  const artId = Number(req.params.id);
+  const existing = db.prepare("SELECT id FROM article_bookmarks WHERE user_id = ? AND article_id = ?").get(req.user.id, artId);
+  if (existing) db.prepare("DELETE FROM article_bookmarks WHERE id = ?").run(existing.id);
+  else db.prepare("INSERT OR IGNORE INTO article_bookmarks (user_id, article_id) VALUES (?, ?)").run(req.user.id, artId);
+  return res.redirect("/current-affairs");
+});
+
+router.get("/resources", (req, res) => res.render("public/resources"));
+
+router.get("/ai-pilot", (req, res) => {
+  const subject = (req.query.subject || "").trim();
+  let sql = "SELECT * FROM prelims_questions WHERE is_public = 1";
+  const params = [];
+  if (subject && subject !== "All") { sql += " AND subject LIKE ?"; params.push(`%${subject}%`); }
+  sql += " ORDER BY id LIMIT 30";
+  const questions = db
+    .prepare(sql)
+    .all(...params)
+    .map((q) => ({ ...q, options: JSON.parse(q.options_json || "[]"), ai: JSON.parse(q.ai_analysis_json || "{}") }));
+  const publishedTests = db.prepare("SELECT * FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 4").all();
+  res.render("public/ai_pilot", { questions, selectedSubject: subject, publishedTests });
+});
+
+async function handleEssaySubmit(req, res, redirectTarget) {
+  const today = istDateString();
+  const used = db
+    .prepare("SELECT COUNT(*) AS cnt FROM essay_submissions WHERE user_id = ? AND substr(created_at, 1, 10) = ? AND status != 'Failed'")
+    .get(req.user.id, today).cnt;
+  if (used >= 3) {
+    setFlash(req, "error", "Daily limit (3 evaluations/day) reached. Please try again tomorrow.");
+    return res.redirect(redirectTarget);
+  }
+  let answerRel = "";
+  if (req.file) {
+    const up = validateAndSaveUpload(req.file, "essays/submissions", new Set([...ALLOWED_IMAGE_EXT, ...ALLOWED_DOC_EXT]), 10);
+    if (!up.ok) {
+      setFlash(req, "error", up.error);
+      return res.redirect(redirectTarget);
+    }
+    answerRel = up.relPath;
+  }
+  const topic = (req.body.topic || "Digital Public Infrastructure & Inclusive Governance").trim();
+  const paperType = (req.body.paper_type || "GS-2").trim();
+  const essayText = (req.body.essay_text || "").trim();
+  const wordCount = essayText ? essayText.split(/\s+/).length : 0;
+  const assignedFac = db
+    .prepare(
+      "SELECT f.name FROM enrollments e JOIN course_faculty cf ON cf.course_id = e.course_id JOIN faculty f ON f.id = cf.faculty_id WHERE e.user_id = ? AND e.status = 'Active' ORDER BY e.id DESC LIMIT 1"
+    )
+    .get(req.user.id);
+  const mentorName = assignedFac?.name || "";
+  const subRes = db
+    .prepare(
+      "INSERT INTO essay_submissions (user_id, topic, paper_type, student_name, word_count, transcription, mentor_name, answer_file, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')"
+    )
+    .run(req.user.id, topic, paperType, req.user.full_name || req.user.username, wordCount, essayText || "(Uploaded answer sheet pending review)", mentorName, answerRel);
+
+  const subId = subRes.lastInsertRowid;
+  setImmediate(async () => {
+    const report = await evaluateWithGemini(topic, paperType, essayText);
+    if (report) {
+      db.prepare("UPDATE essay_submissions SET ai_report_json = ?, status = 'Awaiting mentor review' WHERE id = ?").run(JSON.stringify(report), subId);
+    } else {
+      db.prepare("UPDATE essay_submissions SET status = 'Awaiting mentor review' WHERE id = ?").run(subId);
+    }
+  });
+  setFlash(req, "success", "Answer submitted for AI + Mentor evaluation!");
+  return res.redirect(redirectTarget);
+}
+
+router.get("/human-intervention", loginRequired, (req, res) => {
+  const submissions = db.prepare("SELECT * FROM essay_submissions WHERE user_id = ? ORDER BY id DESC LIMIT 8").all(req.user.id);
+  res.render("public/human_intervention", { submissions });
+});
+router.post("/human-intervention", loginRequired, upload.single("answer_file"), verifyMultipartCsrf, (req, res) =>
+  handleEssaySubmit(req, res, "/human-intervention")
+);
+
+router.get("/about", (req, res) => {
+  const facultyList = db.prepare("SELECT * FROM faculty ORDER BY id").all();
+  res.render("public/about", { facultyList });
+});
+
+router.get("/contact", (req, res) => {
+  const courses = db.prepare("SELECT id, title FROM courses ORDER BY id").all();
+  res.render("public/contact", { courses });
+});
+router.post("/contact", (req, res) => {
+  if ((req.body.website || "").trim()) {
+    setFlash(req, "success", "Thank you! Our academic counsellor will contact you within 24 hours.");
+    return res.redirect("/contact");
+  }
+  const ip = getClientIp(req);
+  if (isRateLimited(`rl:demo:${ip}`, 5, 300)) {
+    setFlash(req, "error", "Too many requests from this network. Please try again shortly.");
+    return res.redirect("/contact");
+  }
+  const fullName = (req.body.full_name || "").trim();
+  const phone = (req.body.phone || "").trim();
+  const email = (req.body.email || "").trim();
+  const courseId = /^\d+$/.test(req.body.course_id || "") ? Number(req.body.course_id) : null;
+  const mode = (req.body.preferred_mode || "Online").trim() || "Online";
+  if (fullName.length < 2 || phone.replace(/\D/g, "").length < 10) {
+    setFlash(req, "error", "Please enter your full name and a valid 10-digit phone number.");
+    return res.redirect("/contact");
+  }
+  db.prepare("INSERT INTO demo_bookings (full_name, email, phone, course_id, preferred_mode, status) VALUES (?, ?, ?, ?, ?, 'New')").run(
+    fullName.slice(0, 140),
+    email.slice(0, 254),
+    phone.slice(0, 20),
+    courseId,
+    mode.slice(0, 30)
+  );
+  if (email) {
+    sendMailSafe({
+      to: email,
+      subject: "NXT IAS Demo & Counselling Booking Confirmed",
+      text: `Dear ${fullName},\n\nThank you for booking a UPSC CSE demo & counselling session with NXT IAS.\nPreferred Mode: ${mode}\n`,
+    });
+  }
+  setFlash(req, "success", "Thank you! Our academic counsellor will contact you within 24 hours.");
+  return res.redirect("/contact");
+});
+
+router.get("/verify-email", (req, res) => {
+  const verified = verifyEmailToken(String(req.query.token || "").trim());
+  if (!verified) {
+    setFlash(req, "error", "Invalid or expired email verification link.");
+    return res.redirect(req.user ? "/deck" : "/login");
+  }
+  const info = db
+    .prepare("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)")
+    .run(verified.userId, verified.email);
+  if (!info.changes) {
+    setFlash(req, "error", "Verification link no longer matches account email.");
+    return res.redirect(req.user ? "/deck" : "/login");
+  }
+  logAudit(req, "EMAIL_VERIFIED", "User", verified.userId);
+  setFlash(req, "success", "Email address verified! You can now enroll in courses.");
+  return res.redirect(req.user ? "/deck" : "/login");
+});
+
+router.get("/deck", (req, res) => {
+  if (!req.user || !req.authSession) return res.redirect("/login");
+  return res.redirect(getDeckUrl(getUserRole(req.user)));
+});
+
+function renderLoginPage(req, res, adminLoginOnly = false) {
+  if (req.user && req.authSession) {
+    const role = getUserRole(req.user);
+    if (adminLoginOnly && role !== "admin") return res.status(404).render("errors/404");
+    return res.redirect(safeRedirectTarget(role, (req.query.next || "").trim()));
+  }
+  if (adminLoginOnly) res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  const oauthGoogleEnabled =
+    !adminLoginOnly && Boolean((process.env.GOOGLE_CLIENT_ID || "").trim() && (process.env.GOOGLE_CLIENT_SECRET || "").trim());
+  return res.render("public/login", {
+    nextUrl: req.query.next || "",
+    oauthGoogleEnabled,
+    adminLoginOnly,
+    loginAction: adminLoginOnly ? ADMIN_LOGIN_PATH : "/login",
+  });
+}
+
+function handleLogin(req, res, adminLoginOnly = false) {
+  if (adminLoginOnly) {
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    if ((req.body.action || "login").trim() !== "login") return res.sendStatus(404);
+  }
+  const action = (req.body.action || "login").trim();
+  const oauthGoogleEnabled = Boolean((process.env.GOOGLE_CLIENT_ID || "").trim() && (process.env.GOOGLE_CLIENT_SECRET || "").trim());
+
+  let user = null;
+  let authMethod = "password";
+  if (action === "register") {
+    const ip = getClientIp(req);
+    if (isRateLimited(`rl:reg:${ip}`, 5, 60)) return res.status(429).send("Too many registration attempts.");
+    const username = (req.body.username || "").trim();
+    const email = (req.body.email || "").trim();
+    const password = (req.body.password || "").trim();
+    const fullName = (req.body.full_name || "").trim();
+    if (!username || !email || password.length < 8 || req.body.dpdpa_consent !== "on") {
+      setFlash(req, "error", "All fields, 8+ char password, and DPDPA consent are required.");
+      return res.redirect("/login");
+    }
+    if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?)").get(username, email)) {
+      setFlash(req, "error", "Username or email is already registered.");
+      return res.redirect("/login");
+    }
+    const reqRole = ["student", "faculty", "admin"].includes((req.body.requested_role || "").toLowerCase())
+      ? req.body.requested_role.toLowerCase()
+      : "student";
+    const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
+    const r = db
+      .prepare(
+        "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, dpdpa_consent, dpdpa_consent_at, email_verified) VALUES (?, ?, ?, ?, 'student', ?, ?, 1, datetime('now'), ?)"
+      )
+      .run(username, email, hashPassword(password), fullName, reqRole, reqRole === "student" ? "Approved" : "Pending", smtpConfigured ? 0 : 1);
+    user = db
+      .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?")
+      .get(r.lastInsertRowid);
+    if (smtpConfigured) {
+      const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
+      sendMailSafe({
+        to: user.email,
+        subject: "Verify your NXT IAS account email",
+        text: `Dear ${user.full_name || user.username},\n\nVerify your email address by opening:\n${verifyUrl}\n`,
+      });
+    }
+    authMethod = "register";
+    setFlash(
+      req,
+      "info",
+      reqRole === "student"
+        ? smtpConfigured
+          ? "Account created! Check your email for the verification link."
+          : "Account created! Welcome to NXT IAS."
+        : `Account created! Your ${reqRole} request is pending Admin approval.`
+    );
+  } else {
+    const ip = getClientIp(req);
+    const identifier = (req.body.username || "").trim();
+    const password = (req.body.password || "").trim();
+    if (isRateLimited(`rl:login_ip:${ip}`, 5, 60) || isRateLimited(`rl:login_u:${identifier.toLowerCase()}`, 5, 60)) {
+      return res.status(429).send("Too many login attempts. Please wait a minute.");
+    }
+    const authRes = authenticateIdentifier(identifier, password);
+    if (!authRes.user) {
+      setFlash(req, "error", "Invalid credentials or account temporarily locked.");
+      return res.status(authRes.locked ? 429 : 200).render("public/login", {
+        nextUrl: req.body.next || "",
+        oauthGoogleEnabled,
+        adminLoginOnly,
+        loginAction: adminLoginOnly ? ADMIN_LOGIN_PATH : "/login",
+      });
+    }
+    if (ADMIN_LOGIN_PATH && !adminLoginOnly && getUserRole(authRes.user) === "admin") {
+      setFlash(req, "error", "Invalid credentials or account temporarily locked.");
+      return res.status(200).render("public/login", {
+        nextUrl: req.body.next || "",
+        oauthGoogleEnabled,
+        adminLoginOnly: false,
+        loginAction: "/login",
+      });
+    }
+    user = authRes.user;
+  }
+
+  if (adminLoginOnly && getUserRole(user) !== "admin") {
+    setFlash(req, "error", "Invalid credentials or account temporarily locked.");
+    return res.status(200).render("public/login", {
+      nextUrl: req.body.next || "",
+      oauthGoogleEnabled: false,
+      adminLoginOnly: true,
+      loginAction: ADMIN_LOGIN_PATH,
+    });
+  }
+
+  if (!user) {
+    setFlash(req, "error", "User account not found.");
+    return res.redirect("/login");
+  }
+  const bundle = issueAuthSession(req, res, user, authMethod);
+  return res.redirect(safeRedirectTarget(bundle.role, (req.query.next || req.body.next || "").trim()));
+}
+
+router.get("/login", (req, res) => renderLoginPage(req, res));
+router.post("/login", (req, res) => handleLogin(req, res));
+if (ADMIN_LOGIN_PATH) {
+  router.get(ADMIN_LOGIN_PATH, (req, res) => renderLoginPage(req, res, true));
+  router.post(ADMIN_LOGIN_PATH, (req, res) => handleLogin(req, res, true));
+}
+
+router.get("/auth/oauth/google", (req, res) => {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || "").trim();
+  if (!clientId || !clientSecret) {
+    setFlash(req, "error", "Google OAuth 2.0 is not configured on this server yet.");
+    return res.redirect("/login");
+  }
+  const state = crypto.randomBytes(24).toString("hex");
+  req.session.oauthState = state;
+  req.session.oauthNext = (req.query.next || "").trim();
+  const redirectUri = (process.env.GOOGLE_REDIRECT_URI || `${req.protocol}://${req.get("host")}/auth/oauth/google/callback`).trim();
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    access_type: "offline",
+    prompt: "select_account",
+  });
+  return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+});
+
+router.get("/auth/oauth/google/callback", async (req, res) => {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || "").trim();
+  if (!clientId || !clientSecret) {
+    setFlash(req, "error", "Google OAuth 2.0 is not configured.");
+    return res.redirect("/login");
+  }
+  const state = String(req.query.state || "").trim();
+  const expectedState = req.session?.oauthState || "";
+  const nextUrl = req.session?.oauthNext || "";
+  if (req.session) {
+    req.session.oauthState = null;
+    req.session.oauthNext = null;
+  }
+  if (!state || !expectedState || state !== expectedState) {
+    return res.status(403).send("OAuth 2.0 state verification failed.");
+  }
+  const code = String(req.query.code || "").trim();
+  if (!code) {
+    setFlash(req, "error", "OAuth 2.0 authorization cancelled or missing code.");
+    return res.redirect("/login");
+  }
+  try {
+    const redirectUri = (process.env.GOOGLE_REDIRECT_URI || `${req.protocol}://${req.get("host")}/auth/oauth/google/callback`).trim();
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: "authorization_code",
+      }).toString(),
+    });
+    if (!tokenRes.ok) throw new Error("Token exchange failed");
+    const tokenJson = await tokenRes.json();
+    const infoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+    });
+    if (!infoRes.ok) throw new Error("Userinfo fetch failed");
+    const profile = await infoRes.json();
+    if (!profile.sub || !profile.email || profile.email_verified === false) {
+      setFlash(req, "error", "Verified Google email is required to sign in.");
+      return res.redirect("/login");
+    }
+
+    let user =
+      db
+        .prepare(
+          "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE oauth_provider = 'google' AND oauth_sub = ?"
+        )
+        .get(String(profile.sub)) ||
+      db
+        .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE lower(email) = lower(?)")
+        .get(String(profile.email).trim());
+
+    if (user) {
+      if (!user.is_active) {
+        setFlash(req, "error", "This account is deactivated.");
+        return res.redirect("/login");
+      }
+      db.prepare("UPDATE users SET oauth_provider = 'google', oauth_sub = ?, email_verified = 1 WHERE id = ?").run(
+        String(profile.sub),
+        user.id
+      );
+      user = db
+        .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?")
+        .get(user.id);
+    } else {
+      const baseUname = String(profile.email).split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").slice(0, 20) || "aspirant";
+      const uname = `${baseUname}_${crypto.randomBytes(2).toString("hex")}`;
+      const r = db
+        .prepare(
+          "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, dpdpa_consent, dpdpa_consent_at, oauth_provider, oauth_sub) VALUES (?, ?, ?, ?, 'student', 'student', 'Approved', 1, 1, datetime('now'), 'google', ?)"
+        )
+        .run(uname, String(profile.email).trim(), hashPassword(crypto.randomBytes(24).toString("hex")), String(profile.name || uname).trim(), String(profile.sub));
+      user = db
+        .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?")
+        .get(r.lastInsertRowid);
+    }
+
+    const bundle = issueAuthSession(req, res, user, "oauth_google");
+    return res.redirect(safeRedirectTarget(bundle.role, nextUrl));
+  } catch (_) {
+    setFlash(req, "error", "Google OAuth 2.0 authentication failed. Please try again.");
+    return res.redirect("/login");
+  }
+});
+
+router.post("/logout", (req, res) => {
+  revokeAuthSession(req, res);
+  req.session.destroy(() => {
+    res.clearCookie("nxtias_sid", { path: "/" });
+    res.redirect("/");
+  });
+});
+
+router.get("/privacy-policy", (req, res) => res.render("public/legal", { docTitle: "Privacy Policy (DPDPA 2023)", docKey: "privacy" }));
+router.get("/terms", (req, res) => res.render("public/legal", { docTitle: "Terms of Use", docKey: "terms" }));
+router.get("/refund-policy", (req, res) => res.render("public/legal", { docTitle: "Cancellation & Refund Policy", docKey: "refund" }));
+router.get("/grievance", (req, res) => res.render("public/legal", { docTitle: "Grievance Redressal Officer", docKey: "grievance" }));
+
+module.exports = { router, handleEssaySubmit };

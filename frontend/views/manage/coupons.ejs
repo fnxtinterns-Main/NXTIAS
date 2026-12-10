@@ -1,0 +1,47 @@
+<%- include('../partials/head', { title: 'Promo Coupons • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Scholarship & Discount Coupons</h1>
+<p class="muted-text mb-2">Create active promo codes highlighted across course cards and checkout.</p>
+
+<div class="grid-2">
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">+ Add Coupon</h2>
+    <form method="POST" action="/manage/coupons/create" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <div class="form-group">
+        <label>Coupon Code</label>
+        <input type="text" name="code" placeholder="IAS2027" required />
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Discount (%)</label>
+          <input type="number" name="discount_percent" value="20" min="1" max="90" required />
+        </div>
+        <div class="form-group">
+          <label>Max Discount (₹)</label>
+          <input type="number" name="max_discount" value="15000" min="0" />
+        </div>
+      </div>
+      <button type="submit" class="btn btn-crimson">Save Coupon</button>
+    </form>
+  </div>
+
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Active Coupons (<%= coupons.length %>)</h2>
+    <div class="stack-list">
+      <% coupons.forEach(c => { %>
+        <div class="list-row">
+          <div>
+            <strong style="color: var(--gold);"><%= c.code %></strong>
+            <span class="muted-text small"> • <%= c.discount_percent %>% OFF (Cap ₹<%= c.max_discount %>)</span>
+          </div>
+          <span class="badge <%= c.is_active ? 'badge-gold' : 'badge-crimson' %>"><%= c.is_active ? 'Active' : 'Inactive' %></span>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

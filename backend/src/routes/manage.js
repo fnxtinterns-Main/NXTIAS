@@ -1,0 +1,404 @@
+"use strict";
+
+const crypto = require("crypto");
+const express = require("express");
+const multer = require("multer");
+const { db } = require("../db");
+const { adminRequired, revokeAllUserSessions } = require("../auth");
+const { ALLOWED_IMAGE_EXT, cacheDel, logAudit, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
+const { istDateString } = require("../services");
+
+const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+
+function setFlash(req, type, text) {
+  req.session.flashes = req.session.flashes || [];
+  req.session.flashes.push({ type, text });
+}
+
+router.get("/dashboard", adminRequired, (req, res) => {
+  const totalRevenue = db.prepare("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE status = 'Paid'").get().t;
+  const totalEnrollments = db.prepare("SELECT COUNT(*) AS c FROM enrollments").get().c;
+  const totalUsers = db.prepare("SELECT COUNT(*) AS c FROM users").get().c || 1;
+  const conversionRate = Number(((totalEnrollments / totalUsers) * 100).toFixed(1));
+  const stageStats = db.prepare("SELECT stage, COUNT(*) AS cnt FROM courses GROUP BY stage ORDER BY stage").all();
+  const referralStats = db
+    .prepare("SELECT referral_code, COUNT(*) AS admissions, SUM(amount) AS revenue FROM payments WHERE status = 'Paid' AND referral_code != '' GROUP BY referral_code ORDER BY revenue DESC LIMIT 8")
+    .all();
+  const couponStats = db
+    .prepare("SELECT coupon_code, COUNT(*) AS admissions, SUM(amount) AS revenue FROM payments WHERE status = 'Paid' AND coupon_code != '' GROUP BY coupon_code ORDER BY revenue DESC LIMIT 8")
+    .all();
+  res.render("manage/dashboard", {
+    totalRevenue,
+    totalEnrollments,
+    conversionRate,
+    totalCourses: db.prepare("SELECT COUNT(*) AS c FROM courses").get().c,
+    totalBatches: db.prepare("SELECT COUNT(*) AS c FROM batches").get().c,
+    chartLabelsJson: JSON.stringify(stageStats.map((s) => s.stage)),
+    chartValuesJson: JSON.stringify(stageStats.map((s) => s.cnt)),
+    referralStats,
+    couponStats,
+  });
+});
+
+router.get("/courses/create", adminRequired, (req, res) => {
+  const courses = db.prepare("SELECT * FROM courses ORDER BY id DESC").all();
+  res.render("manage/courses", { courses });
+});
+
+router.post("/courses/create", adminRequired, upload.single("poster"), verifyMultipartCsrf, (req, res) => {
+  const action = (req.body.action || "create_course").trim();
+  if (action === "delete_course") {
+    const cid = Number(req.body.course_id);
+    if (cid) {
+      db.prepare("DELETE FROM courses WHERE id = ?").run(cid);
+      logAudit(req, "COURSE_DELETED", "Course", cid);
+      setFlash(req, "success", "Course deleted.");
+    }
+    return res.redirect("/manage/courses/create");
+  }
+  if (action === "edit_course") {
+    const cid = Number(req.body.course_id);
+    const course = db.prepare("SELECT * FROM courses WHERE id = ?").get(cid);
+    if (course) {
+      let posterRel = course.poster || "";
+      if (req.file) {
+        const up = validateAndSaveUpload(req.file, "courses/posters", ALLOWED_IMAGE_EXT, 20);
+        if (!up.ok) {
+          setFlash(req, "error", up.error);
+          return res.redirect("/manage/courses/create");
+        }
+        posterRel = up.relPath;
+      }
+      db.prepare(
+        "UPDATE courses SET title = ?, fee = ?, duration = ?, stage = ?, mode = ?, medium = ?, is_featured = ?, poster = ? WHERE id = ?"
+      ).run(
+        (req.body.title || course.title).trim(),
+        Math.max(0, Number(req.body.fee ?? course.fee) || 0),
+        (req.body.duration || course.duration).trim(),
+        req.body.stage || course.stage,
+        req.body.mode || course.mode,
+        req.body.medium || course.medium,
+        req.body.is_featured === "on" ? 1 : 0,
+        posterRel,
+        cid
+      );
+      logAudit(req, "COURSE_UPDATED", "Course", cid);
+      setFlash(req, "success", "Course updated!");
+    }
+    return res.redirect("/manage/courses/create");
+  }
+
+  const title = (req.body.title || "").trim();
+  if (title) {
+    let posterRel = "";
+    if (req.file) {
+      const up = validateAndSaveUpload(req.file, "courses/posters", ALLOWED_IMAGE_EXT, 20);
+      if (!up.ok) {
+        setFlash(req, "error", up.error);
+        return res.redirect("/manage/courses/create");
+      }
+      posterRel = up.relPath;
+    }
+    const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50)}-${crypto.randomBytes(2).toString("hex")}`;
+    const fee = Math.max(0, Number(req.body.fee || 15000) || 15000);
+    const mode = req.body.mode || "Online";
+    const cRes = db
+      .prepare(
+        "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, poster, is_featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      )
+      .run(
+        slug,
+        title,
+        req.body.stage || "Foundation",
+        mode,
+        req.body.medium || "English",
+        req.body.duration || "6 Months",
+        fee,
+        (req.body.description || "Structured UPSC CSE batch.").trim(),
+        posterRel,
+        req.body.is_featured === "on" ? 1 : 0
+      );
+    const nextWeek = istDateString(new Date(Date.now() + 7 * 86400000));
+    db.prepare("INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, 'Batch 01', ?, '08:00 AM - 10:30 AM IST', ?, 120, 0)").run(
+      cRes.lastInsertRowid,
+      nextWeek,
+      mode
+    );
+    logAudit(req, "COURSE_CREATED", "Course", cRes.lastInsertRowid);
+    setFlash(req, "success", `Course '${title}' created!`);
+  }
+  return res.redirect("/manage/courses/create");
+});
+
+router.get("/batches/create", adminRequired, (req, res) => {
+  const courses = db.prepare("SELECT id, title FROM courses ORDER BY id").all();
+  const batches = db.prepare("SELECT b.*, c.title AS course_title FROM batches b JOIN courses c ON c.id = b.course_id ORDER BY b.id DESC").all();
+  res.render("manage/batches", { courses, batches });
+});
+
+router.post("/batches/create", adminRequired, (req, res) => {
+  const action = (req.body.action || "create_batch").trim();
+  if (action === "edit_batch") {
+    const bid = Number(req.body.batch_id);
+    const batch = db.prepare("SELECT * FROM batches WHERE id = ?").get(bid);
+    if (batch) {
+      const seats = Math.max(1, Math.min(5000, Number(req.body.seats_total || batch.seats_total) || batch.seats_total));
+      db.prepare("UPDATE batches SET name = ?, start_date = ?, timing = ?, mode = ?, seats_total = ? WHERE id = ?").run(
+        (req.body.name || batch.name).trim(),
+        req.body.start_date || batch.start_date,
+        (req.body.timing || batch.timing).trim(),
+        req.body.mode || batch.mode,
+        seats,
+        bid
+      );
+      logAudit(req, "BATCH_UPDATED", "Batch", bid);
+      setFlash(req, "success", "Batch updated!");
+    }
+    return res.redirect("/manage/batches/create");
+  }
+  const courseId = Number(req.body.course_id);
+  const name = (req.body.name || "").trim();
+  if (courseId && name) {
+    const seats = Math.max(1, Math.min(5000, Number(req.body.seats_total || 120) || 120));
+    const bRes = db
+      .prepare("INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, ?, ?, ?, ?, ?, 0)")
+      .run(courseId, name, req.body.start_date || istDateString(), req.body.timing || "08:00 AM - 10:30 AM IST", req.body.mode || "Online", seats);
+    logAudit(req, "BATCH_CREATED", "Batch", bRes.lastInsertRowid);
+    setFlash(req, "success", `Batch '${name}' created!`);
+  }
+  return res.redirect("/manage/batches/create");
+});
+
+router.get("/sessions/create", adminRequired, (req, res) => {
+  const batches = db.prepare("SELECT b.id, b.name, c.title AS course_title FROM batches b JOIN courses c ON c.id = b.course_id").all();
+  const facultyList = db.prepare("SELECT id, name FROM faculty").all();
+  const sessions = db.prepare("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id ORDER BY s.id DESC LIMIT 20").all();
+  res.render("manage/sessions", { batches, facultyList, sessions });
+});
+
+router.post("/sessions/create", adminRequired, (req, res) => {
+  const title = (req.body.title || "").trim();
+  const batchId = Number(req.body.batch_id);
+  const facultyId = /^\d+$/.test(req.body.faculty_id || "") ? Number(req.body.faculty_id) : null;
+  if (title && batchId) {
+    db.prepare(
+      "INSERT INTO class_sessions (batch_id, faculty_id, title, subject, session_date, start_time, end_time, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    ).run(
+      batchId,
+      facultyId,
+      title,
+      req.body.subject || "General Studies",
+      req.body.session_date || istDateString(),
+      req.body.start_time || "09:00:00",
+      req.body.end_time || "11:00:00",
+      req.body.mode || "Live"
+    );
+    setFlash(req, "success", `Session '${title}' scheduled!`);
+  }
+  return res.redirect("/manage/sessions/create");
+});
+
+router.get("/coupons/create", adminRequired, (req, res) => {
+  const coupons = db.prepare("SELECT * FROM coupons ORDER BY id DESC").all();
+  res.render("manage/coupons", { coupons });
+});
+
+router.post("/coupons/create", adminRequired, (req, res) => {
+  const code = (req.body.code || "").trim().toUpperCase();
+  if (code) {
+    const pct = Math.max(1, Math.min(100, Number(req.body.discount_percent || 15) || 15));
+    const maxD = Math.max(0, Number(req.body.max_discount || 5000) || 0);
+    db.prepare(
+      "INSERT INTO coupons (code, discount_percent, max_discount, is_active) VALUES (?, ?, ?, 1) ON CONFLICT(code) DO UPDATE SET discount_percent = excluded.discount_percent, max_discount = excluded.max_discount, is_active = 1"
+    ).run(code, pct, maxD);
+    cacheDel("active_promo_coupon");
+    logAudit(req, "COUPON_SAVED", "Coupon", code);
+    setFlash(req, "success", `Coupon '${code}' saved!`);
+  }
+  return res.redirect("/manage/coupons/create");
+});
+
+router.get("/refunds/process", adminRequired, (req, res) => {
+  const recentPayments = db
+    .prepare("SELECT p.*, u.username, c.title AS course_title FROM payments p JOIN enrollments e ON e.id = p.enrollment_id JOIN users u ON u.id = e.user_id JOIN courses c ON c.id = e.course_id ORDER BY p.id DESC LIMIT 25")
+    .all();
+  res.render("manage/refunds", { recentPayments });
+});
+
+router.post("/refunds/process", adminRequired, (req, res) => {
+  const pid = Number(req.body.payment_id);
+  const pay = db.prepare("SELECT * FROM payments WHERE id = ?").get(pid);
+  if (!pay || pay.status !== "Paid") {
+    setFlash(req, "error", "Payment not eligible for refund.");
+    return res.redirect("/manage/refunds/process");
+  }
+  const enr = db.prepare("SELECT * FROM enrollments WHERE id = ?").get(pay.enrollment_id);
+  db.prepare("INSERT INTO refunds (payment_id, reason, amount, status, processed_by) VALUES (?, ?, ?, 'Processed', ?)").run(
+    pay.id,
+    (req.body.reason || "Admin approved refund").trim(),
+    pay.amount,
+    req.user.id
+  );
+  db.prepare("UPDATE payments SET status = 'Refunded' WHERE id = ?").run(pay.id);
+  db.prepare("UPDATE enrollments SET status = 'Cancelled' WHERE id = ?").run(enr.id);
+  if (enr.status === "Active") {
+    db.prepare("UPDATE batches SET seats_filled = MAX(0, seats_filled - 1) WHERE id = ?").run(enr.batch_id);
+  }
+  logAudit(req, "REFUND_PROCESSED", "Payment", pay.id, { amount: pay.amount });
+  setFlash(req, "success", `Refund processed for ${pay.invoice_number}.`);
+  return res.redirect("/manage/refunds/process");
+});
+
+router.get("/articles/publish", adminRequired, (req, res) => {
+  const articles = db.prepare("SELECT * FROM current_affairs_articles ORDER BY published_date DESC, id DESC LIMIT 20").all();
+  res.render("manage/current_affairs", { articles });
+});
+
+router.post("/articles/publish", adminRequired, (req, res) => {
+  const title = (req.body.title || "").trim();
+  const summary = (req.body.summary || "").trim();
+  if (title && summary) {
+    const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50)}-${Date.now().toString(36)}`;
+    db.prepare(
+      "INSERT INTO current_affairs_articles (slug, title, category, summary, content, published_date, is_published) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    ).run(slug, title, req.body.category || "Polity", summary, req.body.content || summary, istDateString());
+    setFlash(req, "success", "Article published!");
+  }
+  return res.redirect("/manage/articles/publish");
+});
+
+router.get("/roles/update", adminRequired, (req, res) => {
+  const usersList = db
+    .prepare("SELECT id, username, email, role, requested_role, approval_status FROM users ORDER BY id")
+    .all();
+  res.render("manage/roles", { usersList });
+});
+
+router.post("/roles/update", adminRequired, (req, res) => {
+  const uid = Number(req.body.user_id);
+  const target = db.prepare("SELECT id, username, full_name, requested_role FROM users WHERE id = ?").get(uid);
+  if (!target) return res.status(404).send("User not found");
+  const action = (req.body.action || "update_role").trim();
+  if (action === "revoke_sessions") {
+    revokeAllUserSessions(uid);
+    logAudit(req, "USER_SESSIONS_REVOKED", "User", uid);
+    setFlash(req, "success", `Revoked all active sessions for ${target.username}.`);
+    return res.redirect("/manage/roles/update");
+  }
+  let newRole = (req.body.role || "student").trim().toLowerCase();
+  if (action === "approve_request") newRole = ["faculty", "admin"].includes(target.requested_role) ? target.requested_role : "faculty";
+  if (action === "reject_request") {
+    db.prepare("UPDATE users SET approval_status = 'Rejected', role = 'student', is_staff = 0 WHERE id = ?").run(uid);
+    revokeAllUserSessions(uid);
+    logAudit(req, "ROLE_REQUEST_REJECTED", "User", uid);
+    setFlash(req, "info", "Role request rejected.");
+    return res.redirect("/manage/roles/update");
+  }
+  if (!["student", "faculty", "admin"].includes(newRole)) return res.redirect("/manage/roles/update");
+  if (uid === req.user.id && newRole !== "admin") {
+    setFlash(req, "error", "You cannot demote your own admin account.");
+    return res.redirect("/manage/roles/update");
+  }
+  db.prepare("UPDATE users SET role = ?, is_staff = ?, approval_status = 'Approved' WHERE id = ?").run(
+    newRole,
+    newRole === "admin" ? 1 : 0,
+    uid
+  );
+  revokeAllUserSessions(uid);
+  if (newRole === "faculty" && !db.prepare("SELECT 1 FROM faculty WHERE user_id = ?").get(uid)) {
+    db.prepare("INSERT INTO faculty (user_id, name, designation, subjects) VALUES (?, ?, 'Faculty Mentor', 'General Studies')").run(
+      uid,
+      target.full_name || target.username
+    );
+  }
+  logAudit(req, "USER_ROLE_UPDATED", "User", uid, { role: newRole });
+  setFlash(req, "success", `Updated role for ${target.username} -> ${newRole}.`);
+  return res.redirect("/manage/roles/update");
+});
+
+router.get("/demo-bookings", adminRequired, (req, res) => {
+  const statusFilter = (req.query.status || "").trim();
+  let sql = "SELECT d.*, c.title AS course_title FROM demo_bookings d LEFT JOIN courses c ON c.id = d.course_id";
+  const params = [];
+  if (["New", "Called", "Enrolled"].includes(statusFilter)) {
+    sql += " WHERE d.status = ?";
+    params.push(statusFilter);
+  }
+  sql += " ORDER BY d.id DESC LIMIT 100";
+  const bookings = db.prepare(sql).all(...params);
+  for (const b of bookings) {
+    const digits = (b.phone || "").replace(/\D/g, "");
+    const waPhone = digits.length === 10 ? `91${digits}` : digits;
+    if (waPhone.length >= 10) {
+      const msg = `Namaste ${b.full_name}, thank you for booking a UPSC CSE ${b.preferred_mode} demo (${b.course_title || "General Counselling"}) with NXT IAS.`;
+      b.whatsapp_url = `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
+    } else b.whatsapp_url = "";
+  }
+  res.render("manage/demo_bookings", { bookings, statusFilter });
+});
+
+router.post("/demo-bookings", adminRequired, (req, res) => {
+  const bid = Number(req.body.booking_id);
+  const newStatus = (req.body.status || "").trim();
+  const booking = db.prepare("SELECT * FROM demo_bookings WHERE id = ?").get(bid);
+  if (booking && ["New", "Called", "Enrolled"].includes(newStatus)) {
+    const oldStatus = booking.status;
+    db.prepare("UPDATE demo_bookings SET status = ? WHERE id = ?").run(newStatus, bid);
+    logAudit(req, "DEMO_BOOKING_STATUS_UPDATED", "DemoBooking", bid, { transition: `${oldStatus} -> ${newStatus}` });
+    setFlash(req, "success", `Updated ${booking.full_name} to ${newStatus}.`);
+  }
+  return res.redirect("/manage/demo-bookings");
+});
+
+router.get("/testimonials", adminRequired, (req, res) => {
+  const testimonials = db.prepare("SELECT * FROM testimonials ORDER BY id DESC").all();
+  res.render("manage/testimonials", { testimonials });
+});
+
+router.post("/testimonials", adminRequired, upload.single("photo"), verifyMultipartCsrf, (req, res) => {
+  const action = (req.body.action || "create_testimonial").trim();
+  if (action === "toggle_consent") {
+    const tid = Number(req.body.testimonial_id);
+    const t = db.prepare("SELECT consent_confirmed FROM testimonials WHERE id = ?").get(tid);
+    if (t) db.prepare("UPDATE testimonials SET consent_confirmed = ? WHERE id = ?").run(t.consent_confirmed ? 0 : 1, tid);
+    return res.redirect("/manage/testimonials");
+  }
+  if (action === "delete_testimonial") {
+    const tid = Number(req.body.testimonial_id);
+    if (tid) db.prepare("DELETE FROM testimonials WHERE id = ?").run(tid);
+    return res.redirect("/manage/testimonials");
+  }
+  const name = (req.body.name || "").trim();
+  const course = (req.body.course || "").trim();
+  const quote = (req.body.quote || "").trim();
+  if (name && course && quote) {
+    let photoRel = "";
+    if (req.file) {
+      const up = validateAndSaveUpload(req.file, "testimonials", ALLOWED_IMAGE_EXT, 20);
+      if (!up.ok) {
+        setFlash(req, "error", up.error);
+        return res.redirect("/manage/testimonials");
+      }
+      photoRel = up.relPath;
+    }
+    db.prepare("INSERT INTO testimonials (name, course, quote, photo, consent_confirmed) VALUES (?, ?, ?, ?, ?)").run(
+      name.slice(0, 120),
+      course.slice(0, 160),
+      quote,
+      photoRel,
+      req.body.consent_confirmed === "on" ? 1 : 0
+    );
+    setFlash(req, "success", `Testimonial for '${name}' saved!`);
+  }
+  return res.redirect("/manage/testimonials");
+});
+
+router.get("/audit-logs", adminRequired, (req, res) => {
+  const logs = db
+    .prepare("SELECT a.*, u.username AS actor_username FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.id DESC LIMIT 100")
+    .all();
+  res.render("manage/audit_logs", { logs });
+});
+
+module.exports = router;

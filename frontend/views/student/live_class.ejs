@@ -1,0 +1,9 @@
+<%- include('../partials/head', { pageTitle: 'Live Classroom | NXT IAS' }) %>
+<div class="max-w-5xl mx-auto px-4 py-8 space-y-4">
+  <div class="flex justify-between items-center"><h1 class="text-xl font-extrabold text-highlight"><%= session.title %> (<%= provider %>)</h1><a href="/student/dashboard" class="btn btn-outline text-xs">← Dashboard</a></div>
+  <div class="relative w-full aspect-video rounded-2xl overflow-hidden border border-line bg-secondary">
+    <iframe src="<%= embedUrl %>" title="<%= session.title %>" allowfullscreen class="w-full h-full border-0"></iframe>
+    <div class="pointer-events-none select-none absolute top-3 right-3 px-2.5 py-1 rounded bg-secondary text-on-secondary text-[11px] font-semibold border border-line opacity-80"><%= user.username %></div>
+  </div>
+</div>
+<%- include('../partials/footer') %>

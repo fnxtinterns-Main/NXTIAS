@@ -1,0 +1,72 @@
+<%- include('../partials/head', { title: 'Testimonials • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Student Testimonials</h1>
+<p class="muted-text mb-2">Add verified student reviews (only consent-confirmed reviews appear on the Home page). Photo max 20 MB.</p>
+
+<div class="grid-2">
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">+ Add Student Review</h2>
+    <form method="POST" action="/manage/testimonials" enctype="multipart/form-data" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="action" value="create_testimonial" />
+      <div class="form-group">
+        <label>Student Name & Rank</label>
+        <input type="text" name="name" placeholder="Ananya Verma (AIR 47)" required />
+      </div>
+      <div class="form-group">
+        <label>Course / Batch</label>
+        <input type="text" name="course" placeholder="GS Foundation Integrated" required />
+      </div>
+      <div class="form-group">
+        <label>Quote</label>
+        <textarea name="quote" rows="3" required></textarea>
+      </div>
+      <div class="form-group">
+        <label>Student Photo (Max 20 MB)</label>
+        <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" />
+      </div>
+      <div class="form-group">
+        <label><input type="checkbox" name="consent_confirmed" checked /> Student consent confirmed for public display</label>
+      </div>
+      <button type="submit" class="btn btn-crimson">Save Testimonial</button>
+    </form>
+  </div>
+
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">All Testimonials (<%= testimonials.length %>)</h2>
+    <div class="stack-list">
+      <% testimonials.forEach(t => { %>
+        <div class="surface-card" style="padding: 1rem;">
+          <div class="d-flex justify-between align-center flex-wrap gap-1 mb-1">
+            <div>
+              <strong><%= t.name %></strong>
+              <span class="muted-text small"> • <%= t.course %></span>
+            </div>
+            <span class="badge <%= t.consent_confirmed ? 'badge-gold' : 'badge-crimson' %>">
+              <%= t.consent_confirmed ? 'Published' : 'Hidden' %>
+            </span>
+          </div>
+          <p class="muted-text small mb-1">"<%= t.quote %>"</p>
+          <div class="d-flex gap-1">
+            <form method="POST" action="/manage/testimonials">
+              <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+              <input type="hidden" name="action" value="toggle_consent" />
+              <input type="hidden" name="testimonial_id" value="<%= t.id %>" />
+              <button type="submit" class="btn btn-outline-gold btn-sm">Toggle Publish</button>
+            </form>
+            <form method="POST" action="/manage/testimonials">
+              <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+              <input type="hidden" name="action" value="delete_testimonial" />
+              <input type="hidden" name="testimonial_id" value="<%= t.id %>" />
+              <button type="submit" class="btn btn-outline-gold btn-sm">Delete</button>
+            </form>
+          </div>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

@@ -16,6 +16,7 @@
 
   /* 7% Brand Accent: Antique Metallic Gold */
   --color-accent: #D4AF37;
+  --gold: var(--color-accent);
   --color-accent-hover: #E5C453;
   --color-highlight: #D4AF37;
   --color-border: rgba(212, 175, 55, 0.25);

@@ -1,0 +1,63 @@
+<%- include('../partials/head', { title: 'Go Live • Faculty Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Teacher Panel' }) %>
+
+<h1 class="gold-title mb-1">Live Class Control Room</h1>
+<p class="muted-text mb-2">Start a live stream (YouTube / Zoom / Vimeo link) or end an active session.</p>
+
+<div class="grid-2">
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Start Live Session</h2>
+    <form method="POST" action="/teacher/go-live" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <div class="form-group">
+        <label>Select Class Session</label>
+        <select name="session_id" required>
+          <option value="">-- Choose Session --</option>
+          <% sessions.forEach(s => { %>
+            <option value="<%= s.id %>"><%= s.title %> (<%= s.batch_name %>)</option>
+          <% }) %>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Live Stream URL (YouTube / Zoom / Vimeo)</label>
+        <input type="url" name="live_url" placeholder="https://www.youtube.com/watch?v=..." required />
+      </div>
+      <button type="submit" class="btn btn-crimson">Go Live Now</button>
+    </form>
+  </div>
+
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Active & Scheduled Sessions</h2>
+    <% if (!sessions.length) { %>
+      <p class="muted-text">No sessions found.</p>
+    <% } else { %>
+      <div class="stack-list">
+        <% sessions.forEach(s => { %>
+          <div class="list-row">
+            <div>
+              <strong><%= s.title %></strong>
+              <div class="muted-text small"><%= s.batch_name %> • <%= s.session_date %> <%= s.start_time %></div>
+              <% if (s.live_url) { %>
+                <div class="small" style="color: var(--gold); word-break: break-all;"><%= s.live_url %></div>
+              <% } %>
+            </div>
+            <div>
+              <% if (s.is_live_now) { %>
+                <form method="POST" action="/teacher/end-live">
+                  <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+                  <input type="hidden" name="session_id" value="<%= s.id %>" />
+                  <button type="submit" class="btn btn-outline-gold btn-sm">End Live</button>
+                </form>
+              <% } else { %>
+                <span class="badge badge-gold">Offline</span>
+              <% } %>
+            </div>
+          </div>
+        <% }) %>
+      </div>
+    <% } %>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

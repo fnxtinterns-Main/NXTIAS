@@ -1,0 +1,58 @@
+<%- include('../partials/head', { title: 'CBT Test Builder • Faculty Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Teacher Panel' }) %>
+
+<h1 class="gold-title mb-1">CBT Test Series Builder</h1>
+<p class="muted-text mb-2">Create new Prelims CBT tests linked to courses and question banks.</p>
+
+<div class="grid-2">
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Create New CBT Test</h2>
+    <form method="POST" action="/teacher/test-builder" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <div class="form-group">
+        <label>Test Title</label>
+        <input type="text" name="title" placeholder="GS Paper I — Modern History Mock" required />
+      </div>
+      <div class="form-group">
+        <label>Subject</label>
+        <input type="text" name="subject" value="General Studies" required />
+      </div>
+      <div class="form-group">
+        <label>Course</label>
+        <select name="course_id">
+          <option value="">-- All Courses / Open --</option>
+          <% courses.forEach(c => { %>
+            <option value="<%= c.id %>"><%= c.title %></option>
+          <% }) %>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Duration (Minutes)</label>
+        <input type="number" name="duration_minutes" value="30" min="5" max="180" required />
+      </div>
+      <button type="submit" class="btn btn-crimson">Publish CBT Test</button>
+    </form>
+  </div>
+
+  <div class="surface-card">
+    <h2 class="section-subtitle mb-1">Existing Tests (<%= tests.length %>)</h2>
+    <% if (!tests.length) { %>
+      <p class="muted-text">No CBT tests created yet.</p>
+    <% } else { %>
+      <div class="stack-list">
+        <% tests.forEach(t => { %>
+          <div class="list-row">
+            <div>
+              <strong><%= t.title %></strong>
+              <div class="muted-text small"><%= t.subject %> • <%= t.duration_minutes %> mins</div>
+            </div>
+            <span class="badge badge-gold">Active</span>
+          </div>
+        <% }) %>
+      </div>
+    <% } %>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

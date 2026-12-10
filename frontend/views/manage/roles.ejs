@@ -1,0 +1,75 @@
+<%- include('../partials/head', { title: 'Role & Access Control • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Role & Access Control</h1>
+<p class="muted-text mb-2">Manage user roles (Student / Faculty / Admin) and approve pending requests.</p>
+
+<div class="surface-card">
+  <div class="table-wrap">
+    <table class="royal-table">
+      <thead>
+        <tr>
+          <th>Username</th>
+          <th>Email</th>
+          <th>Current Role</th>
+          <th>Requested</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% usersList.forEach(u => { %>
+          <tr>
+            <td><strong><%= u.username %></strong></td>
+            <td><%= u.email || '-' %></td>
+            <td><span class="badge badge-gold"><%= u.role %></span></td>
+            <td>
+              <% if (u.approval_status === 'Pending') { %>
+                <span class="badge badge-crimson"><%= u.requested_role %> (Pending)</span>
+              <% } else { %>
+                <span class="muted-text"><%= u.approval_status || 'Approved' %></span>
+              <% } %>
+            </td>
+            <td>
+              <div class="d-flex gap-1 flex-wrap align-center">
+                <form method="POST" action="/manage/roles/update" class="d-flex gap-1 align-center">
+                  <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+                  <input type="hidden" name="user_id" value="<%= u.id %>" />
+                  <input type="hidden" name="action" value="update_role" />
+                  <select name="role" style="max-width: 130px;">
+                    <option value="student" <%= u.role === 'student' ? 'selected' : '' %>>student</option>
+                    <option value="faculty" <%= u.role === 'faculty' ? 'selected' : '' %>>faculty</option>
+                    <option value="admin" <%= u.role === 'admin' ? 'selected' : '' %>>admin</option>
+                  </select>
+                  <button type="submit" class="btn btn-outline-gold btn-sm">Update</button>
+                </form>
+                <form method="POST" action="/manage/roles/update">
+                  <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+                  <input type="hidden" name="user_id" value="<%= u.id %>" />
+                  <input type="hidden" name="action" value="revoke_sessions" />
+                  <button type="submit" class="btn btn-outline-gold btn-sm">Revoke Sessions</button>
+                </form>
+                <% if (u.approval_status === 'Pending') { %>
+                  <form method="POST" action="/manage/roles/update">
+                    <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+                    <input type="hidden" name="user_id" value="<%= u.id %>" />
+                    <input type="hidden" name="action" value="approve_request" />
+                    <button type="submit" class="btn btn-crimson btn-sm">Approve</button>
+                  </form>
+                  <form method="POST" action="/manage/roles/update">
+                    <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+                    <input type="hidden" name="user_id" value="<%= u.id %>" />
+                    <input type="hidden" name="action" value="reject_request" />
+                    <button type="submit" class="btn btn-outline-gold btn-sm">Reject</button>
+                  </form>
+                <% } %>
+              </div>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

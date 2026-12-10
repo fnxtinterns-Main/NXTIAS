@@ -1,0 +1,31 @@
+<%- include('../partials/head', { pageTitle: 'UPSC Courses | NXT IAS' }) %>
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+  <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-line pb-4">
+    <div>
+      <span class="text-xs font-bold text-highlight uppercase">Programs</span>
+      <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">All UPSC CSE Courses</h1>
+    </div>
+    <form method="get" class="flex flex-wrap gap-2 text-xs">
+      <input type="text" name="q" value="<%= q %>" placeholder="Search courses..." class="px-3 py-2 rounded-lg border border-line" />
+      <select name="stage" class="px-3 py-2 rounded-lg border border-line">
+        <option value="">All Stages</option>
+        <option value="Foundation" <%= stage === 'Foundation' ? 'selected' : '' %>>Foundation</option>
+        <option value="Prelims" <%= stage === 'Prelims' ? 'selected' : '' %>>Prelims</option>
+        <option value="Mains" <%= stage === 'Mains' ? 'selected' : '' %>>Mains</option>
+      </select>
+      <select name="mode" class="px-3 py-2 rounded-lg border border-line">
+        <option value="">All Modes</option>
+        <option value="Online" <%= mode === 'Online' ? 'selected' : '' %>>Online</option>
+        <option value="Hybrid" <%= mode === 'Hybrid' ? 'selected' : '' %>>Hybrid</option>
+        <option value="Offline" <%= mode === 'Offline' ? 'selected' : '' %>>Offline</option>
+      </select>
+      <button type="submit" class="btn btn-secondary text-xs">Filter</button>
+    </form>
+  </div>
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+    <% for (const course of courses) { %>
+      <%- include('../partials/course_card', { course }) %>
+    <% } %>
+  </div>
+</div>
+<%- include('../partials/footer') %>

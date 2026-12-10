@@ -1,0 +1,30 @@
+<%- include('../partials/head', { pageTitle: 'Doubts | NXT IAS' }) %>
+<%- include('../partials/portal_start', { portalTitle: 'Student Portal', navItems: [
+  { href: '/student/dashboard', label: 'My Classes' },
+  { href: '/student/tests', label: 'Tests' },
+  { href: '/student/mistakes', label: 'Mistake Bank' },
+  { href: '/student/doubts', label: 'Doubts' },
+  { href: '/student/invoices', label: 'Invoices' },
+  { href: '/student/profile', label: 'Profile' },
+  { href: '/student/mains', label: 'Mains Evaluation' },
+] }) %>
+<h1 class="text-2xl font-extrabold text-highlight">Ask Faculty Doubts</h1>
+<form method="post" class="bg-background rounded-xl border border-line p-6 space-y-3 text-xs max-w-xl">
+  <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+  <select name="course_id" required class="w-full px-3 py-2 rounded-lg border border-line">
+    <% for (const c of courses) { %><option value="<%= c.id %>"><%= c.title %></option><% } %>
+  </select>
+  <textarea name="question_text" rows="3" required placeholder="Type your UPSC concept doubt..." class="w-full px-3 py-2 rounded-lg border border-line"></textarea>
+  <button type="submit" class="btn btn-primary text-xs">Submit Doubt</button>
+</form>
+<div class="space-y-3">
+  <% for (const d of doubts) { %>
+    <div class="bg-background rounded-xl border border-line p-4 text-xs space-y-1">
+      <div class="flex justify-between"><strong class="text-highlight"><%= d.course_title %></strong><span><%= d.status %></span></div>
+      <p class="text-body"><%= d.question_text %></p>
+      <% if (d.answer_text) { %><p class="text-success"><strong>Faculty Reply:</strong> <%= d.answer_text %></p><% } %>
+    </div>
+  <% } %>
+</div>
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

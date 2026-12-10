@@ -1,0 +1,60 @@
+<%
+  const _isManage = (typeof currentPath === 'string' && currentPath.startsWith('/manage')) || (typeof roleLabel === 'string' && roleLabel.toLowerCase().includes('admin'));
+  const _isTeacher = (typeof currentPath === 'string' && currentPath.startsWith('/teacher')) || (typeof roleLabel === 'string' && roleLabel.toLowerCase().includes('teacher'));
+  const _portalTitle = typeof portalTitle !== 'undefined' ? portalTitle : (_isManage ? 'Admin Panel' : (_isTeacher ? 'Teacher Panel' : 'Student Portal'));
+  let _navItems = typeof navItems !== 'undefined' ? navItems : null;
+  if (!_navItems) {
+    if (_isManage) {
+      _navItems = [
+        { href: '/manage/dashboard', label: 'Dashboard' },
+        { href: '/manage/courses/create', label: 'Courses' },
+        { href: '/manage/batches/create', label: 'Batches' },
+        { href: '/manage/sessions/create', label: 'Sessions' },
+        { href: '/manage/coupons/create', label: 'Coupons' },
+        { href: '/manage/demo-bookings', label: 'Counselling Leads' },
+        { href: '/manage/testimonials', label: 'Testimonials' },
+        { href: '/manage/articles/publish', label: 'Current Affairs' },
+        { href: '/manage/roles/update', label: 'Roles & Access' },
+        { href: '/manage/refunds/process', label: 'Refunds' },
+        { href: '/manage/audit-logs', label: 'Audit Logs' },
+      ];
+    } else if (_isTeacher) {
+      _navItems = [
+        { href: '/teacher/dashboard', label: 'Dashboard' },
+        { href: '/teacher/go-live', label: 'Go Live' },
+        { href: '/teacher/recordings', label: 'Recordings' },
+        { href: '/teacher/notes', label: 'Class Notes' },
+        { href: '/teacher/attendance', label: 'Attendance' },
+        { href: '/teacher/mains-review', label: 'Mains Review' },
+        { href: '/teacher/doubts', label: 'Student Doubts' },
+        { href: '/teacher/test-builder', label: 'CBT Builder' },
+        { href: '/teacher/current-affairs', label: 'Current Affairs' },
+      ];
+    } else {
+      _navItems = [
+        { href: '/student/dashboard', label: 'Dashboard' },
+        { href: '/student/tests', label: 'CBT Tests' },
+        { href: '/student/mistakes', label: 'Mistake Bank' },
+        { href: '/student/mains', label: 'Mains Copies' },
+        { href: '/student/doubts', label: 'Doubts' },
+        { href: '/student/invoices', label: 'GST Invoices' },
+        { href: '/student/profile', label: 'Profile' },
+      ];
+    }
+  }
+%>
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+  <div class="lg:hidden mb-4 flex items-center justify-between bg-secondary text-on-secondary px-4 py-3 rounded-xl border border-on-secondary-divider">
+    <span class="font-bold text-sm text-accent"><%= _portalTitle %></span>
+    <button type="button" data-drawer-toggle="portal-sidebar-drawer" aria-expanded="false" class="btn btn-primary text-xs">Menu ▾</button>
+  </div>
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <aside id="portal-sidebar-drawer" data-esc-close class="hidden lg:block lg:col-span-3">
+      <nav class="bg-secondary text-on-secondary rounded-2xl p-4 space-y-1.5 shadow-sm border border-on-secondary-divider sticky top-20">
+        <div class="px-3 py-2 text-xs font-bold uppercase tracking-wider text-accent border-b border-on-secondary-divider mb-2"><%= _portalTitle %></div>
+        <% for (const item of _navItems) { %>
+          <a href="<%= item.href %>" class="block px-3 py-2.5 rounded-lg text-sm font-semibold <%= currentPath === item.href ? 'border-l-4 border-accent bg-secondary-hover text-on-secondary' : 'text-on-secondary-muted hover:bg-secondary-hover hover:text-on-secondary' %>"><%= item.label %></a>
+        <% } %>
+      </nav>
+    </aside>
+    <div class="lg:col-span-9 space-y-6">

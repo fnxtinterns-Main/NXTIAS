@@ -1,0 +1,18 @@
+<%
+  const _hasUser = typeof user !== 'undefined' && user;
+  const _ownDeck = typeof deckUrl !== 'undefined' && deckUrl ? deckUrl : '/deck';
+%>
+<%- include('../partials/head', { pageTitle: '403 Forbidden | NXT IAS', autoRedirectDeck: _hasUser ? _ownDeck : '' }) %>
+<div class="max-w-xl mx-auto px-4 py-16 text-center space-y-4" <%- _hasUser ? `data-deck-redirect="${_ownDeck}"` : '' %>>
+  <h1 class="text-3xl font-extrabold text-highlight">403 — Deck Access Forbidden</h1>
+  <p class="text-sm text-body">Your Session Key and OAuth role do not have permission to access this deck. Redirecting you to your authorized deck…</p>
+  <div class="flex items-center justify-center gap-3">
+    <% if (_hasUser) { %>
+      <a href="<%= _ownDeck %>" class="btn btn-primary text-xs">Go to Your Deck</a>
+    <% } else { %>
+      <a href="/login" class="btn btn-primary text-xs">Sign In</a>
+    <% } %>
+    <a href="/" class="btn btn-outline text-xs">Return Home</a>
+  </div>
+</div>
+<%- include('../partials/footer') %>

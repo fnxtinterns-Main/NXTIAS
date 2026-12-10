@@ -139,6 +139,206 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   border-color: var(--color-accent-hover);
 }
 
+.btn-crimson {
+  background-color: var(--color-crimson);
+  color: var(--color-on-secondary);
+}
+
+.btn-crimson:hover {
+  background-color: var(--color-crimson-hover);
+}
+
+.btn-outline-gold {
+  border: 1px solid var(--color-accent);
+  color: var(--color-accent);
+  background-color: transparent;
+}
+
+.btn-outline-gold:hover {
+  background-color: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  color: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+}
+
+.btn-sm {
+  min-height: 36px;
+  padding: 0.4rem 0.85rem;
+  font-size: 0.825rem;
+}
+
+/* Royal Dark Portal Components (Teacher & Admin Panels) */
+.surface-card {
+  background-color: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  padding: 1.25rem;
+}
+
+.gold-title {
+  font-size: 1.65rem;
+  font-weight: 700;
+  color: var(--color-highlight);
+  line-height: 1.25;
+}
+
+.section-subtitle {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--color-highlight);
+}
+
+.muted-text {
+  color: var(--color-muted);
+}
+
+.small {
+  font-size: 0.825rem;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 1rem;
+}
+
+.stat-card {
+  background-color: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  padding: 1.1rem 1.25rem;
+}
+
+.stat-num {
+  font-size: 1.6rem;
+  font-weight: 800;
+  color: var(--color-accent);
+}
+
+.stat-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-muted);
+  margin-top: 0.2rem;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.25rem;
+}
+
+@media (min-width: 768px) {
+  .grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.stack-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.75rem;
+  background-color: var(--color-canvas);
+  border: 1px solid var(--color-border);
+}
+
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.royal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.royal-table th {
+  text-align: left;
+  padding: 0.75rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-accent);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.royal-table td {
+  padding: 0.75rem;
+  color: var(--color-text);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
+  vertical-align: middle;
+}
+
+.royal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.form-group label {
+  font-size: 0.825rem;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.royal-form input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.royal-form select,
+.royal-form textarea,
+.surface-card select,
+.surface-card input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  width: 100%;
+  padding: 0.6rem 0.85rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-canvas);
+  color: var(--color-text);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.65rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.badge-crimson {
+  background-color: var(--color-crimson);
+  color: var(--color-on-secondary);
+}
+
+.badge-gold {
+  background-color: color-mix(in srgb, var(--color-accent) 16%, var(--color-canvas));
+  color: var(--color-accent);
+  border: 1px solid var(--color-border);
+}
+
+.d-flex { display: flex; }
+.justify-between { justify-content: space-between; }
+.align-center { align-items: center; }
+.flex-wrap { flex-wrap: wrap; }
+.gap-1 { gap: 0.75rem; }
+.mb-1 { margin-bottom: 0.75rem; }
+.mb-2 { margin-bottom: 1.5rem; }
+.mt-1 { margin-top: 0.75rem; }
+
 .btn:disabled {
   background-color: var(--color-border);
   color: var(--color-text);
@@ -165,33 +365,6 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   transition: opacity 180ms ease, transform 180ms ease;
 }
 
-/* Skeleton loader for HTMX lists */
-.skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--color-surface-hover) 25%,
-    var(--color-border) 50%,
-    var(--color-surface-hover) 75%
-  );
-  background-size: 200% 100%;
-  animation: nxt-shimmer 1.4s ease-in-out infinite;
-  border-radius: 0.5rem;
-}
-
-@keyframes nxt-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-.htmx-request .htmx-skeleton,
-.htmx-skeleton.htmx-request {
-  display: block;
-}
-
-.htmx-skeleton {
-  display: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -201,9 +374,6 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   }
   .btn:not(:disabled):active, .card-lift:hover {
     transform: none !important;
-  }
-  .skeleton {
-    animation: none !important;
   }
 }
 

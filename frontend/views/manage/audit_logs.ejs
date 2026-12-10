@@ -1,0 +1,35 @@
+<%- include('../partials/head', { title: 'Audit Logs • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Security & Operations Audit Logs</h1>
+<p class="muted-text mb-2">Latest 100 security-sensitive actions recorded across Admin, Teacher, and Student panels.</p>
+
+<div class="surface-card">
+  <div class="table-wrap">
+    <table class="royal-table">
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Actor</th>
+          <th>Action</th>
+          <th>Target</th>
+          <th>IP</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% logs.forEach(l => { %>
+          <tr>
+            <td class="small muted-text"><%= l.created_at %></td>
+            <td><strong><%= l.actor_username || 'system' %></strong></td>
+            <td><span class="badge badge-gold"><%= l.action %></span></td>
+            <td><%= l.target_model ? (l.target_model + ' #' + l.target_id) : '-' %></td>
+            <td class="small muted-text"><%= l.ip_address || '-' %></td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

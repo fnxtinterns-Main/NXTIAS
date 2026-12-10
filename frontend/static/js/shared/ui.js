@@ -1,6 +1,107 @@
-/* Shared interactive UI: mobile drawers, dropdowns, modals, accordions, Escape key */
+/* Shared interactive UI: deck RBAC guards, mobile drawers, dropdowns, modals, accordions, Escape key */
 (function () {
   "use strict";
+
+  const DECK_REQUIRED_ROLE = [
+    { prefix: "/student", role: "student" },
+    { prefix: "/teacher", role: "teacher" },
+    { prefix: "/manage", role: "admin" },
+  ];
+
+  function getActiveDeckRule(pathname) {
+    return DECK_REQUIRED_ROLE.find(function (r) {
+      return pathname === r.prefix || pathname.startsWith(r.prefix + "/");
+    }) || null;
+  }
+
+  function enforceFrontendDeckGuard() {
+    const redirectBox = document.querySelector("[data-deck-redirect]");
+    if (redirectBox) {
+      const target = redirectBox.getAttribute("data-deck-redirect");
+      if (target && target.startsWith("/") && window.location.pathname !== target) {
+        window.location.replace(target);
+        return true;
+      }
+    }
+
+    const body = document.body;
+    if (!body) return false;
+    const role = body.getAttribute("data-user-role") || "anonymous";
+    const ownDeck = body.getAttribute("data-deck-url") || "/login";
+    const rule = getActiveDeckRule(window.location.pathname);
+    if (!rule) return false;
+
+    if (role === "anonymous") {
+      window.location.replace("/login?next=" + encodeURIComponent(window.location.pathname + window.location.search));
+      return true;
+    }
+    if (role !== rule.role) {
+      window.location.replace(ownDeck);
+      return true;
+    }
+    return false;
+  }
+
+  if (enforceFrontendDeckGuard()) return;
+
+  // Intercept same-origin fetch 401 (revoked session) and 403 (cross-deck forbidden)
+  if (typeof window.fetch === "function") {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async function (input, init) {
+      const res = await nativeFetch(input, init);
+      try {
+        const urlStr = typeof input === "string" ? input : (input && input.url ? input.url : "");
+        const isSameOrigin = !urlStr || urlStr.startsWith("/") || urlStr.startsWith(window.location.origin);
+        if (isSameOrigin) {
+          if (res.status === 403) {
+            const redirectDeck = res.headers.get("x-redirect-deck");
+            if (redirectDeck && redirectDeck.startsWith("/") && window.location.pathname !== redirectDeck) {
+              window.location.replace(redirectDeck);
+            }
+          } else if (res.status === 401 && getActiveDeckRule(window.location.pathname)) {
+            window.location.replace("/login");
+          }
+        }
+      } catch (_) {}
+      return res;
+    };
+
+    // Re-verify active Session Key & role when returning to an open Deck tab or bfcache
+    async function verifyLiveDeckSession() {
+      const rule = getActiveDeckRule(window.location.pathname);
+      if (!rule) return;
+      try {
+        const res = await nativeFetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" });
+        if (res.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          if (data.role && data.role !== rule.role && data.deck_url) {
+            window.location.replace(data.deck_url);
+          }
+        }
+      } catch (_) {}
+    }
+
+    window.addEventListener("pageshow", function (e) {
+      if (e.persisted) verifyLiveDeckSession();
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") verifyLiveDeckSession();
+    });
+  }
+
+  document.addEventListener("submit", function (e) {
+    const form = e.target.closest("form[data-confirm]");
+    if (form) {
+      const msg = form.getAttribute("data-confirm") || "Are you sure?";
+      if (!window.confirm(msg)) {
+        e.preventDefault();
+      }
+    }
+  });
 
   document.addEventListener("click", function (e) {
     const toggleBtn = e.target.closest("[data-drawer-toggle]");

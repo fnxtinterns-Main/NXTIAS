@@ -1,0 +1,71 @@
+<%- include('../partials/head', { title: 'Faculty Dashboard • NXT IAS' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Teacher Panel' }) %>
+
+<div class="d-flex justify-between align-center flex-wrap gap-1 mb-2">
+  <div>
+    <h1 class="gold-title">Faculty Dashboard</h1>
+    <p class="muted-text"><%= fac ? (fac.name + ' • ' + (fac.subjects || fac.designation || '')) : (user.full_name || user.username) %></p>
+  </div>
+  <div class="d-flex gap-1">
+    <a href="/teacher/go-live" class="btn btn-crimson btn-sm">Go Live</a>
+    <a href="/teacher/attendance" class="btn btn-outline-gold btn-sm">Mark Attendance</a>
+  </div>
+</div>
+
+<div class="stats-grid mb-2">
+  <div class="stat-card">
+    <div class="stat-num"><%= sessions.length %></div>
+    <div class="stat-label">Scheduled Sessions</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-num"><%= pendingEssays %></div>
+    <div class="stat-label">Pending Mains Reviews</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-num"><%= openDoubts %></div>
+    <div class="stat-label">Open Student Doubts</div>
+  </div>
+</div>
+
+<div class="surface-card">
+  <h2 class="section-subtitle mb-1">Upcoming & Recent Classes</h2>
+  <% if (!sessions.length) { %>
+    <p class="muted-text">No sessions assigned yet.</p>
+  <% } else { %>
+    <div class="table-wrap">
+      <table class="royal-table">
+        <thead>
+          <tr>
+            <th>Topic</th>
+            <th>Batch</th>
+            <th>Schedule (IST)</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% sessions.forEach(s => { %>
+            <tr>
+              <td><strong><%= s.title %></strong></td>
+              <td><%= s.batch_name %></td>
+              <td><%= s.session_date %> • <%= s.start_time %></td>
+              <td>
+                <% if (s.is_live_now) { %>
+                  <span class="badge badge-crimson">LIVE</span>
+                <% } else { %>
+                  <span class="badge badge-gold"><%= s.mode || 'Scheduled' %></span>
+                <% } %>
+              </td>
+              <td>
+                <a href="/teacher/go-live" class="btn btn-outline-gold btn-sm">Manage</a>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>
