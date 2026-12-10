@@ -3,9 +3,7 @@
 import uuid
 
 from django.conf import settings
-from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
 from django.db.models import Prefetch
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -58,13 +56,17 @@ def create_razorpay_order(request, slug: str):
     else:
         return JsonResponse({"error": "Payment gateway not configured."}, status=503)
 
-    enrollment = Enrollment.objects.create(
+    dpdpa_consent = request.POST.get("dpdpa_consent") == "on"
+    enrollment, created = Enrollment.objects.get_or_create(
         user=request.user,
         course=course,
         batch=batch,
         status="Pending",
-        dpdpa_consent=request.POST.get("dpdpa_consent") == "on",
+        defaults={"dpdpa_consent": dpdpa_consent},
     )
+    if not created and dpdpa_consent and not enrollment.dpdpa_consent:
+        enrollment.dpdpa_consent = True
+        enrollment.save(update_fields=["dpdpa_consent"])
     payment = Payment.objects.create(
         enrollment=enrollment,
         razorpay_order_id=rzp_order_id,
@@ -100,9 +102,21 @@ def verify_razorpay_payment(request, slug: str):
         enrollment__user=request.user,
     )
 
+    if payment.status == "Paid":
+        return JsonResponse(
+            {
+                "success": True,
+                "invoice_number": payment.invoice_number,
+                "payment_id": payment.id,
+                "enrollment_status": payment.enrollment.status,
+                "message": "Enrollment confirmed!",
+            }
+        )
+
     if not verify_razorpay_signature(rzp_order_id, rzp_payment_id, rzp_signature):
-        payment.status = "Failed"
-        payment.save(update_fields=["status"])
+        if payment.status != "Paid":
+            payment.status = "Failed"
+            payment.save(update_fields=["status"])
         return JsonResponse({"error": "Invalid payment signature."}, status=400)
 
     finalize_paid_enrollment(request, payment, rzp_payment_id)

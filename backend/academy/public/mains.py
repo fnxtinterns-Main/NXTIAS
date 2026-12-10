@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 from django.contrib import messages
-from django.contrib.auth.decorators import login_required
 from django.db import close_old_connections
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -12,6 +11,7 @@ from django.utils import timezone
 
 from academy.models import EssaySubmission, Faculty
 from academy.shared.common import base_context, is_teacher
+from academy.shared.permissions import role_required, student_required
 from academy.shared.security import ALLOWED_IMAGE_EXTENSIONS, validate_uploaded_file
 from academy.shared.services import evaluate_essay_rubric
 
@@ -82,7 +82,7 @@ def handle_essay_submission(request, redirect_target: str):
     return submission, None
 
 
-@login_required(login_url="/login")
+@student_required
 def human_intervention(request):
     ctx = base_context(request)
     latest_submission = None
@@ -106,7 +106,7 @@ def human_intervention(request):
     return render(request, "public/human_intervention.html", ctx)
 
 
-@login_required(login_url="/login")
+@role_required("student", "teacher", "admin")
 def essay_status_partial(request, submission_id: int):
     sub = get_object_or_404(EssaySubmission, id=submission_id)
     if sub.user_id != request.user.id and not (request.user.is_staff or is_teacher(request.user)):

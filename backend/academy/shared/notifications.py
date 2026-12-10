@@ -9,6 +9,8 @@ from django.core import signing
 from django.core.cache import cache
 from django.core.mail import send_mail
 
+from academy.shared.security import is_rate_limited
+
 logger = logging.getLogger(__name__)
 EMAIL_VERIFY_SALT = "nxtias-email-verify"
 
@@ -66,44 +68,49 @@ def send_otp(phone: str) -> tuple[bool, str]:
     if len(clean_phone) < 10:
         return False, "Invalid phone number."
 
-    rl_key = f"otp_rl:{clean_phone}"
-    attempts = cache.get(rl_key, 0)
-    if attempts >= 5:
+    if is_rate_limited(f"otp_rl:{clean_phone}", limit=5, window_seconds=3600):
         return False, "OTP rate limit exceeded (max 5 per hour). Please try again later."
 
     otp_code = f"{secrets.randbelow(900000) + 100000}"
     cache.set(f"otp_code:{clean_phone}", otp_code, timeout=300)
-    cache.set(rl_key, attempts + 1, timeout=3600)
 
     provider = os.environ.get("OTP_PROVIDER", "console").lower()
     if provider == "msg91" and os.environ.get("MSG91_AUTH_KEY"):
         import requests
 
-        requests.post(
-            "https://control.msg91.com/api/v5/otp",
-            headers={"authkey": os.environ["MSG91_AUTH_KEY"], "content-type": "application/json"},
-            json={
-                "template_id": os.environ.get("MSG91_TEMPLATE_ID", ""),
-                "mobile": clean_phone.lstrip("+"),
-                "otp": otp_code,
-            },
-            timeout=5,
-        )
+        try:
+            requests.post(
+                "https://control.msg91.com/api/v5/otp",
+                headers={"authkey": os.environ["MSG91_AUTH_KEY"], "content-type": "application/json"},
+                json={
+                    "template_id": os.environ.get("MSG91_TEMPLATE_ID", ""),
+                    "mobile": clean_phone.lstrip("+"),
+                    "otp": otp_code,
+                },
+                timeout=5,
+            )
+        except requests.RequestException as exc:
+            logger.warning("MSG91 OTP dispatch failed: %s", exc)
+            return False, "Unable to send OTP right now."
     elif provider == "twilio" and os.environ.get("TWILIO_ACCOUNT_SID"):
         import requests
 
         sid = os.environ["TWILIO_ACCOUNT_SID"]
         token = os.environ.get("TWILIO_AUTH_TOKEN", "")
-        requests.post(
-            f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
-            auth=(sid, token),
-            data={
-                "From": os.environ.get("TWILIO_FROM_NUMBER", ""),
-                "To": clean_phone,
-                "Body": f"Your NXT IAS verification OTP is {otp_code}. Valid for 5 minutes.",
-            },
-            timeout=5,
-        )
+        try:
+            requests.post(
+                f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
+                auth=(sid, token),
+                data={
+                    "From": os.environ.get("TWILIO_FROM_NUMBER", ""),
+                    "To": clean_phone,
+                    "Body": f"Your NXT IAS verification OTP is {otp_code}. Valid for 5 minutes.",
+                },
+                timeout=5,
+            )
+        except requests.RequestException as exc:
+            logger.warning("Twilio OTP dispatch failed: %s", exc)
+            return False, "Unable to send OTP right now."
     elif settings.DEBUG:
         logger.info("[DEV OTP] Phone=%s OTP=%s", clean_phone, otp_code)
     else:

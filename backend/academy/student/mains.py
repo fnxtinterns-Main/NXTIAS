@@ -1,12 +1,11 @@
 """Student Mains Evaluation page (inside student portal layout)."""
 
-from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, render
 
 from academy.models import EssaySubmission
 from academy.public.mains import handle_essay_submission
-from academy.shared.common import base_context, is_teacher
+from academy.shared.common import base_context
 from academy.shared.permissions import student_required
 from academy.student.dashboard import _serve_protected_media
 

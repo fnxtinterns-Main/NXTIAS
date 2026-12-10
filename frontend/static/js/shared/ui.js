@@ -146,4 +146,41 @@
 
     startAuto();
   });
+
+  // Cross-deck & session-revocation frontend guard (HTMX errors + bfcache pageshow)
+  document.addEventListener("htmx:responseError", function (e) {
+    const xhr = e.detail && e.detail.xhr;
+    if (!xhr) return;
+    if (xhr.status === 401) {
+      window.location.assign("/login");
+      return;
+    }
+    if (xhr.status === 403) {
+      const redirectTo = xhr.getResponseHeader("X-Redirect-To");
+      if (redirectTo && redirectTo.startsWith("/")) {
+        window.location.assign(redirectTo);
+      }
+    }
+  });
+
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    const p = window.location.pathname;
+    if (p.indexOf("/student") === 0 || p.indexOf("/teacher") === 0 || p.indexOf("/manage") === 0) {
+      fetch("/api/auth/session", { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (res) {
+          if (res.status === 401) {
+            window.location.assign("/login");
+            return null;
+          }
+          return res.json();
+        })
+        .then(function (data) {
+          if (data && data.deck_url && p.indexOf(data.deck_url.split("/")[1]) !== 1) {
+            window.location.assign(data.deck_url);
+          }
+        })
+        .catch(function () {});
+    }
+  });
 })();

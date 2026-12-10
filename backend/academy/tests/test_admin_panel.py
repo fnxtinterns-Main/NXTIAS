@@ -199,6 +199,36 @@ def test_initial_admin_setup_is_one_time_and_never_echoes_password(monkeypatch):
         call_command("setup_initial_admin")
 
 
+def test_initial_admin_setup_reads_env_hashes_bcrypt_and_clears_plaintext(monkeypatch):
+    import os
+
+    User.objects.get(username="admin").delete()
+    monkeypatch.setenv("ADMIN_ID", "env_admin")
+    monkeypatch.setenv("ADMIN_EMAIL", "env_admin@nxtias.in")
+    monkeypatch.setenv("ADMIN_INITIAL_PASSWORD", "EnvAdmin!Secure2027")
+
+    from io import StringIO
+
+    output = StringIO()
+    call_command("setup_initial_admin", stdout=output)
+
+    # Plaintext password must be purged from runtime environment and never echoed
+    assert "ADMIN_INITIAL_PASSWORD" not in os.environ
+    assert "EnvAdmin!Secure2027" not in output.getvalue()
+
+    admin = User.objects.get(username="env_admin")
+    assert admin.is_staff and admin.is_superuser
+    assert admin.profile.role == "admin"
+    assert identify_hasher(admin.password).algorithm == "bcrypt_sha256"
+    assert admin.check_password("EnvAdmin!Secure2027")
+
+    # Second run must refuse even if env var is set again
+    monkeypatch.setenv("ADMIN_INITIAL_PASSWORD", "EnvAdmin!Secure2027")
+    with pytest.raises(CommandError, match="An administrator already exists"):
+        call_command("setup_initial_admin")
+    assert "ADMIN_INITIAL_PASSWORD" not in os.environ
+
+
 def test_passwords_use_bcrypt_and_upgrade_existing_pbkdf2_hashes():
     raw_password = secrets.token_urlsafe(24)
     user = User.objects.create_user(username="hash_upgrade", password=raw_password)

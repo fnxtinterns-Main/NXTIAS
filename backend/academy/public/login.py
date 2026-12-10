@@ -1,26 +1,24 @@
-"""Browser authentication views with database-backed role redirects."""
+"""Browser authentication views with Session Key + OAuth 2.0 token binding and exclusive role deck redirects."""
 
 from django.contrib import messages
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, logout
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
-from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from academy.models import UserProfile
+from academy.public.oauth import is_oauth_configured
 from academy.shared.auth_jwt import (
     clear_auth_cookies,
-    create_access_token,
-    create_refresh_token,
+    issue_auth_session_and_tokens,
+    resolve_post_login_redirect,
     set_auth_cookies,
 )
 from academy.shared.common import base_context, get_user_role
-from academy.shared.notifications import (
-    verify_email_token,
-)
-from academy.shared.security import get_client_ip, is_rate_limited
+from academy.shared.notifications import verify_email_token
+from academy.shared.security import get_client_ip, is_rate_limited, log_audit
 
 
 def _hit_rate_limit(scope: str, key: str, limit: int = 5, window: int = 60) -> bool:
@@ -56,6 +54,12 @@ def authenticate_user_identifier(request, identifier: str, password: str):
 
 def login_view(request):
     ctx = base_context(request)
+    ctx["oauth_enabled"] = is_oauth_configured()
+
+    if request.method == "GET" and request.user.is_authenticated:
+        role = get_user_role(request.user)
+        next_url = (request.GET.get("next") or "").strip()
+        return redirect(resolve_post_login_redirect(role, next_url))
 
     if request.method == "POST":
         ip = get_client_ip(request) or "unknown"
@@ -77,27 +81,25 @@ def login_view(request):
             )
             return render(request, "public/login.html", ctx, status=429 if locked else 200)
 
-        role = get_user_role(user)
-        default_url = (
-            "/manage/dashboard"
-            if role == "admin"
-            else "/teacher/dashboard"
-            if role == "teacher"
-            else "/student/dashboard"
-        )
+        auth_bundle = issue_auth_session_and_tokens(request, user, auth_method="password")
+        role = auth_bundle["role"]
         next_url = (request.GET.get("next") or request.POST.get("next") or "").strip()
-        allowed_prefixes = {
-            "student": ("/student/", "/courses/"),
-            "teacher": ("/teacher/",),
-            "admin": ("/manage/",),
-        }.get(role, ())
-        target_url = next_url if any(next_url.startswith(p) for p in allowed_prefixes) else default_url
+        target_url = resolve_post_login_redirect(role, next_url)
+        log_audit(
+            request,
+            "LOGIN_SUCCESS",
+            target_model="User",
+            target_id=user.id,
+            metadata={"role": role, "auth_method": "password", "deck_url": target_url},
+        )
 
-        login(request, user)
-        access_tok = create_access_token(user.id, user.username, role)
-        refresh_tok = create_refresh_token(user.id, user.username, role)
         resp = redirect(target_url)
-        set_auth_cookies(resp, access_tok, refresh_tok)
+        set_auth_cookies(
+            resp,
+            auth_bundle["access_token"],
+            auth_bundle["refresh_token"],
+            session_key=auth_bundle["session_key"],
+        )
         return resp
 
     return render(request, "public/login.html", ctx)

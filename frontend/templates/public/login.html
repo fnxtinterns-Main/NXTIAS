@@ -23,6 +23,16 @@
         <input id="login-password" type="password" name="password" required autocomplete="current-password" class="w-full px-3 py-2.5 rounded-lg border border-line text-sm" />
       </div>
       <button type="submit" class="btn btn-secondary w-full text-sm">Sign In</button>
+      {% if oauth_enabled %}
+      <div class="relative flex items-center py-1">
+        <div class="flex-grow border-t border-line"></div>
+        <span class="mx-3 text-[11px] font-semibold text-body uppercase">or</span>
+        <div class="flex-grow border-t border-line"></div>
+      </div>
+      <a href="{% url 'public:oauth_login' %}{% if request.GET.next %}?next={{ request.GET.next|urlencode }}{% endif %}" class="btn btn-outline w-full text-sm text-center block">
+        Continue with OAuth 2.0
+      </a>
+      {% endif %}
       <div class="text-center pt-1">
         <a href="{% url 'public:password_reset' %}" class="text-xs font-semibold text-highlight underline">Forgot Password?</a>
       </div>

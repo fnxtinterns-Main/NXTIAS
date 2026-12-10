@@ -112,7 +112,8 @@ def finalize_paid_enrollment(request, payment: Payment, rzp_payment_id: str) -> 
                         coupon.usage_limit,
                         locked_payment.id,
                     )
-                Coupon.objects.filter(id=coupon.id).update(times_used=F("times_used") + 1)
+                else:
+                    Coupon.objects.filter(id=coupon.id).update(times_used=F("times_used") + 1)
 
         if waitlisted:
             Notification.objects.create(
@@ -124,12 +125,16 @@ def finalize_paid_enrollment(request, payment: Payment, rzp_payment_id: str) -> 
                 ),
             )
             User = get_user_model()
-            for admin_user in User.objects.filter(is_staff=True):
-                Notification.objects.create(
+            admin_notifications = [
+                Notification(
                     user=admin_user,
                     title=f"Batch Oversell Waitlist: {batch.name}",
                     message=f"User {enrollment.user.username} paid ({locked_payment.invoice_number}) after batch filled. Refund or transfer.",
                 )
+                for admin_user in User.objects.filter(is_staff=True)
+            ]
+            if admin_notifications:
+                Notification.objects.bulk_create(admin_notifications)
             log_audit(
                 request,
                 "ENROLLMENT_WAITLISTED",

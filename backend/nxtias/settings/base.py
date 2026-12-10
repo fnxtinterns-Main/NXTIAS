@@ -168,6 +168,15 @@ COMPANY_WHATSAPP = os.environ.get("COMPANY_WHATSAPP", "919801506511").strip()
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "NXT IAS <noreply@nxtias.in>")
 
+# OAuth 2.0 Configuration
+OAUTH_CLIENT_ID = os.environ.get("OAUTH_CLIENT_ID", "").strip()
+OAUTH_CLIENT_SECRET = os.environ.get("OAUTH_CLIENT_SECRET", "").strip()
+OAUTH_AUTHORIZE_URL = os.environ.get("OAUTH_AUTHORIZE_URL", "https://accounts.google.com/o/oauth2/v2/auth").strip()
+OAUTH_TOKEN_URL = os.environ.get("OAUTH_TOKEN_URL", "https://oauth2.googleapis.com/token").strip()
+OAUTH_USERINFO_URL = os.environ.get("OAUTH_USERINFO_URL", "https://openidconnect.googleapis.com/v1/userinfo").strip()
+OAUTH_REDIRECT_URI = os.environ.get("OAUTH_REDIRECT_URI", "").strip()
+OAUTH_SCOPE = os.environ.get("OAUTH_SCOPE", "openid email profile").strip()
+
 # Content Security Policy (django-csp 4.0)
 CONTENT_SECURITY_POLICY = {
     "DIRECTIVES": {

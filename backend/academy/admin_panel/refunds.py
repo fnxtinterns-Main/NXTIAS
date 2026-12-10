@@ -27,6 +27,24 @@ def process_refund(request):
             messages.error(request, "Invalid payment ID.")
             return redirect("manage:process_refund")
 
+        pay_check = get_object_or_404(Payment, id=int(payment_id))
+        if pay_check.status != "Paid" or Refund.objects.filter(payment=pay_check).exists():
+            messages.error(request, f"Payment {pay_check.invoice_number} is already refunded or not eligible.")
+            return redirect("manage:process_refund")
+
+        key_id = getattr(settings, "RAZORPAY_KEY_ID", "")
+        key_secret = getattr(settings, "RAZORPAY_KEY_SECRET", "")
+        if key_id and key_secret and pay_check.razorpay_payment_id and not pay_check.razorpay_payment_id.startswith("pay_dev_"):
+            import razorpay
+
+            try:
+                rzp = razorpay.Client(auth=(key_id, key_secret))
+                rzp.payment.refund(pay_check.razorpay_payment_id, {"amount": pay_check.amount * 100})
+            except Exception as exc:
+                logger.warning("Razorpay refund failed for payment_id=%s: %s", pay_check.id, exc)
+                messages.error(request, f"Razorpay refund failed for {pay_check.invoice_number}.")
+                return redirect("manage:process_refund")
+
         with transaction.atomic():
             pay = get_object_or_404(
                 Payment.objects.select_for_update().select_related("enrollment"),
@@ -35,19 +53,6 @@ def process_refund(request):
             if pay.status != "Paid" or Refund.objects.filter(payment=pay).exists():
                 messages.error(request, f"Payment {pay.invoice_number} is already refunded or not eligible.")
                 return redirect("manage:process_refund")
-
-            key_id = getattr(settings, "RAZORPAY_KEY_ID", "")
-            key_secret = getattr(settings, "RAZORPAY_KEY_SECRET", "")
-            if key_id and key_secret and pay.razorpay_payment_id and not pay.razorpay_payment_id.startswith("pay_dev_"):
-                import razorpay
-
-                try:
-                    rzp = razorpay.Client(auth=(key_id, key_secret))
-                    rzp.payment.refund(pay.razorpay_payment_id, {"amount": pay.amount * 100})
-                except Exception as exc:
-                    logger.warning("Razorpay refund failed for payment_id=%s: %s", pay.id, exc)
-                    messages.error(request, f"Razorpay refund failed for {pay.invoice_number}.")
-                    return redirect("manage:process_refund")
 
             Refund.objects.create(
                 payment=pay,

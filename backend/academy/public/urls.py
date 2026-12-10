@@ -19,6 +19,7 @@ from . import (
     legal,
     login,
     mains,
+    oauth,
     resources,
 )
 
@@ -47,6 +48,8 @@ urlpatterns = [
     path("human-intervention/status/<int:submission_id>", mains.essay_status_partial, name="essay_status_partial"),
     path("login", login.login_view, name="login"),
     path("logout", login.logout_view, name="logout"),
+    path("oauth/login", oauth.oauth_login_view, name="oauth_login"),
+    path("oauth/callback", oauth.oauth_callback_view, name="oauth_callback"),
     path("verify-email/<str:token>", login.verify_email_view, name="verify_email"),
     path("privacy-policy", legal.privacy_policy, name="privacy_policy"),
     path("terms", legal.terms_of_use, name="terms_of_use"),

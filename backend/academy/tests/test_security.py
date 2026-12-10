@@ -300,3 +300,153 @@ def test_security_audit_profile_email_attendance_and_post_logout():
         tc = Client()
         tc.force_login(teacher)
         assert tc.post("/teacher/attendance", {"session_id": sess.id, "user_id": other.id, "status": "Present"}).status_code == 403
+
+
+def test_unified_auth_session_key_oauth_tokens_and_exclusive_deck_routing(monkeypatch):
+    """Verify Email/Password & OAuth 2.0 logins issue Session Key + OAuth tokens bound to role and enforce exclusive deck routing."""
+    from academy.shared.auth_jwt import decode_jwt_token
+
+    cache.clear()
+    faculty_group, _ = Group.objects.get_or_create(name="Faculty")
+
+    stu = User.objects.get(username="aarav_ias")
+    stu.set_password("StuPass123!")
+    stu.email = "aarav_unified@nxtias.in"
+    stu.save()
+
+    teacher = User.objects.get(username="faculty_ramanathan")
+    teacher.groups.add(faculty_group)
+    teacher.set_password("TeachPass123!")
+    teacher.email = "ramanathan_unified@nxtias.in"
+    teacher.save()
+
+    adm = User.objects.get(username="admin")
+    adm.set_password("AdminPass123!")
+    adm.email = "admin_unified@nxtias.in"
+    adm.save()
+
+    role_cases = [
+        (stu, "StuPass123!", "student", "/student/dashboard", ("/teacher/dashboard", "/manage/dashboard")),
+        (teacher, "TeachPass123!", "teacher", "/teacher/dashboard", ("/student/dashboard", "/manage/dashboard")),
+        (adm, "AdminPass123!", "admin", "/manage/dashboard", ("/student/dashboard", "/teacher/dashboard")),
+    ]
+
+    # 1. Browser Email/Password login -> Session Key + OAuth cookies + exclusive deck redirect
+    for user, pwd, expected_role, expected_deck, forbidden_decks in role_cases:
+        c = Client()
+        # Cross-role ?next= must be ignored in favor of exclusive role deck
+        res = c.post(f"/login?next={forbidden_decks[0]}", {"username": user.email, "password": pwd})
+        assert res.status_code == 302
+        assert res.url == expected_deck
+
+        sk = c.session.session_key
+        assert sk
+        assert "nxtias_access_token" in res.cookies
+        assert "nxtias_refresh_token" in res.cookies
+        assert res.cookies["nxtias_session_key"].value == sk
+
+        acc_payload, acc_err = decode_jwt_token(res.cookies["nxtias_access_token"].value, "access")
+        ref_payload, ref_err = decode_jwt_token(res.cookies["nxtias_refresh_token"].value, "refresh")
+        assert acc_err is None and ref_err is None
+        assert acc_payload["role"] == expected_role
+        assert acc_payload["session_key"] == sk
+        assert ref_payload["role"] == expected_role
+        assert ref_payload["session_key"] == sk
+
+        assert c.get(expected_deck).status_code == 200
+        for bad_deck in forbidden_decks:
+            res_403 = c.get(bad_deck)
+            assert res_403.status_code == 403
+            assert res_403["X-Redirect-To"] == expected_deck
+            assert f'url={expected_deck}"'.encode() in res_403.content
+
+            res_403_json = c.get(bad_deck, HTTP_ACCEPT="application/json")
+            assert res_403_json.status_code == 403
+            assert res_403_json.json()["redirect_to"] == expected_deck
+            assert res_403_json.json()["role"] == expected_role
+
+        # Tampered access token cookie must be rejected
+        c.cookies["nxtias_access_token"] = "tampered.jwt.token"
+        assert c.get(expected_deck).status_code == 302
+
+    # 2. API / OAuth 2.0 Bearer Token protection uniformly across all three decks + refresh + revocation on logout
+    for user, pwd, expected_role, expected_deck, forbidden_decks in role_cases:
+        api_c = Client()
+        res_tok = api_c.post(
+            "/api/auth/oauth/token",
+            data=json.dumps({"grant_type": "password", "username": user.email, "password": pwd}),
+            content_type="application/json",
+        )
+        assert res_tok.status_code == 200
+        body = res_tok.json()
+        assert body["role"] == expected_role
+        assert body["scope"] == expected_role
+        assert body["deck_url"] == expected_deck
+        assert body["session_key"]
+        access_tok = body["access_token"]
+        refresh_tok = body["refresh_token"]
+
+        # Bearer-only client (no session cookie) can access its own deck ONLY
+        bearer_c = Client()
+        assert bearer_c.get(expected_deck, HTTP_AUTHORIZATION=f"Bearer {access_tok}").status_code == 200
+        for bad_deck in forbidden_decks:
+            res_b403 = bearer_c.get(bad_deck, HTTP_AUTHORIZATION=f"Bearer {access_tok}", HTTP_ACCEPT="application/json")
+            assert res_b403.status_code == 403
+            assert res_b403["X-Redirect-To"] == expected_deck
+            assert res_b403.json()["redirect_to"] == expected_deck
+
+        # /api/auth/refresh preserves and re-verifies role and active session_key
+        res_ref = bearer_c.post(
+            "/api/auth/refresh",
+            data=json.dumps({"refresh_token": refresh_tok}),
+            content_type="application/json",
+        )
+        assert res_ref.status_code == 200
+        ref_body = res_ref.json()
+        assert ref_body["role"] == expected_role
+        assert ref_body["session_key"] == body["session_key"]
+        assert ref_body["deck_url"] == expected_deck
+        refreshed_access = ref_body["access_token"]
+        assert bearer_c.get("/api/auth/session", HTTP_AUTHORIZATION=f"Bearer {refreshed_access}").status_code == 200
+
+        # Logout revokes Session Key and invalidates bound access & refresh tokens immediately
+        assert bearer_c.post("/api/auth/logout", HTTP_AUTHORIZATION=f"Bearer {refreshed_access}").status_code == 200
+        assert bearer_c.get("/api/auth/me", HTTP_AUTHORIZATION=f"Bearer {refreshed_access}").status_code == 401
+        assert bearer_c.get("/api/auth/session", HTTP_AUTHORIZATION=f"Bearer {refreshed_access}").status_code == 401
+        assert bearer_c.post(
+            "/api/auth/refresh",
+            data=json.dumps({"refresh_token": refresh_tok}),
+            content_type="application/json",
+        ).status_code == 401
+
+    # 3. OAuth 2.0 Authorization Code browser flow routes exclusively to user's role deck
+    class _MockResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    monkeypatch.setattr(
+        "academy.public.oauth.requests.post",
+        lambda *a, **kw: _MockResp(200, {"access_token": "provider-tok"}),
+    )
+    monkeypatch.setattr(
+        "academy.public.oauth.requests.get",
+        lambda *a, **kw: _MockResp(200, {"email": teacher.email, "email_verified": True}),
+    )
+
+    with override_settings(OAUTH_CLIENT_ID="test-client-id", OAUTH_CLIENT_SECRET="test-client-secret"):
+        oauth_c = Client()
+        init_res = oauth_c.get("/oauth/login?next=/manage/dashboard")
+        assert init_res.status_code == 302
+        state = oauth_c.session["oauth_state"]
+        cb_res = oauth_c.get(f"/oauth/callback?code=authcode123&state={state}")
+        assert cb_res.status_code == 302
+        assert cb_res.url == "/teacher/dashboard"
+        assert "nxtias_access_token" in cb_res.cookies
+        assert "nxtias_session_key" in cb_res.cookies
+        assert oauth_c.get("/teacher/dashboard").status_code == 200
+        assert oauth_c.get("/student/dashboard").status_code == 403
+        assert oauth_c.get("/manage/dashboard").status_code == 403

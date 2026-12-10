@@ -90,10 +90,13 @@ def validate_uploaded_file(
 
 def is_rate_limited(cache_key: str, limit: int = 30, window_seconds: int = 60) -> bool:
     """Atomically increment a fixed-window rate-limit counter; return True if limit exceeded."""
-    cache.add(cache_key, 0, timeout=window_seconds)
+    if cache.add(cache_key, 1, timeout=window_seconds):
+        return 1 > limit
     try:
         new_count = cache.incr(cache_key)
     except Exception:
+        if cache.add(cache_key, 1, timeout=window_seconds):
+            return 1 > limit
         new_count = cache.get(cache_key, 0) + 1
         cache.set(cache_key, new_count, timeout=window_seconds)
     return new_count > limit
