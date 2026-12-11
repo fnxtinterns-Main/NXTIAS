@@ -20,16 +20,19 @@ const {
   verifyMultipartCsrf,
 } = require("../security");
 const {
-  authenticateIdentifier,
+  authenticateIdentifierAsync,
   checkLoginEligibility,
   createEmailVerifyToken,
   getUserRole,
   hashPassword,
+  hashPasswordArgon2,
+  isPasswordCompromised,
   issueAuthSession,
   isValidEmail,
   loginRequired,
   revokeAllUserSessions,
   revokeAuthSession,
+  validatePasswordStrength,
   verifyEmailToken,
 } = require("../auth");
 const {
@@ -62,7 +65,7 @@ function setFlash(req, type, text) {
 router.get("/lang/toggle", (req, res) => {
   const cur = req.cookies?.nxtias_lang === "hi" ? "hi" : "en";
   const nextLang = cur === "en" ? "hi" : "en";
-  res.cookie("nxtias_lang", nextLang, { httpOnly: false, sameSite: "lax" });
+  res.cookie("nxtias_lang", nextLang, { httpOnly: false, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
   const ref = req.get("Referer") || "/";
   try {
     const u = new URL(ref, `${req.protocol}://${req.get("host")}`);
@@ -739,7 +742,7 @@ function renderLoginPage(req, res, adminLoginOnly = false) {
   });
 }
 
-function handleLogin(req, res, adminLoginOnly = false) {
+async function handleLogin(req, res, adminLoginOnly = false) {
   if (adminLoginOnly) {
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
     if ((req.body.action || "login").trim() !== "login") return res.sendStatus(404);
@@ -773,17 +776,27 @@ function handleLogin(req, res, adminLoginOnly = false) {
       setFlash(req, "error", "Please enter a valid email address.");
       return res.redirect("/login");
     }
-    if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?)").get(username, email)) {
-      setFlash(req, "error", "Username or email is already registered.");
+    const pwCheck = validatePasswordStrength(password, 8);
+    if (!pwCheck.ok || (await isPasswordCompromised(password))) {
+      setFlash(req, "error", pwCheck.error || "This password has appeared in a known data breach. Please choose a different password.");
+      return res.redirect("/login");
+    }
+    if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?)").get(username)) {
+      setFlash(req, "error", "This username is already taken. Please choose another.");
+      return res.redirect("/login");
+    }
+    if (db.prepare("SELECT 1 FROM users WHERE lower(email) = lower(?)").get(email)) {
+      setFlash(req, "error", "This email address is already registered. Please sign in or reset your password.");
       return res.redirect("/login");
     }
     const reqRole = ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student";
     const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
+    const argonHash = await hashPasswordArgon2(password);
     const r = db
       .prepare(
         "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, dpdpa_consent, dpdpa_consent_at, email_verified) VALUES (?, ?, ?, ?, 'student', ?, ?, 1, datetime('now'), ?)"
       )
-      .run(username, email, hashPassword(password), fullName, reqRole, reqRole === "student" ? "Approved" : "Pending", smtpConfigured ? 0 : 1);
+      .run(username, email, argonHash, fullName, reqRole, reqRole === "student" ? "Approved" : "Pending", smtpConfigured ? 0 : 1);
     user = db
       .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?")
       .get(r.lastInsertRowid);
@@ -791,7 +804,8 @@ function handleLogin(req, res, adminLoginOnly = false) {
       const otpCode = String(crypto.randomInt(100000, 1000000));
       const otpHash = crypto.createHash("sha256").update(otpCode).digest("hex");
       cacheSet(`reg_otp:${user.email.toLowerCase()}`, { hash: otpHash, userId: user.id }, 600);
-      const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
+      const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+      const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
       sendMailSafe({
         to: user.email,
         subject: "NXT IAS Verification OTP & Email Link",
@@ -828,7 +842,7 @@ function handleLogin(req, res, adminLoginOnly = false) {
     if (isRateLimited(`rl:login_ip:${ip}`, ipLimit, 60) || isRateLimited(`rl:login_u:${identifier.toLowerCase()}`, userLimit, 60)) {
       return renderLoginErr(429, "Please login after some time.");
     }
-    const authRes = authenticateIdentifier(identifier, password);
+    const authRes = await authenticateIdentifierAsync(identifier, password);
     if (!authRes.user) {
       return renderLoginErr(authRes.locked ? 429 : 200, "Invalid credentials or account temporarily locked.");
     }
@@ -1008,7 +1022,8 @@ router.post("/forgot-password", (req, res) => {
         user.id,
         tokenHash
       );
-      const resetUrl = `${req.protocol}://${req.get("host")}/reset-password?token=${encodeURIComponent(rawToken)}`;
+      const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+      const resetUrl = `${baseOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
       sendMailSafe({
         to: user.email,
         subject: "NXT IAS Password Reset (15-Minute Expiry)",
@@ -1035,7 +1050,7 @@ router.get("/reset-password", (req, res) => {
   res.render("public/reset_password", { token: rawToken, validToken: Boolean(rec), minLen });
 });
 
-router.post("/reset-password", (req, res) => {
+router.post("/reset-password", async (req, res) => {
   const rawToken = String(req.body.token || "").trim();
   const password = String(req.body.password || "");
   const confirm = String(req.body.confirm_password || "");
@@ -1052,13 +1067,15 @@ router.post("/reset-password", (req, res) => {
     return res.redirect("/forgot-password");
   }
   const minLen = rec.is_staff || rec.role === "admin" ? 12 : 8;
-  if (password.length < minLen || password !== confirm) {
-    setFlash(req, "error", `Passwords must match and be at least ${minLen} characters.`);
+  const pwCheck = validatePasswordStrength(password, minLen);
+  if (!pwCheck.ok || password !== confirm || (await isPasswordCompromised(password))) {
+    setFlash(req, "error", password !== confirm ? "Passwords must match." : (pwCheck.error || "This password has appeared in a known data breach. Please choose a different password."));
     return res.redirect(`/reset-password?token=${encodeURIComponent(rawToken)}`);
   }
+  const nextArgonHash = await hashPasswordArgon2(password);
   db.exec("BEGIN IMMEDIATE");
   try {
-    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(password), rec.user_id);
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(nextArgonHash, rec.user_id);
     db.prepare("UPDATE password_resets SET used = 1 WHERE id = ?").run(rec.id);
     db.exec("COMMIT");
   } catch (err) {

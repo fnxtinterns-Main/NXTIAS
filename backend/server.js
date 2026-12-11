@@ -25,6 +25,14 @@ bootstrapAdmin();
 
 const app = express();
 app.set("trust proxy", 1);
+if (process.env.NODE_ENV === "production") {
+  app.use((req, res, next) => {
+    if (req.path !== "/healthz" && String(req.headers["x-forwarded-proto"] || "").toLowerCase() === "http") {
+      return res.redirect(301, `https://${req.get("host")}${req.originalUrl}`);
+    }
+    next();
+  });
+}
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "..", "frontend", "views"));
 

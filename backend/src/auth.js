@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const argon2 = require("argon2");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { db } = require("./db");
@@ -39,6 +40,94 @@ function hashWithScrypt(plain) {
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = crypto.scryptSync(applyPepper(plain), salt, 64).toString("hex");
   return `$scrypt$v1$${salt}$${derived}`;
+}
+
+const ARGON2_OPTS = {
+  type: argon2.argon2id,
+  memoryCost: 65536,
+  timeCost: 3,
+  parallelism: 1,
+};
+
+const COMMON_COMPROMISED_PASSWORDS = new Set([
+  "password",
+  "password123",
+  "password@123",
+  "12345678",
+  "123456789",
+  "1234567890",
+  "qwerty123",
+  "qwertyui",
+  "admin123",
+  "admin@123",
+  "admin1234",
+  "welcome1",
+  "letmein1",
+  "passw0rd",
+  "iloveyou1",
+  "abc12345",
+  "nxtias123",
+  "nxtias@123",
+  "changeme1",
+]);
+
+function validatePasswordStrength(plain, minLen = 8) {
+  const s = String(plain || "");
+  if (s.length < minLen || s.length > 128) {
+    return { ok: false, error: `Password must be between ${minLen} and 128 characters.` };
+  }
+  if (!/[A-Za-z]/.test(s) || !/[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(s)) {
+    return { ok: false, error: "Password must include at least one letter and one number or symbol." };
+  }
+  if (COMMON_COMPROMISED_PASSWORDS.has(s.toLowerCase())) {
+    return { ok: false, error: "This password is too common or known to be compromised. Please choose a stronger password." };
+  }
+  return { ok: true, error: null };
+}
+
+async function isPasswordCompromised(plain) {
+  const s = String(plain || "");
+  if (!s) return false;
+  if (COMMON_COMPROMISED_PASSWORDS.has(s.toLowerCase())) return true;
+  if (process.env.DISABLE_HIBP_CHECK === "1" || process.env.NODE_ENV === "test") return false;
+  try {
+    const sha1 = crypto.createHash("sha1").update(s).digest("hex").toUpperCase();
+    const prefix = sha1.slice(0, 5);
+    const suffix = sha1.slice(5);
+    const resp = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`, {
+      headers: { "Add-Padding": "true", "User-Agent": "NXTIAS-SecurityCheck/1.0" },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!resp.ok) return false;
+    const body = await resp.text();
+    for (const line of body.split(/\r?\n/)) {
+      const [hashSuffix, countStr] = line.split(":");
+      if (hashSuffix && hashSuffix.trim().toUpperCase() === suffix && Number(countStr || 0) > 0) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function hashPasswordArgon2(plain) {
+  return argon2.hash(applyPepper(plain), ARGON2_OPTS);
+}
+
+async function verifyPasswordAsync(plain, hashed) {
+  try {
+    if (!plain || !hashed) return false;
+    if (hashed.startsWith("$argon2")) {
+      if (await argon2.verify(hashed, applyPepper(plain))) return true;
+      if (getPasswordPepper() && (await argon2.verify(hashed, String(plain)))) return true;
+      return false;
+    }
+    return verifyPassword(plain, hashed);
+  } catch {
+    return false;
+  }
 }
 
 function hashPassword(plain, preferFormat = null) {
@@ -82,33 +171,16 @@ function rotatePasswordHashOnLogin(user, plain) {
   if (!user || !plain) return;
   const userId = user.id;
   const expectedOldHash = String(user.password_hash || "");
-  const nextFormat = expectedOldHash.startsWith("$scrypt$v1$") ? "bcrypt" : "scrypt";
   const peppered = applyPepper(plain);
-  setImmediate(() => {
-    if (nextFormat === "scrypt") {
-      const salt = crypto.randomBytes(16).toString("hex");
-      crypto.scrypt(peppered, salt, 64, (err, derived) => {
-        if (err) return;
-        try {
-          db.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?").run(
-            `$scrypt$v1$${salt}$${derived.toString("hex")}`,
-            userId,
-            expectedOldHash
-          );
-        } catch (_) {}
-      });
-    } else {
-      bcrypt.hash(peppered, 10, (err, nextHash) => {
-        if (err) return;
-        try {
-          db.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?").run(
-            nextHash,
-            userId,
-            expectedOldHash
-          );
-        } catch (_) {}
-      });
-    }
+  setImmediate(async () => {
+    try {
+      const nextHash = await argon2.hash(peppered, ARGON2_OPTS);
+      db.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?").run(
+        nextHash,
+        userId,
+        expectedOldHash
+      );
+    } catch (_) {}
   });
 }
 
@@ -565,6 +637,31 @@ function jwtRequired(allowedRoles = null) {
   };
 }
 
+async function authenticateIdentifierAsync(identifier, password) {
+  const norm = (identifier || "").trim().toLowerCase();
+  if (!norm || !password) return { user: null, locked: false };
+  const lockKey = `auth_lock:${norm}`;
+  const failKey = `auth_fail:${norm}`;
+  if (cacheGet(lockKey)) return { user: null, locked: true };
+
+  const user =
+    db.prepare(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(username) = ? AND is_active = 1`).get(norm) ||
+    (norm.includes("@")
+      ? db.prepare(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(email) = ? AND is_active = 1`).get(norm)
+      : null);
+
+  if (!user || !(await verifyPasswordAsync(password, user.password_hash))) {
+    const fails = (cacheGet(failKey) || 0) + 1;
+    cacheSet(failKey, fails, 900);
+    if (fails >= 10) cacheSet(lockKey, true, 900);
+    return { user: null, locked: false };
+  }
+  cacheDel(failKey);
+  cacheDel(lockKey);
+  rotatePasswordHashOnLogin(user, password);
+  return { user: sanitizeUser(user), locked: false };
+}
+
 function authenticateIdentifier(identifier, password) {
   const norm = (identifier || "").trim().toLowerCase();
   if (!norm || !password) return { user: null, locked: false };
@@ -614,7 +711,11 @@ module.exports = {
   ACCESS_COOKIE,
   REFRESH_COOKIE,
   hashPassword,
+  hashPasswordArgon2,
   verifyPassword,
+  verifyPasswordAsync,
+  validatePasswordStrength,
+  isPasswordCompromised,
   getUserRole,
   getDeckScope,
   createAccessToken,
@@ -634,6 +735,7 @@ module.exports = {
   adminRequired: roleRequired("admin"),
   jwtRequired,
   authenticateIdentifier,
+  authenticateIdentifierAsync,
   checkLoginEligibility,
   isValidEmail,
   getTeacherFaculty,

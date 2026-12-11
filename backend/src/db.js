@@ -34,6 +34,7 @@ function initSchema() {
       erasure_requested_at TEXT,
       created_at TEXT DEFAULT (datetime('now'))
     );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(lower(email)) WHERE email <> '';
 
     CREATE TABLE IF NOT EXISTS faculty (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

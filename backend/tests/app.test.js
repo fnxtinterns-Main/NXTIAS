@@ -554,7 +554,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const regJson = await regRes.json();
     assert.ok(regJson.access_token && regJson.refresh_token);
     const registeredHash = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(regJson.user.id).password_hash;
-    assert.match(registeredHash, /^(\$2[aby]\$10\$|\$scrypt\$v1\$)/);
+    assert.match(registeredHash, /^\$argon2id\$/);
     assert.ok(!JSON.stringify(regJson).includes(registeredHash));
     assert.ok(!JSON.stringify(regJson).includes(REGISTRATION_TEST_PASSWORD));
 
@@ -989,9 +989,11 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       }).toString(),
     });
     assert.equal(wrongCpRes.status, 302);
+    const { verifyPasswordAsync } = require('../src/auth');
     const adminAfterWrongCp = db.prepare("SELECT password_hash FROM users WHERE username = 'admin'").get().password_hash;
-    assert.ok(verifyPassword('NewAdminStrong!2026', adminAfterWrongCp));
-    assert.ok(!verifyPassword('ShouldNotChange!2026', adminAfterWrongCp));
+    assert.ok(adminAfterWrongCp.startsWith('$argon2id$'));
+    assert.ok(await verifyPasswordAsync('NewAdminStrong!2026', adminAfterWrongCp));
+    assert.ok(!(await verifyPasswordAsync('ShouldNotChange!2026', adminAfterWrongCp)));
 
     // 5. Expired password_resets token and mismatched confirm_password are rejected
     const expTok = 'expired_tok_' + Date.now();
@@ -1474,5 +1476,93 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       if (prevSmtp === undefined) delete process.env.SMTP_HOST;
       else process.env.SMTP_HOST = prevSmtp;
     }
+  });
+
+  it('enforces Argon2id hashing, migrates legacy hashes on login, rejects weak/compromised passwords, and sets Helmet security headers', async () => {
+    const { verifyPasswordAsync } = require('../src/auth');
+    const secClient = new Client();
+
+    // 1. Rejects weak (no numbers/symbols) and known compromised passwords on /api/auth/register
+    for (const badPass of ['onlyletterslong', 'Password@123', '12345678', 'Admin@123']) {
+      const badRes = await new Client().request('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'badpw_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          email: `badpw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}@nxtias.in`,
+          full_name: 'Weak Pw Tester',
+          password: badPass,
+          dpdpa_consent: true,
+        }),
+      });
+      assert.equal(badRes.status, 400);
+    }
+
+    // 2. Legacy scrypt/bcrypt user logs in successfully and is migrated to Argon2id transparently
+    const legName = 'legacy_u_' + Date.now();
+    const legPass = 'LegacyStrong!2026';
+    const legHash = hashPassword(legPass, 'scrypt');
+    assert.ok(legHash.startsWith('$scrypt$v1$'));
+    db.prepare(
+      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, email_verified, is_active) VALUES (?, ?, ?, 'Legacy User', 'student', 'Approved', 1, 1)"
+    ).run(legName, `${legName}@nxtias.in`, legHash);
+
+    const legClient = new Client();
+    const legLogin = await legClient.login(legName, legPass);
+    assert.equal(legLogin.status, 302);
+    assert.equal(legLogin.headers.get('location'), '/student/dashboard');
+
+    let migratedHash = legHash;
+    for (let i = 0; i < 80; i++) {
+      const h = db.prepare('SELECT password_hash FROM users WHERE username = ?').get(legName).password_hash;
+      if (h !== legHash) {
+        migratedHash = h;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(migratedHash.startsWith('$argon2id$'));
+    assert.ok(await verifyPasswordAsync(legPass, migratedHash));
+
+    // 3. Duplicate email registration (even with different username & mixed case) is blocked on both /login and /api/auth/register
+    const dupEmail = `${legName}@nxtias.in`;
+    const dupApiRes = await new Client().request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'dup_api_' + Date.now(),
+        email: dupEmail.toUpperCase(),
+        full_name: 'Dup Email Api',
+        password: 'StrongUnique!2026',
+        dpdpa_consent: true,
+      }),
+    });
+    assert.equal(dupApiRes.status, 409);
+
+    const dupWebClient = new Client();
+    const dupCsrf = await dupWebClient.getCsrfToken('/login');
+    const dupWebRes = await dupWebClient.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: dupCsrf,
+        action: 'register',
+        full_name: 'Dup Email Web',
+        username: 'dup_web_' + Date.now(),
+        email: dupEmail.toUpperCase(),
+        password: 'StrongUnique!2026',
+        requested_role: 'student',
+        dpdpa_consent: 'on',
+      }).toString(),
+    });
+    assert.equal(dupWebRes.status, 302);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM users WHERE lower(email) = lower(?)').get(dupEmail).c, 1);
+
+    // 4. Helmet security headers present on response
+    const homeRes = await new Client().request('/');
+    assert.equal(homeRes.status, 200);
+    assert.equal(homeRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok((homeRes.headers.get('strict-transport-security') || '').includes('max-age=31536000'));
+    assert.ok((homeRes.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'"));
   });
 });

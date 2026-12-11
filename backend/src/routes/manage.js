@@ -4,7 +4,7 @@ const crypto = require("crypto");
 const express = require("express");
 const multer = require("multer");
 const { db } = require("../db");
-const { adminRequired, hashPassword, issueAuthSession, revokeAllUserSessions, verifyPassword } = require("../auth");
+const { adminRequired, hashPasswordArgon2, isPasswordCompromised, issueAuthSession, revokeAllUserSessions, validatePasswordStrength, verifyPasswordAsync } = require("../auth");
 const { ALLOWED_IMAGE_EXT, cacheDel, logAudit, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
 const { istDateString } = require("../services");
 
@@ -412,20 +412,21 @@ router.get("/change-password", adminRequired, (_req, res) => {
   res.render("manage/change_password");
 });
 
-router.post("/change-password", adminRequired, (req, res) => {
+router.post("/change-password", adminRequired, async (req, res) => {
   const currentPass = String(req.body.current_password || "");
   const newPass = String(req.body.new_password || "");
   const confirmPass = String(req.body.confirm_password || "");
   const row = db.prepare("SELECT id, username, email, full_name, role, is_staff, password_hash FROM users WHERE id = ?").get(req.user.id);
-  if (!row || !verifyPassword(currentPass, row.password_hash)) {
+  if (!row || !(await verifyPasswordAsync(currentPass, row.password_hash))) {
     setFlash(req, "error", "Current password is incorrect.");
     return res.redirect("/manage/change-password");
   }
-  if (newPass.length < 12 || newPass !== confirmPass) {
-    setFlash(req, "error", "New Admin password must be at least 12 characters and match confirmation.");
+  const pwCheck = validatePasswordStrength(newPass, 12);
+  if (!pwCheck.ok || newPass !== confirmPass || (await isPasswordCompromised(newPass))) {
+    setFlash(req, "error", newPass !== confirmPass ? "New Admin password and confirmation must match." : (pwCheck.error || "This password has appeared in a known data breach."));
     return res.redirect("/manage/change-password");
   }
-  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPass), row.id);
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(await hashPasswordArgon2(newPass), row.id);
   revokeAllUserSessions(row.id);
   issueAuthSession(req, res, row, "password_change");
   logAudit(req, "ADMIN_PASSWORD_CHANGED", "User", row.id);

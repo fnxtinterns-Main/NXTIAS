@@ -4,16 +4,18 @@ const express = require("express");
 const { db } = require("../db");
 const {
   REFRESH_COOKIE,
-  authenticateIdentifier,
+  authenticateIdentifierAsync,
   checkLoginEligibility,
   createEmailVerifyToken,
   getUserRole,
-  hashPassword,
+  hashPasswordArgon2,
+  isPasswordCompromised,
   issueAuthSession,
   isValidEmail,
   jwtRequired,
   revokeAuthSession,
   rotateRefreshSession,
+  validatePasswordStrength,
 } = require("../auth");
 const { getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
 const { finalizePaidEnrollment, sendMailSafe, verifyRazorpayWebhookSignature } = require("../services");
@@ -29,10 +31,14 @@ router.get("/healthz", (_req, res) => {
   }
 });
 
-router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Please login after some time."), (req, res) => {
+router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Please login after some time."), async (req, res) => {
   const { username, email, password, full_name, dpdpa_consent } = req.body || {};
-  if (!username || !email || !isValidEmail(email) || !String(full_name || "").trim() || !password || String(password).length < 8 || !dpdpa_consent) {
+  if (!username || !email || !isValidEmail(email) || !String(full_name || "").trim() || !password || !dpdpa_consent) {
     return res.status(400).json({ error: "All fields, a valid email, 8+ char password, and DPDPA consent are required." });
+  }
+  const pwCheck = validatePasswordStrength(password, 8);
+  if (!pwCheck.ok || (await isPasswordCompromised(password))) {
+    return res.status(400).json({ error: pwCheck.error || "This password has appeared in a known data breach. Please choose a different password." });
   }
   if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?)").get(username)) {
     return res.status(409).json({ error: "Username already exists." });
@@ -41,16 +47,18 @@ router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Pl
     return res.status(409).json({ error: "This email is already registered." });
   }
   const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
+  const argonHash = await hashPasswordArgon2(password);
   const r = db
     .prepare(
       "INSERT INTO users (username, email, password_hash, full_name, role, email_verified, dpdpa_consent, dpdpa_consent_at) VALUES (?, ?, ?, ?, 'student', ?, 1, datetime('now'))"
     )
-    .run(username.trim(), email.trim(), hashPassword(password), (full_name || "").trim(), smtpConfigured ? 0 : 1);
+    .run(username.trim(), email.trim(), argonHash, (full_name || "").trim(), smtpConfigured ? 0 : 1);
   const user = db
     .prepare("SELECT id, username, email, full_name, role, is_staff FROM users WHERE id = ?")
     .get(r.lastInsertRowid);
   if (smtpConfigured) {
-    const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
+    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
     sendMailSafe({
       to: user.email,
       subject: "Verify your NXT IAS account email",
@@ -65,10 +73,10 @@ router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Pl
   });
 });
 
-router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please login after some time."), (req, res) => {
+router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please login after some time."), async (req, res) => {
   const { username, email, password } = req.body || {};
   const identifier = username || email || "";
-  const { user, locked } = authenticateIdentifier(identifier, password);
+  const { user, locked } = await authenticateIdentifierAsync(identifier, password);
   if (!user) return res.status(locked ? 429 : 401).json({ error: "Invalid credentials or account temporarily locked." });
   const elig = checkLoginEligibility(user);
   if (!elig.ok) return res.status(elig.status).json({ error: elig.error });
@@ -84,12 +92,12 @@ router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please l
 });
 
 // RFC 6749 OAuth 2.0 Token Endpoint (password & refresh_token grants)
-router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), (req, res) => {
+router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), async (req, res) => {
   const grantType = String(req.body?.grant_type || "").trim();
   if (grantType === "password") {
     const identifier = req.body?.username || req.body?.email || "";
     const password = req.body?.password || "";
-    const { user, locked } = authenticateIdentifier(identifier, password);
+    const { user, locked } = await authenticateIdentifierAsync(identifier, password);
     if (!user) {
       return res.status(locked ? 429 : 401).json({
         error: "invalid_grant",
