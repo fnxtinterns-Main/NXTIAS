@@ -42,7 +42,10 @@ const {
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
-const ADMIN_LOGIN_PATH = (process.env.ADMIN_LOGIN_PATH || "").trim();
+const _rawAdminLoginPath = (process.env.ADMIN_LOGIN_PATH || "").trim();
+const ADMIN_LOGIN_PATH = _rawAdminLoginPath
+  ? (_rawAdminLoginPath.startsWith("/") ? _rawAdminLoginPath : `/${_rawAdminLoginPath}`)
+  : "";
 
 if (ADMIN_LOGIN_PATH && (!/^\/[A-Za-z0-9][A-Za-z0-9_-]{0,100}$/.test(ADMIN_LOGIN_PATH) || ADMIN_LOGIN_PATH === "/login")) {
   throw new Error("ADMIN_LOGIN_PATH must be a single path segment distinct from /login.");

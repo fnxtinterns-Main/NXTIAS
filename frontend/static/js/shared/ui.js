@@ -299,4 +299,6 @@
   }
   registerWebMcpTools();
   document.addEventListener("DOMContentLoaded", registerWebMcpTools);
+  window.addEventListener("load", registerWebMcpTools);
+  window.setTimeout(registerWebMcpTools, 0);
 })();
