@@ -34,7 +34,6 @@ function initSchema() {
       erasure_requested_at TEXT,
       created_at TEXT DEFAULT (datetime('now'))
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(lower(email)) WHERE email <> '';
 
     CREATE TABLE IF NOT EXISTS faculty (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -361,6 +360,10 @@ function initSchema() {
       db.exec(`ALTER TABLE users ADD COLUMN ${colDef};`);
     } catch (_) {}
   }
+
+  try {
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(lower(email)) WHERE email <> '';");
+  } catch (_) {}
 }
 
 initSchema();

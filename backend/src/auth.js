@@ -1,8 +1,13 @@
 "use strict";
 
 const crypto = require("crypto");
-const argon2 = require("argon2");
 const bcrypt = require("bcryptjs");
+let argon2 = null;
+try {
+  argon2 = require("argon2");
+} catch (_) {
+  argon2 = null;
+}
 const jwt = require("jsonwebtoken");
 const { db } = require("./db");
 const { cacheGet, cacheSet, cacheDel, getClientIp, getDeckUrl, logAudit } = require("./security");
@@ -42,12 +47,14 @@ function hashWithScrypt(plain) {
   return `$scrypt$v1$${salt}$${derived}`;
 }
 
-const ARGON2_OPTS = {
-  type: argon2.argon2id,
-  memoryCost: 65536,
-  timeCost: 3,
-  parallelism: 1,
-};
+const ARGON2_OPTS = argon2
+  ? {
+      type: argon2.argon2id,
+      memoryCost: 65536,
+      timeCost: 3,
+      parallelism: 1,
+    }
+  : null;
 
 const COMMON_COMPROMISED_PASSWORDS = new Set([
   "password",
@@ -113,13 +120,19 @@ async function isPasswordCompromised(plain) {
 }
 
 async function hashPasswordArgon2(plain) {
-  return argon2.hash(applyPepper(plain), ARGON2_OPTS);
+  if (argon2 && ARGON2_OPTS) {
+    try {
+      return await argon2.hash(applyPepper(plain), ARGON2_OPTS);
+    } catch (_) {}
+  }
+  return hashWithScrypt(plain);
 }
 
 async function verifyPasswordAsync(plain, hashed) {
   try {
     if (!plain || !hashed) return false;
     if (hashed.startsWith("$argon2")) {
+      if (!argon2) return false;
       if (await argon2.verify(hashed, applyPepper(plain))) return true;
       if (getPasswordPepper() && (await argon2.verify(hashed, String(plain)))) return true;
       return false;
@@ -174,7 +187,7 @@ function rotatePasswordHashOnLogin(user, plain) {
   const peppered = applyPepper(plain);
   setImmediate(async () => {
     try {
-      const nextHash = await argon2.hash(peppered, ARGON2_OPTS);
+      const nextHash = argon2 && ARGON2_OPTS ? await argon2.hash(peppered, ARGON2_OPTS) : hashWithScrypt(plain);
       db.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?").run(
         nextHash,
         userId,
