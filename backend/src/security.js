@@ -169,6 +169,7 @@ const MULTIPART_CSRF_PATHS = new Set([
   "/teacher/recordings",
   "/teacher/notes",
   "/teacher/mains-review",
+  "/teacher/test-builder",
   "/manage/courses/create",
   "/manage/testimonials",
 ]);

@@ -323,6 +323,21 @@ function runClassReminderJob() {
   return sent;
 }
 
+function hasPaidBatchAccess(user) {
+  if (!user) return false;
+  const role = String(user.role || "").toLowerCase();
+  if (role === "admin" || role === "teacher") return true;
+  if (db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND status = 'Active' LIMIT 1").get(user.id)) return true;
+  if (
+    db
+      .prepare("SELECT 1 FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE e.user_id = ? AND p.status = 'Paid' LIMIT 1")
+      .get(user.id)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 module.exports = {
   istDateString,
   formatIstDateTime,
@@ -337,4 +352,5 @@ module.exports = {
   buildLiveEmbedUrl,
   getActivePromoCoupon,
   runClassReminderJob,
+  hasPaidBatchAccess,
 };

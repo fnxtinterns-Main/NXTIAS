@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+.env
+.env.*
+!.env.example
+backend/data/*.sqlite3*
+backend/tests
+tests
+src
+public
+next.config.mjs
+postcss.config.mjs
+tailwind.config.ts
+tsconfig.json
+*.pptx
+*.md

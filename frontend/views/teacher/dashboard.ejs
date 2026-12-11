@@ -1,13 +1,14 @@
-<%- include('../partials/head', { title: 'Faculty Dashboard • NXT IAS' }) %>
+<%- include('../partials/head', { title: 'Teacher Deck • NXT IAS' }) %>
 <%- include('../partials/portal_start', { roleLabel: 'Teacher Panel' }) %>
 
 <div class="d-flex justify-between align-center flex-wrap gap-1 mb-2">
   <div>
-    <h1 class="gold-title">Faculty Dashboard</h1>
+    <span class="text-xs font-bold text-highlight uppercase tracking-wider">Faculty Control Center</span>
+    <h1 class="gold-title">NXT IAS Teacher Deck</h1>
     <p class="muted-text"><%= fac ? (fac.name + ' • ' + (fac.subjects || fac.designation || '')) : (user.full_name || user.username) %></p>
   </div>
   <div class="d-flex gap-1">
-    <a href="/teacher/go-live" class="btn btn-crimson btn-sm">Go Live</a>
+    <a href="/teacher/go-live" class="btn btn-crimson btn-sm">Go Live Now →</a>
     <a href="/teacher/attendance" class="btn btn-outline-gold btn-sm">Mark Attendance</a>
   </div>
 </div>
@@ -26,6 +27,41 @@
     <div class="stat-label">Open Student Doubts</div>
   </div>
 </div>
+
+<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-2">
+  <a href="/teacher/go-live" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Go Live / End Live</h2>
+    <p class="muted-text small mt-1">Start or stop live streams for your scheduled sessions.</p>
+  </a>
+  <a href="/teacher/recordings" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Upload Recordings</h2>
+    <p class="muted-text small mt-1">Attach MP4/WebM files or video URLs to completed classes.</p>
+  </a>
+  <a href="/teacher/notes" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Upload Lecture Notes</h2>
+    <p class="muted-text small mt-1">Publish PDF handouts for enrolled batch students.</p>
+  </a>
+  <a href="/teacher/attendance" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Mark Attendance</h2>
+    <p class="muted-text small mt-1">Bulk Mark All Present or update individual student status.</p>
+  </a>
+  <a href="/teacher/mains-review" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Mains Review Queue</h2>
+    <p class="muted-text small mt-1">Evaluate GS/Essay answers and upload checked PDFs.</p>
+  </a>
+  <a href="/teacher/doubts" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Student Doubts</h2>
+    <p class="muted-text small mt-1">Answer subject questions from courses you teach.</p>
+  </a>
+  <a href="/teacher/test-builder" class="surface-card card-lift block">
+    <h2 class="section-subtitle">CBT Test Builder</h2>
+    <p class="muted-text small mt-1">Create and publish Prelims CBT mock tests.</p>
+  </a>
+  <a href="/teacher/current-affairs" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Current Affairs Desk</h2>
+    <p class="muted-text small mt-1">Publish GS-tagged editorial analyses for students.</p>
+  </a>
+</section>
 
 <div class="surface-card">
   <h2 class="section-subtitle mb-1">Upcoming & Recent Classes</h2>

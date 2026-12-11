@@ -5,7 +5,9 @@ const { db } = require("../db");
 const {
   REFRESH_COOKIE,
   authenticateIdentifier,
+  checkLoginEligibility,
   createEmailVerifyToken,
+  getUserRole,
   hashPassword,
   issueAuthSession,
   jwtRequired,
@@ -67,6 +69,12 @@ router.post("/api/auth/login", rateLimitMiddleware("api_login", 5, 60), (req, re
   const identifier = username || email || "";
   const { user, locked } = authenticateIdentifier(identifier, password);
   if (!user) return res.status(locked ? 429 : 401).json({ error: "Invalid credentials or account temporarily locked." });
+  const elig = checkLoginEligibility(user);
+  if (!elig.ok) return res.status(elig.status).json({ error: elig.error });
+  const adminLoginPath = (process.env.ADMIN_LOGIN_PATH || "").trim();
+  if (adminLoginPath && getUserRole(user) === "admin") {
+    return res.status(401).json({ error: "Invalid credentials or account temporarily locked." });
+  }
   const bundle = issueAuthSession(req, res, user, "api_login");
   return res.json({
     user: { id: user.id, username: user.username, email: user.email, role: bundle.role },
@@ -83,6 +91,17 @@ router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), (req, re
     const { user, locked } = authenticateIdentifier(identifier, password);
     if (!user) {
       return res.status(locked ? 429 : 401).json({
+        error: "invalid_grant",
+        error_description: "Invalid credentials or account temporarily locked.",
+      });
+    }
+    const elig = checkLoginEligibility(user);
+    if (!elig.ok) {
+      return res.status(elig.status).json({ error: "access_denied", error_description: elig.error });
+    }
+    const adminLoginPath = (process.env.ADMIN_LOGIN_PATH || "").trim();
+    if (adminLoginPath && getUserRole(user) === "admin") {
+      return res.status(401).json({
         error: "invalid_grant",
         error_description: "Invalid credentials or account temporarily locked.",
       });

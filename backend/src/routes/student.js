@@ -5,7 +5,7 @@ const multer = require("multer");
 const { db } = require("../db");
 const { createEmailVerifyToken, studentRequired } = require("../auth");
 const { logAudit, serveProtectedMedia, verifyMultipartCsrf } = require("../security");
-const { buildLiveEmbedUrl, generateInvoicePdfBuffer, istDateString, sendMailSafe } = require("../services");
+const { buildLiveEmbedUrl, generateInvoicePdfBuffer, hasPaidBatchAccess, istDateString, sendMailSafe } = require("../services");
 const { handleEssaySubmit } = require("./public");
 
 const router = express.Router();
@@ -192,12 +192,21 @@ router.get("/mains/:id/answer-file", studentRequired, (req, res) => {
   return serveProtectedMedia(res, sub.answer_file, true);
 });
 
+function isFreePreviewTest(testId) {
+  const topIds = db.prepare("SELECT id FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 2").all().map((r) => r.id);
+  return topIds.includes(Number(testId));
+}
+
 router.get("/tests", studentRequired, (req, res) => {
-  const tests = db.prepare("SELECT t.*, c.title AS course_title FROM tests t LEFT JOIN courses c ON c.id = t.course_id WHERE t.is_published = 1 ORDER BY t.id DESC").all();
+  const hasAccess = hasPaidBatchAccess(req.user);
+  const tests = db
+    .prepare("SELECT t.*, c.title AS course_title FROM tests t LEFT JOIN courses c ON c.id = t.course_id WHERE t.is_published = 1 ORDER BY t.id DESC")
+    .all()
+    .map((t, idx) => ({ ...t, isLocked: !hasAccess && idx >= 2 }));
   const attempts = db
     .prepare("SELECT a.*, t.title AS test_title FROM test_attempts a JOIN tests t ON t.id = a.test_id WHERE a.user_id = ? ORDER BY a.id DESC LIMIT 10")
     .all(req.user.id);
-  res.render("student/tests_list", { tests, attempts });
+  res.render("student/tests_list", { tests, attempts, hasAccess });
 });
 
 router.get("/tests/:id/take", studentRequired, (req, res) => {
@@ -206,7 +215,9 @@ router.get("/tests/:id/take", studentRequired, (req, res) => {
   const enrolled = testObj.course_id
     ? db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND status = 'Active'").get(req.user.id, testObj.course_id)
     : db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND status = 'Active'").get(req.user.id);
-  if (!enrolled) return res.status(403).send("Active course enrollment is required to take this CBT test.");
+  if (!enrolled && !isFreePreviewTest(testObj.id)) {
+    return res.status(403).send("Active course enrollment is required to take this CBT test.");
+  }
   const questions = db
     .prepare("SELECT q.* FROM test_questions tq JOIN prelims_questions q ON q.id = tq.question_id WHERE tq.test_id = ? ORDER BY tq.q_order")
     .all(testObj.id)
@@ -220,7 +231,9 @@ router.post("/tests/:id/take", studentRequired, (req, res) => {
   const enrolled = testObj.course_id
     ? db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND status = 'Active'").get(req.user.id, testObj.course_id)
     : db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND status = 'Active'").get(req.user.id);
-  if (!enrolled) return res.status(403).send("Active course enrollment is required.");
+  if (!enrolled && !isFreePreviewTest(testObj.id)) {
+    return res.status(403).send("Active course enrollment is required.");
+  }
 
   const questions = db
     .prepare("SELECT q.* FROM test_questions tq JOIN prelims_questions q ON q.id = tq.question_id WHERE tq.test_id = ? ORDER BY tq.q_order")
@@ -273,10 +286,11 @@ router.get("/tests/attempt/:id", studentRequired, (req, res) => {
     .all(attempt.id)
     .map((a) => ({ ...a, ai: JSON.parse(a.ai_analysis_json || "{}") }));
   const stats = db
-    .prepare("SELECT COUNT(*) AS total, MAX(score) AS topper, AVG(score) AS avg FROM test_attempts WHERE test_id = ?")
-    .get(attempt.test_id);
-  const higher = db.prepare("SELECT COUNT(*) AS c FROM test_attempts WHERE test_id = ? AND score > ?").get(attempt.test_id, attempt.score).c;
-  const rankDisplay = `${higher + 1} / ${stats.total || 1}`;
+    .prepare(
+      "SELECT COUNT(*) AS total, MAX(score) AS topper, AVG(score) AS avg, SUM(CASE WHEN score > ? THEN 1 ELSE 0 END) AS higher FROM test_attempts WHERE test_id = ?"
+    )
+    .get(attempt.score, attempt.test_id);
+  const rankDisplay = `${(stats.higher || 0) + 1} / ${stats.total || 1}`;
   res.render("student/test_result", {
     attempt,
     answers,

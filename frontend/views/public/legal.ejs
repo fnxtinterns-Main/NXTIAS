@@ -1,9 +1,159 @@
 <%- include('../partials/head', { pageTitle: docTitle + ' | NXT IAS' }) %>
-<div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-4">
-  <h1 class="text-3xl font-extrabold text-highlight"><%= docTitle %></h1>
-  <div class="bg-background rounded-xl border border-line p-6 text-sm text-body space-y-3 leading-relaxed">
-    <p>Futurenxt Edutech Pvt. Ltd. (NXT IAS Academy) complies with the Digital Personal Data Protection Act (DPDPA) 2023 and Indian GST invoicing regulations (SAC 999293).</p>
-    <p>For data erasure requests (Section 12) or grievance redressal, contact <strong>grievance@nxtias.in</strong> (72-hour SLA).</p>
+<div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+    <div>
+      <span class="text-xs font-bold uppercase tracking-wider text-accent">NXT IAS Academy • Legal &amp; Compliance</span>
+      <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight mt-1"><%= docTitle %></h1>
+      <p class="text-xs text-muted mt-1">Effective Date: 1 January 2026 • Futurenxt Edutech Pvt. Ltd. (Ranchi &amp; Patna)</p>
+    </div>
+    <div class="flex flex-wrap gap-2 text-xs">
+      <a href="/privacy-policy" class="px-3 py-1.5 rounded-lg border <%= docKey === 'privacy' ? 'border-accent bg-secondary-hover text-accent font-bold' : 'border-line text-body hover:border-accent' %>">Privacy Policy</a>
+      <a href="/terms" class="px-3 py-1.5 rounded-lg border <%= docKey === 'terms' ? 'border-accent bg-secondary-hover text-accent font-bold' : 'border-line text-body hover:border-accent' %>">Terms of Use</a>
+      <a href="/refund-policy" class="px-3 py-1.5 rounded-lg border <%= docKey === 'refund' ? 'border-accent bg-secondary-hover text-accent font-bold' : 'border-line text-body hover:border-accent' %>">Refund Policy</a>
+      <a href="/grievance" class="px-3 py-1.5 rounded-lg border <%= docKey === 'grievance' ? 'border-accent bg-secondary-hover text-accent font-bold' : 'border-line text-body hover:border-accent' %>">Grievance Officer</a>
+    </div>
   </div>
+
+  <% if (docKey === 'privacy') { %>
+    <div class="bg-background rounded-xl border border-line p-6 sm:p-8 text-sm text-body space-y-6 leading-relaxed">
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">1. Data Fiduciary &amp; Statutory Compliance (DPDPA 2023)</h2>
+        <p><strong>Futurenxt Edutech Pvt. Ltd.</strong> (operating <strong>NXT IAS Academy</strong> across our Ranchi and Patna classroom centres and online LMS portals) acts as the <strong>Data Fiduciary</strong> under the <strong>Digital Personal Data Protection Act, 2023 (DPDPA)</strong> and applicable provisions of the Information Technology Act, 2000. This Privacy Policy explains how we collect, process, store, and safeguard personal data of aspirants, students, faculty mentors, and website visitors.</p>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">2. Categories of Personal Data We Collect</h2>
+        <ul class="list-disc pl-5 space-y-1.5">
+          <li><strong>Identity &amp; Contact Data:</strong> Full name, username, email address, phone number, target UPSC CSE attempt year, optional subject, and preferred medium (English/Hindi).</li>
+          <li><strong>Academic &amp; Evaluation Data:</strong> Batch enrollments, live class attendance records, recorded lecture watch progress, Prelims CBT test responses &amp; Mistake Bank items, Mains answer-copy PDFs, and faculty evaluation feedback.</li>
+          <li><strong>Billing &amp; GST Compliance Data:</strong> Course fee breakdown, coupon/referral attribution, transaction reference IDs, and GST tax invoice records (SAC 999293 — Educational Services). We do not store raw debit/credit card numbers or UPI PINs on NXT IAS servers.</li>
+          <li><strong>Security &amp; Session Metadata:</strong> Role-bound Session Keys, IP address, user-agent strings, and security audit logs required to prevent unauthorized account sharing and brute-force attacks.</li>
+        </ul>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">3. Lawful Basis, Purpose Limitation &amp; Explicit Consent (Section 6)</h2>
+        <p>We process personal data strictly for specified, lawful educational purposes—delivering live/recorded classes, evaluating Prelims and Mains answers, issuing GST invoices, sending 30-minute class reminders, and resolving academic doubts. Under <strong>Section 6 of the DPDPA 2023</strong>, your consent at registration and enrollment is free, specific, informed, unconditional, and unambiguous. If you sign in via <strong>Google OAuth 2.0</strong>, we access only your verified email address, basic profile name, and OAuth identifier.</p>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">4. Aspirant Age &amp; Verifiable Consent (Section 9)</h2>
+        <p>Our UPSC Civil Services courses are intended for individuals aged 18 years or older. Where an applicant is under 18 years of age, enrollment and data processing require verifiable consent from a parent or lawful guardian in accordance with Section 9 of the DPDPA 2023. We do not conduct behavioral tracking or targeted advertising directed at minors.</p>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">5. Data Security, Storage &amp; Zero Commercial Sale</h2>
+        <ul class="list-disc pl-5 space-y-1.5">
+          <li>Passwords are strictly one-way hashed using <strong>bcrypt</strong> and are never stored in plaintext or exposed in logs, UI, or API responses.</li>
+          <li>Access across Student Deck, Teacher Deck, and Admin Deck is enforced via strict server-side Role-Based Access Control (RBAC), HttpOnly cookies, CSRF tokens, and revocable Session Keys.</li>
+          <li><strong>No Data Sale:</strong> NXT IAS never sells, rents, or trades student phone numbers, emails, or academic records to third-party marketers or lead aggregators.</li>
+        </ul>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">6. Your Rights Under DPDPA 2023 (Sections 11–14)</h2>
+        <ul class="list-disc pl-5 space-y-1.5">
+          <li><strong>Right to Access &amp; Correction (Section 11):</strong> View and update your profile details anytime from the Student Profile page.</li>
+          <li><strong>Right to Erasure &amp; Withdrawal of Consent (Section 12):</strong> Submit a formal data erasure request directly from <strong>Student Deck → Profile → Confirm Erasure Request</strong> or write to <strong>grievance@nxtias.in</strong>. Non-statutory personal data is erased within our <strong>72-hour SLA</strong>, subject to mandatory statutory retention (such as GST tax invoice records under Indian tax law).</li>
+          <li><strong>Right to Grievance Redressal (Section 13) &amp; Nomination (Section 14):</strong> Contact our Grievance Officer for any privacy concern or nomination request.</li>
+        </ul>
+      </section>
+
+      <section class="space-y-1 border-t border-line pt-4 text-xs text-muted">
+        <p><strong class="text-highlight">Grievance Officer:</strong> Futurenxt Edutech Pvt. Ltd. • Email: <strong>grievance@nxtias.in</strong> • Phone: <%= company.phone %></p>
+        <p>Centres: 505A, 5th Floor, Mahabir Tower, Main Road, Ranchi | 3rd Floor, Krishna Building, S P Verma Road, Patna</p>
+      </section>
+    </div>
+
+  <% } else if (docKey === 'terms') { %>
+    <div class="bg-background rounded-xl border border-line p-6 sm:p-8 text-sm text-body space-y-6 leading-relaxed">
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">1. Acceptance of Terms &amp; Scope</h2>
+        <p>By accessing the <strong>NXT IAS Academy</strong> website, mobile/web LMS portals, live classes, test series, or offline classroom programmes operated by <strong>Futurenxt Edutech Pvt. Ltd.</strong>, you agree to be bound by these Terms of Use, our Privacy Policy, and our Cancellation &amp; Refund Policy.</p>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">2. Single-User Account &amp; Anti-Piracy Rules</h2>
+        <ul class="list-disc pl-5 space-y-1.5">
+          <li>Each student enrollment grants a <strong>personal, non-transferable, single-user license</strong> for the duration of the enrolled batch.</li>
+          <li>Sharing login credentials, concurrent multi-device streaming, screen-recording, downloading protected streams for redistribution, or uploading proprietary class notes/PDFs to third-party channels (Telegram, YouTube, etc.) is strictly prohibited and may result in immediate account termination without refund and legal action under Indian copyright law.</li>
+        </ul>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">3. Intellectual Property Rights</h2>
+        <p>All video lectures, Current Affairs editorials, Prelims CBT question banks, AI Pilot explanations, Mains evaluation rubrics, and printed/PDF handouts are the exclusive intellectual property of <strong>Futurenxt Edutech Pvt. Ltd.</strong> Students may use downloaded class notes strictly for personal UPSC CSE preparation.</p>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">4. Batches, Schedules &amp; Academic Conduct</h2>
+        <ul class="list-disc pl-5 space-y-1.5">
+          <li>NXT IAS reserves the right to reschedule classes, update faculty assignments, or adjust batch timings with prior notice on the Student Deck and via email/notification.</li>
+          <li>Classroom and online doubt-resolution sessions require respectful academic conduct toward faculty mentors and fellow aspirants.</li>
+          <li>AI-assisted Mains feedback is a structured supplementary aid and works alongside human mentor evaluation; it does not guarantee UPSC selection outcomes.</li>
+        </ul>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">5. Fees, Applicable GST &amp; Governing Law</h2>
+        <p>All published course fees are subject to <strong>+ 18% GST</strong> (SAC 999293 — Educational Services) unless explicitly stated otherwise. Official GST tax invoices are generated for all verified paid enrollments. These Terms are governed by the laws of India, with exclusive jurisdiction vested in the competent courts at <strong>Ranchi / Patna</strong>.</p>
+      </section>
+    </div>
+
+  <% } else if (docKey === 'refund') { %>
+    <div class="bg-background rounded-xl border border-line p-6 sm:p-8 text-sm text-body space-y-6 leading-relaxed">
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">1. Transparent Cancellation &amp; Refund Policy</h2>
+        <p>At <strong>NXT IAS Academy (Futurenxt Edutech Pvt. Ltd.)</strong>, we maintain a clear, student-first refund and batch-transfer policy across our Online, Hybrid, and Offline (Ranchi &amp; Patna) UPSC CSE programmes.</p>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">2. Pre-Commencement &amp; Cooling-Off Refunds</h2>
+        <ul class="list-disc pl-5 space-y-1.5">
+          <li><strong>Before Batch Start Date:</strong> Full refund of course fee (minus non-refundable payment gateway processing charges, if any) is eligible if requested in writing at least 48 hours before the scheduled batch start date.</li>
+          <li><strong>Within 7 Days of Enrollment (Online / Hybrid):</strong> If less than <strong>15%</strong> of batch classes/recordings have been accessed and no printed study material kit has been dispatched, a pro-rata or administrative-deduction refund may be approved by the Admissions Desk.</li>
+        </ul>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">3. Non-Refundable Cases</h2>
+        <ul class="list-disc pl-5 space-y-1.5">
+          <li>Standalone Prelims Test Series, Crash Courses, or Scholarship/Discounted promotional batches once test papers or digital PDFs have been accessed.</li>
+          <li>Requests raised after 14 days from batch commencement or after substantial consumption of live/recorded lectures and Mains copy evaluations.</li>
+          <li>Accounts terminated due to violation of Terms of Use (credential sharing or content piracy).</li>
+        </ul>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">4. Batch / Mode Transfer &amp; Duplicate Payments</h2>
+        <ul class="list-disc pl-5 space-y-1.5">
+          <li><strong>Batch or Mode Shift:</strong> Enrolled students may request a one-time transfer between Online and Offline/Hybrid modes (Ranchi or Patna centres) by paying any applicable fee difference.</li>
+          <li><strong>Duplicate / Failed Transactions:</strong> If an amount is debited twice or deducted for a failed order, the excess amount is refunded automatically to the original payment source within <strong>5–7 business days</strong>.</li>
+        </ul>
+      </section>
+
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">5. How to Request a Refund &amp; Settlement Timeline</h2>
+        <p>Email your registered name, invoice number (e.g., <code>NXTIAS-XXXX</code>), and reason to <strong>grievance@nxtias.in</strong> or call <strong><%= company.phone %></strong>. Approved refunds are processed via the Admin Deck within <strong>7–10 working days</strong> to the original bank account/UPI/card, and linked GST invoices are adjusted accordingly.</p>
+      </section>
+    </div>
+
+  <% } else { %>
+    <div class="bg-background rounded-xl border border-line p-6 sm:p-8 text-sm text-body space-y-5 leading-relaxed">
+      <section class="space-y-2">
+        <h2 class="text-lg font-bold text-highlight">Grievance Redressal Officer (DPDPA 2023 &amp; IT Rules)</h2>
+        <p>In compliance with Section 13 of the <strong>Digital Personal Data Protection Act, 2023</strong> and the Information Technology (Intermediary Guidelines) Rules, <strong>Futurenxt Edutech Pvt. Ltd. (NXT IAS Academy)</strong> has designated a dedicated Grievance Redressal Officer for privacy, billing, refund, and academic concerns.</p>
+      </section>
+      <div class="rounded-xl bg-surface-hover border border-line p-5 space-y-2 text-xs sm:text-sm">
+        <div><strong class="text-highlight">Organization:</strong> Futurenxt Edutech Pvt. Ltd. (NXT IAS Academy)</div>
+        <div><strong class="text-highlight">Grievance Email:</strong> grievance@nxtias.in</div>
+        <div><strong class="text-highlight">Helpline:</strong> <%= company.phone %></div>
+        <div><strong class="text-highlight">Ranchi Centre:</strong> 505A, 5th Floor, Mahabir Tower, Main Road, Ranchi</div>
+        <div><strong class="text-highlight">Patna Centre:</strong> 3rd Floor, Krishna Building, S P Verma Road, Patna</div>
+        <div><strong class="text-highlight">Response SLA:</strong> Acknowledgement within 24 hours • Resolution within 72 hours</div>
+      </div>
+      <p class="text-xs text-muted">Registered students can also submit a <strong>DPDPA Section 12 Data Erasure</strong> request directly inside <strong>Student Deck → Profile</strong>.</p>
+    </div>
+  <% } %>
 </div>
 <%- include('../partials/footer') %>

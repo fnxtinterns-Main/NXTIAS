@@ -7,6 +7,7 @@ const { db } = require("../db");
 const {
   ALLOWED_IMAGE_EXT,
   ALLOWED_DOC_EXT,
+  cacheDel,
   getClientIp,
   getDeckUrl,
   isRateLimited,
@@ -18,11 +19,13 @@ const {
 } = require("../security");
 const {
   authenticateIdentifier,
+  checkLoginEligibility,
   createEmailVerifyToken,
   getUserRole,
   hashPassword,
   issueAuthSession,
   loginRequired,
+  revokeAllUserSessions,
   revokeAuthSession,
   verifyEmailToken,
 } = require("../auth");
@@ -31,6 +34,7 @@ const {
   computeCheckoutTotals,
   evaluateWithGemini,
   finalizePaidEnrollment,
+  hasPaidBatchAccess,
   istDateString,
   sendMailSafe,
   verifyRazorpaySignature,
@@ -239,15 +243,21 @@ router.post("/courses/:slug/enroll/verify", loginRequired, (req, res) => {
 });
 
 router.get("/classes", (req, res) => {
-  const sessions = db
-    .prepare(
-      "SELECT s.*, b.name AS batch_name, c.title AS course_title, f.name AS faculty_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id JOIN courses c ON c.id = b.course_id LEFT JOIN faculty f ON f.id = s.faculty_id ORDER BY s.session_date DESC LIMIT 30"
-    )
-    .all();
-  res.render("public/classes", { sessions });
+  const hasAccess = hasPaidBatchAccess(req.user);
+  const totalSessions = db.prepare("SELECT COUNT(*) AS cnt FROM class_sessions").get().cnt;
+  const sessions = hasAccess
+    ? db
+        .prepare(
+          "SELECT s.*, b.name AS batch_name, c.title AS course_title, f.name AS faculty_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id JOIN courses c ON c.id = b.course_id LEFT JOIN faculty f ON f.id = s.faculty_id ORDER BY s.session_date DESC LIMIT 30"
+        )
+        .all()
+    : [];
+  res.render("public/classes", { sessions, hasAccess, totalSessions });
 });
 
 router.get("/current-affairs", (req, res) => {
+  const hasAccess = hasPaidBatchAccess(req.user);
+  const FREE_PREVIEW_COUNT = 2;
   const category = (req.query.category || "").trim();
   const q = (req.query.q || "").trim();
   const onlyBookmarked = req.query.bookmarked === "1";
@@ -266,8 +276,18 @@ router.get("/current-affairs", (req, res) => {
   if (onlyBookmarked && req.user) {
     articles = articles.filter((a) => bookmarkedIds.has(a.id));
   }
+  articles = articles.map((a, idx) => {
+    const isLocked = !hasAccess && idx >= FREE_PREVIEW_COUNT;
+    if (!isLocked) return { ...a, isLocked: false };
+    return {
+      ...a,
+      isLocked: true,
+      summary: a.summary ? `${String(a.summary).slice(0, 90)}...` : "",
+      content: "",
+    };
+  });
   const categories = db.prepare("SELECT DISTINCT category FROM current_affairs_articles WHERE is_published = 1 ORDER BY category").all().map((r) => r.category);
-  res.render("public/current_affairs", { articles, categories, category, q, onlyBookmarked, bookmarkedIds });
+  res.render("public/current_affairs", { articles, categories, category, q, onlyBookmarked, bookmarkedIds, hasAccess, freeLimit: FREE_PREVIEW_COUNT });
 });
 
 router.post("/current-affairs/:id/bookmark", loginRequired, (req, res) => {
@@ -281,17 +301,28 @@ router.post("/current-affairs/:id/bookmark", loginRequired, (req, res) => {
 router.get("/resources", (req, res) => res.render("public/resources"));
 
 router.get("/ai-pilot", (req, res) => {
+  const hasAccess = hasPaidBatchAccess(req.user);
+  const FREE_PREVIEW_COUNT = 2;
   const subject = (req.query.subject || "").trim();
   let sql = "SELECT * FROM prelims_questions WHERE is_public = 1";
   const params = [];
   if (subject && subject !== "All") { sql += " AND subject LIKE ?"; params.push(`%${subject}%`); }
-  sql += " ORDER BY id LIMIT 30";
+  sql += " ORDER BY id DESC LIMIT 30";
   const questions = db
     .prepare(sql)
     .all(...params)
-    .map((q) => ({ ...q, options: JSON.parse(q.options_json || "[]"), ai: JSON.parse(q.ai_analysis_json || "{}") }));
-  const publishedTests = db.prepare("SELECT * FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 4").all();
-  res.render("public/ai_pilot", { questions, selectedSubject: subject, publishedTests });
+    .map((q, idx) => {
+      const isLocked = !hasAccess && idx >= FREE_PREVIEW_COUNT;
+      if (isLocked) {
+        return { ...q, options: [], correct_answer: "", ai: {}, isLocked: true };
+      }
+      return { ...q, options: JSON.parse(q.options_json || "[]"), ai: JSON.parse(q.ai_analysis_json || "{}"), isLocked: false };
+    });
+  const publishedTests = db
+    .prepare("SELECT * FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 4")
+    .all()
+    .map((t, idx) => ({ ...t, isLocked: !hasAccess && idx >= FREE_PREVIEW_COUNT }));
+  res.render("public/ai_pilot", { questions, selectedSubject: subject, publishedTests, hasAccess, freeLimit: FREE_PREVIEW_COUNT });
 });
 
 async function handleEssaySubmit(req, res, redirectTarget) {
@@ -480,42 +511,48 @@ function handleLogin(req, res, adminLoginOnly = false) {
         text: `Dear ${user.full_name || user.username},\n\nVerify your email address by opening:\n${verifyUrl}\n`,
       });
     }
+    if (reqRole !== "student") {
+      setFlash(
+        req,
+        "info",
+        `Account created! Your ${reqRole === "faculty" ? "Teacher" : "Admin"} role request is pending Admin approval. You can sign in once approved.`
+      );
+      return res.redirect("/login");
+    }
     authMethod = "register";
     setFlash(
       req,
       "info",
-      reqRole === "student"
-        ? smtpConfigured
-          ? "Account created! Check your email for the verification link."
-          : "Account created! Welcome to NXT IAS."
-        : `Account created! Your ${reqRole} request is pending Admin approval.`
+      smtpConfigured ? "Account created! Check your email for the verification link." : "Account created! Welcome to NXT IAS."
     );
   } else {
     const ip = getClientIp(req);
     const identifier = (req.body.username || "").trim();
     const password = (req.body.password || "").trim();
-    if (isRateLimited(`rl:login_ip:${ip}`, 5, 60) || isRateLimited(`rl:login_u:${identifier.toLowerCase()}`, 5, 60)) {
-      return res.status(429).send("Too many login attempts. Please wait a minute.");
-    }
-    const authRes = authenticateIdentifier(identifier, password);
-    if (!authRes.user) {
-      setFlash(req, "error", "Invalid credentials or account temporarily locked.");
-      return res.status(authRes.locked ? 429 : 200).render("public/login", {
+    const renderLoginErr = (status, msg) => {
+      setFlash(req, "error", msg);
+      return res.status(status).render("public/login", {
         nextUrl: req.body.next || "",
         oauthGoogleEnabled,
         adminLoginOnly,
         loginAction: adminLoginOnly ? ADMIN_LOGIN_PATH : "/login",
       });
+    };
+    if (isRateLimited(`rl:login_ip:${ip}`, 25, 60) || isRateLimited(`rl:login_u:${identifier.toLowerCase()}`, 8, 60)) {
+      return renderLoginErr(429, "Too many login attempts. Please wait a minute and try again.");
+    }
+    const authRes = authenticateIdentifier(identifier, password);
+    if (!authRes.user) {
+      return renderLoginErr(authRes.locked ? 429 : 200, "Invalid credentials or account temporarily locked.");
+    }
+    const elig = checkLoginEligibility(authRes.user);
+    if (!elig.ok) {
+      return renderLoginErr(elig.status, elig.error);
     }
     if (ADMIN_LOGIN_PATH && !adminLoginOnly && getUserRole(authRes.user) === "admin") {
-      setFlash(req, "error", "Invalid credentials or account temporarily locked.");
-      return res.status(200).render("public/login", {
-        nextUrl: req.body.next || "",
-        oauthGoogleEnabled,
-        adminLoginOnly: false,
-        loginAction: "/login",
-      });
+      return renderLoginErr(200, "Invalid credentials or account temporarily locked.");
     }
+    cacheDel(`rl:login_u:${identifier.toLowerCase()}`);
     user = authRes.user;
   }
 
@@ -564,7 +601,8 @@ router.get("/auth/oauth/google", (req, res) => {
     access_type: "offline",
     prompt: "select_account",
   });
-  return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+  const targetUrl = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+  return req.session.save(() => res.redirect(targetUrl));
 });
 
 router.get("/auth/oauth/google/callback", async (req, res) => {
@@ -629,12 +667,17 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
         setFlash(req, "error", "This account is deactivated.");
         return res.redirect("/login");
       }
+      const elig = checkLoginEligibility(user);
+      if (!elig.ok) {
+        setFlash(req, "error", elig.error);
+        return res.status(403).redirect("/login");
+      }
       db.prepare("UPDATE users SET oauth_provider = 'google', oauth_sub = ?, email_verified = 1 WHERE id = ?").run(
         String(profile.sub),
         user.id
       );
       user = db
-        .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?")
+        .prepare("SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE id = ?")
         .get(user.id);
     } else {
       const baseUname = String(profile.email).split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").slice(0, 20) || "aspirant";
@@ -655,6 +698,90 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
     setFlash(req, "error", "Google OAuth 2.0 authentication failed. Please try again.");
     return res.redirect("/login");
   }
+});
+
+router.get("/forgot-password", (_req, res) => {
+  res.render("public/forgot_password");
+});
+
+router.post("/forgot-password", (req, res) => {
+  const ip = getClientIp(req);
+  if (isRateLimited(`rl:forgot:${ip}`, 5, 60)) {
+    setFlash(req, "error", "Too many reset requests. Please wait a minute.");
+    return res.redirect("/forgot-password");
+  }
+  const email = (req.body.email || "").trim().toLowerCase();
+  if (email) {
+    const user = db.prepare("SELECT id, username, email, full_name FROM users WHERE lower(email) = ? AND is_active = 1").get(email);
+    if (user) {
+      const rawToken = crypto.randomBytes(32).toString("hex");
+      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      db.prepare("UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0").run(user.id);
+      db.prepare("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '+15 minutes'), 0)").run(
+        user.id,
+        tokenHash
+      );
+      const resetUrl = `${req.protocol}://${req.get("host")}/reset-password?token=${encodeURIComponent(rawToken)}`;
+      sendMailSafe({
+        to: user.email,
+        subject: "NXT IAS Password Reset (15-Minute Expiry)",
+        text: `Dear ${user.full_name || user.username},\n\nUse this one-time link within 15 minutes to set a new password:\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
+      });
+      logAudit(req, "PASSWORD_RESET_REQUESTED", "User", user.id);
+    }
+  }
+  setFlash(req, "info", "If an account with that email exists, a one-time password reset link has been sent (valid 15 mins).");
+  return res.redirect("/forgot-password");
+});
+
+router.get("/reset-password", (req, res) => {
+  const rawToken = String(req.query.token || "").trim();
+  const tokenHash = rawToken ? crypto.createHash("sha256").update(rawToken).digest("hex") : "";
+  const rec = tokenHash
+    ? db
+        .prepare(
+          "SELECT pr.id, u.role, u.is_staff FROM password_resets pr JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = ? AND pr.used = 0 AND datetime(pr.expires_at) > datetime('now') AND u.is_active = 1"
+        )
+        .get(tokenHash)
+    : null;
+  const minLen = rec && (rec.is_staff || rec.role === "admin") ? 12 : 8;
+  res.render("public/reset_password", { token: rawToken, validToken: Boolean(rec), minLen });
+});
+
+router.post("/reset-password", (req, res) => {
+  const rawToken = String(req.body.token || "").trim();
+  const password = String(req.body.password || "");
+  const confirm = String(req.body.confirm_password || "");
+  const tokenHash = rawToken ? crypto.createHash("sha256").update(rawToken).digest("hex") : "";
+  const rec = tokenHash
+    ? db
+        .prepare(
+          "SELECT pr.id, pr.user_id, u.role, u.is_staff FROM password_resets pr JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = ? AND pr.used = 0 AND datetime(pr.expires_at) > datetime('now') AND u.is_active = 1"
+        )
+        .get(tokenHash)
+    : null;
+  if (!rec) {
+    setFlash(req, "error", "Invalid or expired password reset link.");
+    return res.redirect("/forgot-password");
+  }
+  const minLen = rec.is_staff || rec.role === "admin" ? 12 : 8;
+  if (password.length < minLen || password !== confirm) {
+    setFlash(req, "error", `Passwords must match and be at least ${minLen} characters.`);
+    return res.redirect(`/reset-password?token=${encodeURIComponent(rawToken)}`);
+  }
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(password), rec.user_id);
+    db.prepare("UPDATE password_resets SET used = 1 WHERE id = ?").run(rec.id);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  revokeAllUserSessions(rec.user_id);
+  logAudit(req, "PASSWORD_RESET_COMPLETED", "User", rec.user_id);
+  setFlash(req, "success", "Password updated! Please sign in with your new password.");
+  return res.redirect("/login");
 });
 
 router.post("/logout", (req, res) => {

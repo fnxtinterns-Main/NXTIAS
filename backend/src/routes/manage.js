@@ -4,7 +4,7 @@ const crypto = require("crypto");
 const express = require("express");
 const multer = require("multer");
 const { db } = require("../db");
-const { adminRequired, revokeAllUserSessions } = require("../auth");
+const { adminRequired, hashPassword, issueAuthSession, revokeAllUserSessions, verifyPassword } = require("../auth");
 const { ALLOWED_IMAGE_EXT, cacheDel, logAudit, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
 const { istDateString } = require("../services");
 
@@ -28,6 +28,9 @@ router.get("/dashboard", adminRequired, (req, res) => {
   const couponStats = db
     .prepare("SELECT coupon_code, COUNT(*) AS admissions, SUM(amount) AS revenue FROM payments WHERE status = 'Paid' AND coupon_code != '' GROUP BY coupon_code ORDER BY revenue DESC LIMIT 8")
     .all();
+  const pendingRoleRequests = db
+    .prepare("SELECT id, username, email, full_name, requested_role, created_at FROM users WHERE approval_status = 'Pending' ORDER BY id DESC")
+    .all();
   res.render("manage/dashboard", {
     totalRevenue,
     totalEnrollments,
@@ -38,6 +41,7 @@ router.get("/dashboard", adminRequired, (req, res) => {
     chartValuesJson: JSON.stringify(stageStats.map((s) => s.cnt)),
     referralStats,
     couponStats,
+    pendingRoleRequests,
   });
 });
 
@@ -270,7 +274,9 @@ router.post("/articles/publish", adminRequired, (req, res) => {
 
 router.get("/roles/update", adminRequired, (req, res) => {
   const usersList = db
-    .prepare("SELECT id, username, email, role, requested_role, approval_status FROM users ORDER BY id")
+    .prepare(
+      "SELECT id, username, email, role, requested_role, approval_status FROM users ORDER BY CASE WHEN approval_status = 'Pending' THEN 0 ELSE 1 END, id DESC"
+    )
     .all();
   res.render("manage/roles", { usersList });
 });
@@ -392,6 +398,31 @@ router.post("/testimonials", adminRequired, upload.single("photo"), verifyMultip
     setFlash(req, "success", `Testimonial for '${name}' saved!`);
   }
   return res.redirect("/manage/testimonials");
+});
+
+router.get("/change-password", adminRequired, (_req, res) => {
+  res.render("manage/change_password");
+});
+
+router.post("/change-password", adminRequired, (req, res) => {
+  const currentPass = String(req.body.current_password || "");
+  const newPass = String(req.body.new_password || "");
+  const confirmPass = String(req.body.confirm_password || "");
+  const row = db.prepare("SELECT id, username, email, full_name, role, is_staff, password_hash FROM users WHERE id = ?").get(req.user.id);
+  if (!row || !verifyPassword(currentPass, row.password_hash)) {
+    setFlash(req, "error", "Current password is incorrect.");
+    return res.redirect("/manage/change-password");
+  }
+  if (newPass.length < 12 || newPass !== confirmPass) {
+    setFlash(req, "error", "New Admin password must be at least 12 characters and match confirmation.");
+    return res.redirect("/manage/change-password");
+  }
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPass), row.id);
+  revokeAllUserSessions(row.id);
+  issueAuthSession(req, res, row, "password_change");
+  logAudit(req, "ADMIN_PASSWORD_CHANGED", "User", row.id);
+  setFlash(req, "success", "Admin password updated and all other sessions revoked.");
+  return res.redirect("/manage/dashboard");
 });
 
 router.get("/audit-logs", adminRequired, (req, res) => {

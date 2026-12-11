@@ -1,15 +1,29 @@
 <%- include('../partials/head', { pageTitle: 'Class Schedule | NXT IAS' }) %>
 <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
   <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">Live &amp; Hybrid Class Schedule</h1>
-  <div class="bg-background rounded-xl border border-line overflow-x-auto">
-    <table class="w-full text-left text-xs border-collapse responsive-table">
-      <thead><tr class="bg-secondary text-on-secondary"><th class="p-3">Date</th><th class="p-3">Course / Batch</th><th class="p-3">Topic</th><th class="p-3">Faculty</th><th class="p-3">Timing</th></tr></thead>
-      <tbody>
-        <% for (const s of sessions) { %>
-          <tr class="border-b border-line"><td class="p-3"><%= s.session_date %></td><td class="p-3"><%= s.course_title %> (<%= s.batch_name %>)</td><td class="p-3 font-bold text-highlight"><%= s.title %></td><td class="p-3"><%= s.faculty_name || 'Faculty' %></td><td class="p-3"><%= s.start_time %> – <%= s.end_time %></td></tr>
-        <% } %>
-      </tbody>
-    </table>
-  </div>
+  <% if (!hasAccess) { %>
+    <div class="bg-background rounded-2xl border border-line p-8 text-center space-y-4">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary text-on-primary text-xs font-bold">🔒 Classes Locked</div>
+      <h2 class="text-xl font-extrabold text-highlight">Enroll in Any Batch to Unlock Live &amp; Recorded Classes</h2>
+      <p class="text-sm text-muted max-w-xl mx-auto">
+        <%= totalSessions %> live &amp; hybrid class sessions are available for enrolled students. Complete payment for any batch to unlock full class schedules, live links, notes, and recordings.
+      </p>
+      <div class="flex flex-wrap justify-center gap-3 pt-2">
+        <a href="/courses" class="btn btn-primary text-sm">Explore Batches &amp; Enroll →</a>
+        <% if (!user) { %><a href="/login" class="btn btn-outline text-sm">Student Login</a><% } %>
+      </div>
+    </div>
+  <% } else { %>
+    <div class="bg-background rounded-xl border border-line overflow-x-auto">
+      <table class="w-full text-left text-xs border-collapse responsive-table">
+        <thead><tr class="bg-secondary text-on-secondary"><th class="p-3">Date</th><th class="p-3">Course / Batch</th><th class="p-3">Topic</th><th class="p-3">Faculty</th><th class="p-3">Timing</th></tr></thead>
+        <tbody>
+          <% for (const s of sessions) { %>
+            <tr class="border-b border-line"><td class="p-3"><%= s.session_date %></td><td class="p-3"><%= s.course_title %> (<%= s.batch_name %>)</td><td class="p-3 font-bold text-highlight"><%= s.title %></td><td class="p-3"><%= s.faculty_name || 'Faculty' %></td><td class="p-3"><%= s.start_time %> – <%= s.end_time %></td></tr>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
 </div>
 <%- include('../partials/footer') %>

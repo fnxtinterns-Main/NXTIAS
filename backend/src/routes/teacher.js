@@ -299,14 +299,174 @@ router.post("/doubts", teacherRequired, (req, res) => {
   return res.redirect("/teacher/doubts");
 });
 
+const SAMPLE_PIPE_TABLE_FORMAT = `| Question | Which Article of the Indian Constitution deals with the Amendment procedure? | |
+| Type | multiple_choice | |
+| Option | Article 352 | incorrect |
+| Option | Article 368 | correct |
+| Option | Article 356 | incorrect |
+| Option | Article 360 | incorrect |
+| Solution | Article 368 in Part XX deals with the powers of Parliament to amend the Constitution. | |
+| Marks | 2 | |
+
+| Question | With reference to the Monetary Policy Committee (MPC), who chairs the committee ex-officio? | |
+| Type | multiple_choice | |
+| Option | Union Finance Minister | incorrect |
+| Option | Governor of the Reserve Bank of India | correct |
+| Option | Chief Economic Adviser | incorrect |
+| Option | NITI Aayog Vice-Chairman | incorrect |
+| Solution | Under Section 45ZB of the RBI Act, 1934, the RBI Governor is the ex-officio Chairperson of the MPC. | |
+| Marks | 2 | |
+`;
+
+function parsePipeTableQuestions(rawText) {
+  const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+  const questions = [];
+  let cur = null;
+
+  const flush = () => {
+    if (cur && cur.question && cur.options.length >= 2) {
+      if (!cur.correctAnswer) cur.correctAnswer = "A";
+      questions.push(cur);
+    }
+    cur = null;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line.startsWith("|")) continue;
+    const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+    if (cells.length < 2) continue;
+    const key = cells[0].toLowerCase();
+    const val = cells[1] || "";
+    const flag = (cells[2] || "").toLowerCase();
+
+    if (key === "question") {
+      flush();
+      cur = { question: val, options: [], correctAnswer: "", explanation: "" };
+    } else if (!cur) {
+      continue;
+    } else if (key === "option" && val && cur.options.length < 4) {
+      const letters = ["A", "B", "C", "D"];
+      const letter = letters[cur.options.length];
+      cur.options.push({ key: letter, text: val });
+      if (flag === "correct" || flag === "true" || flag === "1") {
+        cur.correctAnswer = letter;
+      }
+    } else if (key === "solution" || key === "explanation") {
+      cur.explanation = val;
+    }
+  }
+  flush();
+  return questions;
+}
+
 router.get("/test-builder", teacherRequired, (req, res) => {
   const courses = db.prepare("SELECT id, title FROM courses ORDER BY id").all();
-  const tests = db.prepare("SELECT * FROM tests ORDER BY id DESC LIMIT 15").all();
-  res.render("teacher/test_builder", { courses, tests });
+  const tests = db
+    .prepare(
+      "SELECT t.*, (SELECT COUNT(*) FROM test_questions tq WHERE tq.test_id = t.id) AS question_count FROM tests t ORDER BY t.id DESC LIMIT 20"
+    )
+    .all();
+  res.render("teacher/test_builder", { courses, tests, sampleFormat: SAMPLE_PIPE_TABLE_FORMAT });
 });
 
-router.post("/test-builder", teacherRequired, (req, res) => {
-  const title = (req.body.title || "").trim();
+router.get("/test-builder/sample-format", teacherRequired, (_req, res) => {
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Content-Disposition", 'attachment; filename="nxtias_cbt_sample_format.txt"');
+  return res.send(SAMPLE_PIPE_TABLE_FORMAT);
+});
+
+router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verifyMultipartCsrf, (req, res) => {
+  const action = (req.body.action || "create_test").trim();
+
+  if (action === "add_question") {
+    const testId = /^\d+$/.test(req.body.test_id || "") ? Number(req.body.test_id) : null;
+    const testRow = testId ? db.prepare("SELECT * FROM tests WHERE id = ?").get(testId) : null;
+    const questionText = (req.body.question || "").trim();
+    const optA = (req.body.option_a || "").trim();
+    const optB = (req.body.option_b || "").trim();
+    const optC = (req.body.option_c || "").trim();
+    const optD = (req.body.option_d || "").trim();
+    const correct = ["A", "B", "C", "D"].includes((req.body.correct_answer || "").trim().toUpperCase())
+      ? req.body.correct_answer.trim().toUpperCase()
+      : "A";
+    const explanation = (req.body.explanation || "").trim();
+    const isPublic = req.body.is_public === "on" ? 1 : 0;
+    const subject = (req.body.q_subject || testRow?.subject || "General Studies").trim();
+
+    if (!questionText || !optA || !optB) {
+      setFlash(req, "error", "Question text and at least Options A & B are required.");
+      return res.redirect("/teacher/test-builder");
+    }
+    const opts = [
+      { key: "A", text: optA },
+      { key: "B", text: optB },
+      ...(optC ? [{ key: "C", text: optC }] : []),
+      ...(optD ? [{ key: "D", text: optD }] : []),
+    ];
+    const aiJson = JSON.stringify(explanation ? { coreConcept: explanation, explanation } : {});
+    const qRes = db
+      .prepare("INSERT INTO prelims_questions (subject, question, options_json, correct_answer, ai_analysis_json, is_public) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(subject, questionText, JSON.stringify(opts), correct, aiJson, isPublic);
+    if (testRow) {
+      const nextOrder = db.prepare("SELECT COALESCE(MAX(q_order), 0) + 1 AS n FROM test_questions WHERE test_id = ?").get(testRow.id).n;
+      db.prepare("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, ?)").run(testRow.id, qRes.lastInsertRowid, nextOrder);
+    }
+    setFlash(req, "success", `Question added${testRow ? ` to '${testRow.title}'` : ""}${isPublic ? " (published to Prelims Practice)" : ""}.`);
+    return res.redirect("/teacher/test-builder");
+  }
+
+  if (action === "bulk_upload") {
+    let rawText = (req.body.bulk_text || "").trim();
+    if (req.file) {
+      const ext = require("path").extname(req.file.originalname || "").toLowerCase();
+      if (![".txt", ".md"].includes(ext)) {
+        setFlash(req, "error", "Unsupported bulk file type. Please upload .txt or .md (Pipe Table Format) or paste below.");
+        return res.redirect("/teacher/test-builder");
+      }
+      rawText = req.file.buffer.toString("utf8");
+    }
+    const parsed = parsePipeTableQuestions(rawText);
+    if (!parsed.length) {
+      setFlash(req, "error", "No valid Pipe Table questions found. Check the Sample Format below.");
+      return res.redirect("/teacher/test-builder");
+    }
+    const subject = (req.body.q_subject || "General Studies").trim();
+    const isPublic = req.body.is_public === "on" ? 1 : 0;
+    let targetTestId = /^\d+$/.test(req.body.test_id || "") ? Number(req.body.test_id) : null;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!targetTestId && (req.body.new_test_title || "").trim()) {
+        const duration = Math.max(5, Number(req.body.duration_minutes || 30) || 30);
+        const courseId = /^\d+$/.test(req.body.course_id || "") ? Number(req.body.course_id) : null;
+        const tRes = db
+          .prepare("INSERT INTO tests (course_id, title, subject, duration_minutes, is_published) VALUES (?, ?, ?, ?, 1)")
+          .run(courseId, req.body.new_test_title.trim(), subject, duration);
+        targetTestId = tRes.lastInsertRowid;
+      }
+      let nextOrder = targetTestId
+        ? db.prepare("SELECT COALESCE(MAX(q_order), 0) + 1 AS n FROM test_questions WHERE test_id = ?").get(targetTestId).n
+        : 1;
+      const insQ = db.prepare(
+        "INSERT INTO prelims_questions (subject, question, options_json, correct_answer, ai_analysis_json, is_public) VALUES (?, ?, ?, ?, ?, ?)"
+      );
+      const insTq = db.prepare("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, ?)");
+      for (const q of parsed) {
+        const aiJson = JSON.stringify(q.explanation ? { coreConcept: q.explanation, explanation: q.explanation } : {});
+        const qr = insQ.run(subject, q.question, JSON.stringify(q.options), q.correctAnswer, aiJson, isPublic);
+        if (targetTestId) insTq.run(targetTestId, qr.lastInsertRowid, nextOrder++);
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    setFlash(req, "success", `Uploaded ${parsed.length} question(s) successfully!`);
+    return res.redirect("/teacher/test-builder");
+  }
+
+  const title = (req.body.title || req.body.test_title || "").trim();
   const subject = (req.body.subject || "General Studies").trim();
   const courseId = /^\d+$/.test(req.body.course_id || "") ? Number(req.body.course_id) : null;
   const duration = Math.max(5, Number(req.body.duration_minutes || 30) || 30);

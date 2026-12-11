@@ -26,6 +26,7 @@ process.env.ADMIN_ID = 'admin';
 process.env.ADMIN_EMAIL = 'admin@nxtias.in';
 process.env.ADMIN_INITIAL_PASSWORD = ADMIN_TEST_PASSWORD;
 process.env.ADMIN_LOGIN_PATH = ADMIN_LOGIN_TEST_PATH;
+process.env.PASSWORD_PEPPER = 'test_pepper_secret_key_2026';
 
 const app = require('../server');
 const { db } = require('../src/db');
@@ -156,7 +157,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
   it('creates the first Admin from env configuration, hashes the password, and rejects demo bypasses', async () => {
     const adminRow = db.prepare("SELECT password_hash FROM users WHERE username = 'admin'").get();
     assert.ok(adminRow);
-    assert.match(adminRow.password_hash, /^\$2[aby]\$10\$/);
+    assert.match(adminRow.password_hash, /^(\$2[aby]\$10\$|\$scrypt\$v1\$)/);
     assert.equal(verifyPassword(ADMIN_TEST_PASSWORD, adminRow.password_hash), true);
     assert.equal(process.env.ADMIN_INITIAL_PASSWORD, undefined);
 
@@ -214,6 +215,9 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
 
     const { text: homeText } = await new Client().getText('/');
     assert.ok(homeText.includes('+ 18% GST') || homeText.includes('18% GST'));
+    assert.ok(homeText.includes('CBT Attempts Recorded'));
+    assert.ok(homeText.includes('Active UPSC Programs'));
+    assert.ok(homeText.includes('DPDPA 2023'));
     assert.ok(!/Book Free/i.test(homeText), 'Should not say Book Free');
     assert.ok(!/Free Resources/i.test(homeText), 'Should not say Free Resources');
 
@@ -549,7 +553,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const regJson = await regRes.json();
     assert.ok(regJson.access_token && regJson.refresh_token);
     const registeredHash = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(regJson.user.id).password_hash;
-    assert.ok(registeredHash.startsWith('$2'));
+    assert.match(registeredHash, /^(\$2[aby]\$10\$|\$scrypt\$v1\$)/);
     assert.ok(!JSON.stringify(regJson).includes(registeredHash));
     assert.ok(!JSON.stringify(regJson).includes(REGISTRATION_TEST_PASSWORD));
 
@@ -578,12 +582,16 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: 'admin', password: ADMIN_TEST_PASSWORD }),
     });
-    assert.equal(adminLoginRes.status, 200);
-    const adminLoginText = await adminLoginRes.text();
-    const adminHash = db.prepare("SELECT password_hash FROM users WHERE username = 'admin'").get().password_hash;
-    assert.ok(!adminLoginText.includes(adminHash));
-    assert.ok(!adminLoginText.includes(ADMIN_TEST_PASSWORD));
-    const adminTokens = JSON.parse(adminLoginText);
+    assert.equal(adminLoginRes.status, 401);
+
+    const { issueAuthSession } = require('../src/auth');
+    const adminRow = db.prepare("SELECT id, username, role FROM users WHERE username = 'admin'").get();
+    const adminTokens = issueAuthSession(
+      { headers: { 'user-agent': 'test' }, socket: { remoteAddress: '127.0.0.1' } },
+      { cookie: () => {} },
+      adminRow,
+      'password'
+    );
     const statsOk = await api.request('/api/auth/admin-stats', {
       headers: { Authorization: `Bearer ${adminTokens.access_token}` },
     });
@@ -781,5 +789,416 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       });
       assert.equal(afterRevokeRefresh.status, 401);
     }
+  });
+
+  it('prevents pending Teacher registration from entering Student Deck and routes exclusively to Teacher Deck after Admin approval', async () => {
+    const tReg = new Client();
+    const regCsrf = await tReg.getCsrfToken('/login');
+    const uname = 'new_teacher_' + Date.now();
+    const regRes = await tReg.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: regCsrf,
+        action: 'register',
+        full_name: 'Prof. Ananya Roy',
+        username: uname,
+        email: `${uname}@nxtias.in`,
+        password: 'TeacherPass!2026',
+        requested_role: 'faculty',
+        dpdpa_consent: 'on',
+      }).toString(),
+    });
+    assert.equal(regRes.status, 302);
+    assert.equal(regRes.headers.get('location'), '/login');
+    assert.equal(tReg.cookies.get('nxtias_session_key'), undefined);
+
+    // Signing in before Admin approval must return 403 and NOT open Student Deck
+    const pendingLoginCsrf = await tReg.getCsrfToken('/login');
+    const pendingRes = await tReg.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: pendingLoginCsrf,
+        action: 'login',
+        username: uname,
+        password: 'TeacherPass!2026',
+      }).toString(),
+    });
+    assert.equal(pendingRes.status, 403);
+    assert.equal(tReg.cookies.get('nxtias_session_key'), undefined);
+
+    // Admin approves the teacher role request
+    cacheDel('rl:login_u:admin');
+    const admin = new Client();
+    const aLoginRes = await admin.login('admin', ADMIN_TEST_PASSWORD, ADMIN_LOGIN_TEST_PATH);
+    assert.equal(aLoginRes.status, 302);
+    const aCsrf = await admin.getCsrfToken('/manage/roles/update');
+    const uRow = db.prepare('SELECT id FROM users WHERE username = ?').get(uname);
+    const appRes = await admin.request('/manage/roles/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: aCsrf,
+        user_id: String(uRow.id),
+        action: 'approve_request',
+      }).toString(),
+    });
+    assert.equal(appRes.status, 302);
+
+    // Approved teacher logs in -> routed exclusively to Teacher Deck (/teacher/dashboard), 403 on Student & Admin Decks
+    cacheDel('rl:login_ip:127.0.0.1');
+    const tLoginCsrf = await tReg.getCsrfToken('/login');
+    const tLoginRes = await tReg.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: tLoginCsrf,
+        action: 'login',
+        username: uname,
+        password: 'TeacherPass!2026',
+      }).toString(),
+    });
+    assert.equal(tLoginRes.status, 302);
+    assert.equal(tLoginRes.headers.get('location'), '/teacher/dashboard');
+    assert.equal((await tReg.request('/teacher/dashboard')).status, 200);
+    assert.equal((await tReg.request('/student/dashboard')).status, 403);
+    assert.equal((await tReg.request('/manage/dashboard')).status, 403);
+
+    // Approved teacher downloads Pipe Table sample format and bulk-uploads MCQs into a new CBT test
+    const { res: sampleRes, text: sampleTxt } = await tReg.getText('/teacher/test-builder/sample-format');
+    assert.equal(sampleRes.status, 200);
+    assert.ok(sampleTxt.includes('| Question |'));
+
+    const tbCsrf = await tReg.getCsrfToken('/teacher/test-builder');
+    const bulkFd = new FormData();
+    bulkFd.append('csrfmiddlewaretoken', tbCsrf);
+    bulkFd.append('action', 'bulk_upload');
+    bulkFd.append('new_test_title', 'Bulk Pipe Table Mock 01');
+    bulkFd.append('q_subject', 'Polity');
+    bulkFd.append('is_public', 'on');
+    bulkFd.append('bulk_file', new Blob([sampleTxt], { type: 'text/plain' }), 'sample.txt');
+
+    const bulkRes = await tReg.request('/teacher/test-builder', { method: 'POST', body: bulkFd });
+    assert.equal(bulkRes.status, 302);
+    const createdTest = db.prepare("SELECT id FROM tests WHERE title = 'Bulk Pipe Table Mock 01'").get();
+    assert.ok(createdTest);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM test_questions WHERE test_id = ?').get(createdTest.id).c, 2);
+  });
+
+  it('rotates password hash format on every login and supports Forgot/Reset Password & Admin Change Password', async () => {
+    const cryptoNode = require('node:crypto');
+    // 1. Dynamic hash rotation on login
+    cacheDel('rl:login_u:aarav_ias');
+    const beforeHash = db.prepare("SELECT password_hash FROM users WHERE username = 'aarav_ias'").get().password_hash;
+    const waitForHashChange = async (prevHash) => {
+      for (let i = 0; i < 80; i++) {
+        const h = db.prepare("SELECT password_hash FROM users WHERE username = 'aarav_ias'").get().password_hash;
+        if (h !== prevHash) return h;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return db.prepare("SELECT password_hash FROM users WHERE username = 'aarav_ias'").get().password_hash;
+    };
+    const sClient = new Client();
+    const l1 = await sClient.login('aarav_ias', STUDENT_TEST_PASSWORD);
+    assert.equal(l1.status, 302);
+    const afterLogin1 = await waitForHashChange(beforeHash);
+    assert.notEqual(afterLogin1, beforeHash);
+    assert.ok(!afterLogin1.includes(STUDENT_TEST_PASSWORD));
+    const sClient2 = new Client();
+    const l2 = await sClient2.login('aarav_ias', STUDENT_TEST_PASSWORD);
+    assert.equal(l2.status, 302);
+    const afterLogin2 = await waitForHashChange(afterLogin1);
+    assert.notEqual(afterLogin2, afterLogin1);
+
+    // 2. Forgot Password & One-Time Reset Password flow
+    const fpClient = new Client();
+    const fpCsrf = await fpClient.getCsrfToken('/forgot-password');
+    const fpRes = await fpClient.request('/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: fpCsrf, email: 'aarav@nxtias.in' }).toString(),
+    });
+    assert.equal(fpRes.status, 302);
+
+    // Inject known one-time reset token hash to simulate clicking email link
+    const rawResetTok = 'reset_tok_' + Date.now();
+    const tokHash = cryptoNode.createHash('sha256').update(rawResetTok).digest('hex');
+    const stuRow = db.prepare("SELECT id FROM users WHERE username = 'aarav_ias'").get();
+    db.prepare("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '+15 minutes'), 0)").run(
+      stuRow.id,
+      tokHash
+    );
+
+    const rpCsrf = await fpClient.getCsrfToken(`/reset-password?token=${rawResetTok}`);
+    const rpRes = await fpClient.request('/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: rpCsrf,
+        token: rawResetTok,
+        password: 'NewStudentPass!2026',
+        confirm_password: 'NewStudentPass!2026',
+      }).toString(),
+    });
+    assert.equal(rpRes.status, 302);
+    // Prior student session was revoked immediately on reset
+    assert.equal((await sClient.request('/student/dashboard')).status, 302);
+
+    // Login succeeds with new password
+    const newLogin = await fpClient.login('aarav_ias', 'NewStudentPass!2026');
+    assert.equal(newLogin.status, 302);
+    assert.equal(newLogin.headers.get('location'), '/student/dashboard');
+
+    // 3. Admin Change Password revokes other Admin sessions & keeps current Admin active
+    cacheDel('rl:login_u:admin');
+    const adm1 = new Client();
+    await adm1.login('admin', ADMIN_TEST_PASSWORD, ADMIN_LOGIN_TEST_PATH);
+    const adm2 = new Client();
+    await adm2.login('admin', ADMIN_TEST_PASSWORD, ADMIN_LOGIN_TEST_PATH);
+    assert.equal((await adm1.request('/manage/change-password')).status, 200);
+
+    const cpCsrf = await adm1.getCsrfToken('/manage/change-password');
+    const cpRes = await adm1.request('/manage/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: cpCsrf,
+        current_password: ADMIN_TEST_PASSWORD,
+        new_password: 'NewAdminStrong!2026',
+        confirm_password: 'NewAdminStrong!2026',
+      }).toString(),
+    });
+    assert.equal(cpRes.status, 302);
+    assert.equal(cpRes.headers.get('location'), '/manage/dashboard');
+    assert.equal((await adm1.request('/manage/dashboard')).status, 200);
+    // Other Admin session (adm2) was revoked
+    assert.equal((await adm2.request('/manage/dashboard')).status, 302);
+
+    // 4. Wrong current_password on /manage/change-password does not change Admin password
+    const wrongCpCsrf = await adm1.getCsrfToken('/manage/change-password');
+    const wrongCpRes = await adm1.request('/manage/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: wrongCpCsrf,
+        current_password: 'WrongPassword!123',
+        new_password: 'ShouldNotChange!2026',
+        confirm_password: 'ShouldNotChange!2026',
+      }).toString(),
+    });
+    assert.equal(wrongCpRes.status, 302);
+    const adminAfterWrongCp = db.prepare("SELECT password_hash FROM users WHERE username = 'admin'").get().password_hash;
+    assert.ok(verifyPassword('NewAdminStrong!2026', adminAfterWrongCp));
+    assert.ok(!verifyPassword('ShouldNotChange!2026', adminAfterWrongCp));
+
+    // 5. Expired password_resets token and mismatched confirm_password are rejected
+    const expTok = 'expired_tok_' + Date.now();
+    const expHash = cryptoNode.createHash('sha256').update(expTok).digest('hex');
+    db.prepare("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '-5 minutes'), 0)").run(
+      stuRow.id,
+      expHash
+    );
+    const expPage = await fpClient.request(`/reset-password?token=${expTok}`);
+    assert.equal(expPage.status, 200);
+    assert.match(await expPage.text(), /expired|invalid/i);
+
+    const mismatchTok = 'mismatch_tok_' + Date.now();
+    const mismatchHash = cryptoNode.createHash('sha256').update(mismatchTok).digest('hex');
+    db.prepare("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '+15 minutes'), 0)").run(
+      stuRow.id,
+      mismatchHash
+    );
+    const mmCsrf = await fpClient.getCsrfToken(`/reset-password?token=${mismatchTok}`);
+    const mmRes = await fpClient.request('/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: mmCsrf,
+        token: mismatchTok,
+        password: 'ValidNewPass!2026',
+        confirm_password: 'DifferentPass!2026',
+      }).toString(),
+    });
+    assert.equal(mmRes.status, 302);
+    const stuAfterMm = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(stuRow.id).password_hash;
+    assert.equal(verifyPassword('ValidNewPass!2026', stuAfterMm), false);
+  });
+
+  it('enforces checkLoginEligibility on API/OAuth, saves explanation to /ai-pilot, and ranks CBT attempts', async () => {
+    const { checkLoginEligibility, hashPassword } = require('../src/auth');
+
+    // 1. Pending teacher blocked on /api/auth/login, /oauth/token, and checkLoginEligibility
+    const pendName = 'pend_api_t_' + Date.now();
+    db.prepare(
+      `INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, is_active)
+       VALUES (?, ?, ?, 'Pending Api Teacher', 'student', 'teacher', 'Pending', 1)`
+    ).run(pendName, `${pendName}@nxtias.in`, hashPassword('PendTeacher!2026'));
+
+    const pendRow = db.prepare('SELECT id, role, requested_role, approval_status, is_active FROM users WHERE username = ?').get(pendName);
+    assert.ok(checkLoginEligibility(pendRow).error);
+
+    const apiPend = await new Client().request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: pendName, password: 'PendTeacher!2026' }),
+    });
+    assert.equal(apiPend.status, 403);
+
+    const oauthPend = await new Client().request('/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'password',
+        username: pendName,
+        password: 'PendTeacher!2026',
+      }).toString(),
+    });
+    assert.equal(oauthPend.status, 403);
+
+    // 2. Admin blocked on /api/auth/login and /oauth/token when ADMIN_LOGIN_PATH is set
+    cacheDel('rl:login_u:admin');
+    const apiAdm = await new Client().request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'NewAdminStrong!2026' }),
+    });
+    assert.equal(apiAdm.status, 401);
+
+    const oauthAdm = await new Client().request('/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'password',
+        username: 'admin',
+        password: 'NewAdminStrong!2026',
+      }).toString(),
+    });
+    assert.equal(oauthAdm.status, 401);
+
+    // 3. Teacher add_question explanation appears on /ai-pilot
+    const tClient = new Client();
+    await tClient.login('faculty_ramanathan', FACULTY_TEST_PASSWORD);
+    const tCsrf = await tClient.getCsrfToken('/teacher/test-builder');
+    const explText = 'Unique AI Pilot Explanation 9942';
+    const addQRes = await tClient.request('/teacher/test-builder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: tCsrf,
+        action: 'add_question',
+        test_id: '1',
+        q_subject: 'Polity',
+        question: 'Sample AI Pilot Question 9942?',
+        option_a: 'Opt A',
+        option_b: 'Opt B',
+        option_c: 'Opt C',
+        option_d: 'Opt D',
+        correct_answer: 'A',
+        explanation: explText,
+        is_public: 'on',
+      }).toString(),
+    });
+    assert.equal(addQRes.status, 302);
+    const aiPilotPage = await new Client().request('/ai-pilot');
+    assert.equal(aiPilotPage.status, 200);
+    assert.ok((await aiPilotPage.text()).includes(explText));
+
+    // 4. Multi-student CBT attempt ranking (Rank 1 / 2 and Rank 2 / 2)
+    const rankTestId = db
+      .prepare("INSERT INTO tests (title, subject, duration_minutes, is_published) VALUES ('Rank Test 2026', 'GS', 30, 1)")
+      .run().lastInsertRowid;
+    const stu1 = db.prepare("SELECT id FROM users WHERE username = 'aarav_ias'").get();
+    const stu2Name = 'rank_stu_' + Date.now();
+    const stu2Id = db
+      .prepare("INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Rank Student 2', 'student', 'Approved', 1)")
+      .run(stu2Name, `${stu2Name}@nxtias.in`, hashPassword('RankStu!2026')).lastInsertRowid;
+
+    const att1Id = db
+      .prepare("INSERT INTO test_attempts (test_id, user_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, 92, 46, 0, 4, datetime('now'))")
+      .run(rankTestId, stu1.id).lastInsertRowid;
+    const att2Id = db
+      .prepare("INSERT INTO test_attempts (test_id, user_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, 70, 35, 0, 15, datetime('now'))")
+      .run(rankTestId, stu2Id).lastInsertRowid;
+
+    const stu1Client = new Client();
+    await stu1Client.login('aarav_ias', 'NewStudentPass!2026');
+    const r1Res = await stu1Client.request(`/student/tests/attempt/${att1Id}`);
+    assert.equal(r1Res.status, 200);
+    assert.ok((await r1Res.text()).includes('1 / 2'));
+
+    const stu2Client = new Client();
+    await stu2Client.login(stu2Name, 'RankStu!2026');
+    const r2Res = await stu2Client.request(`/student/tests/attempt/${att2Id}`);
+    assert.equal(r2Res.status, 200);
+    assert.ok((await r2Res.text()).includes('2 / 2'));
+  });
+
+  it('locks /classes until batch payment and unlocks only first 2 items on /current-affairs, /ai-pilot, and /student/tests', async () => {
+    const { hashPassword } = require('../src/auth');
+    // Ensure >= 3 published Current Affairs articles, >= 3 public Prelims questions, and >= 3 published CBT tests
+    for (let i = 1; i <= 3; i++) {
+      db.prepare(
+        `INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published)
+         VALUES (?, ?, 'Polity', ?, ?, '2026-12-10', 1)`
+      ).run(`Lock CA Title ${i}`, `lock-ca-${i}-${Date.now()}`, `Summary CA ${i}`, `Secret Full Content CA ${i}`);
+      db.prepare(
+        `INSERT INTO prelims_questions (subject, topic, question, options_json, correct_answer, ai_analysis_json, is_public)
+         VALUES ('Polity', 'LockTopic', ?, '[{"key":"A","text":"Opt A"},{"key":"B","text":"Opt B"}]', 'A', '{"explanation":"LockExpl"}', 1)`
+      ).run(`Lock MCQ Question ${i}?`);
+      db.prepare(
+        `INSERT INTO tests (title, subject, duration_minutes, is_published)
+         VALUES (?, 'GS', 30, 1)`
+      ).run(`Lock CBT Test ${i}`);
+    }
+
+    // 1. Unpaid student (stu2 from above has no active enrollment)
+    const unpaidName = 'unpaid_stu_' + Date.now();
+    const unpaidId = db
+      .prepare("INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Unpaid Student', 'student', 'Approved', 1)")
+      .run(unpaidName, `${unpaidName}@nxtias.in`, hashPassword('UnpaidStu!2026')).lastInsertRowid;
+
+    const unpaidClient = new Client();
+    await unpaidClient.login(unpaidName, 'UnpaidStu!2026');
+
+    const clsUnpaid = await unpaidClient.getText('/classes');
+    assert.equal(clsUnpaid.res.status, 200);
+    assert.ok(clsUnpaid.text.includes('Classes Locked'));
+
+    const caUnpaid = await unpaidClient.getText('/current-affairs');
+    assert.equal(caUnpaid.res.status, 200);
+    assert.ok(caUnpaid.text.includes('Lock CA Title 3'));
+    assert.ok(caUnpaid.text.includes('Secret Full Content CA 3')); // top 2 newest unlocked
+    assert.ok(caUnpaid.text.includes('🔒 Locked'));
+    assert.ok(!caUnpaid.text.includes('Secret Full Content CA 1')); // 3rd item redacted & locked
+
+    const aiUnpaid = await unpaidClient.getText('/ai-pilot');
+    assert.equal(aiUnpaid.res.status, 200);
+    assert.ok(aiUnpaid.text.includes('Lock MCQ Question 3?'));
+    assert.ok(aiUnpaid.text.includes('🔒 Locked'));
+
+    const testsOrdered = db.prepare('SELECT id FROM tests WHERE is_published = 1 ORDER BY id DESC').all();
+    assert.ok(testsOrdered.length >= 3);
+    assert.equal((await unpaidClient.request(`/student/tests/${testsOrdered[0].id}/take`)).status, 200);
+    assert.equal((await unpaidClient.request(`/student/tests/${testsOrdered[2].id}/take`)).status, 403);
+
+    // 2. After paying/enrolling in a batch, everything unlocks
+    const batchRow = db.prepare('SELECT id, course_id FROM batches LIMIT 1').get();
+    db.prepare("INSERT INTO enrollments (user_id, course_id, batch_id, status) VALUES (?, ?, ?, 'Active')").run(
+      unpaidId,
+      batchRow.course_id,
+      batchRow.id
+    );
+
+    const clsPaid = await unpaidClient.getText('/classes');
+    assert.equal(clsPaid.res.status, 200);
+    assert.ok(!clsPaid.text.includes('Classes Locked'));
+
+    const caPaid = await unpaidClient.getText('/current-affairs');
+    assert.ok(!caPaid.text.includes('🔒 Locked'));
+    assert.ok(caPaid.text.includes('Secret Full Content CA 1'));
+
+    const aiPaid = await unpaidClient.getText('/ai-pilot');
+    assert.ok(!aiPaid.text.includes('🔒 Locked'));
   });
 });

@@ -14,6 +14,12 @@
       <% } %>
     </form>
   </div>
+  <% if (!hasAccess && articles.length > 2) { %>
+    <div class="bg-surface-hover rounded-xl border border-line p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
+      <div><strong class="text-highlight">Preview Mode:</strong> First 2 Current Affairs articles are open. Enroll in any batch to unlock all articles.</div>
+      <a href="/courses" class="btn btn-primary text-xs shrink-0">Enroll to Unlock All →</a>
+    </div>
+  <% } %>
   <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
     <% for (const art of articles) { %>
       <article class="bg-background rounded-xl border border-line p-6 space-y-2">
@@ -21,7 +27,9 @@
           <span class="px-2.5 py-0.5 rounded-full bg-surface-hover text-highlight font-bold"><%= art.category %></span>
           <div class="flex items-center gap-2">
             <span class="text-muted"><%= art.published_date %></span>
-            <% if (user) { %>
+            <% if (art.isLocked) { %>
+              <span class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-bold">🔒 Locked</span>
+            <% } else if (user) { %>
               <form method="post" action="/current-affairs/<%= art.id %>/bookmark">
                 <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
                 <button type="submit" class="px-2.5 py-1 rounded border text-[11px] font-bold <%= bookmarkedIds.has(art.id) ? 'bg-accent text-canvas border-accent' : 'bg-background text-highlight border-line' %>">
@@ -32,8 +40,16 @@
           </div>
         </div>
         <h2 class="text-lg font-extrabold text-highlight"><%= art.title %></h2>
-        <p class="text-xs text-body"><%= art.summary %></p>
-        <p class="text-xs text-muted pt-1"><%= art.content %></p>
+        <% if (art.isLocked) { %>
+          <p class="text-xs text-muted"><%= art.summary %></p>
+          <div class="bg-surface-hover rounded-lg border border-line p-4 mt-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <span class="text-xs text-body">🔒 Enroll in any batch to read the full Current Affairs analysis.</span>
+            <a href="/courses" class="btn btn-primary text-xs shrink-0">Unlock Batch →</a>
+          </div>
+        <% } else { %>
+          <p class="text-xs text-body"><%= art.summary %></p>
+          <p class="text-xs text-muted pt-1"><%= art.content %></p>
+        <% } %>
       </article>
     <% } %>
   </div>

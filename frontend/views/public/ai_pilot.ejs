@@ -11,18 +11,35 @@
       <button type="submit" class="btn btn-secondary text-xs">Filter</button>
     </form>
   </div>
+  <% if (!hasAccess && questions.length > 2) { %>
+    <div class="bg-surface-hover rounded-xl border border-line p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
+      <div><strong class="text-highlight">Preview Mode:</strong> First 2 Prelims &amp; CBT questions are open. Enroll in any batch to unlock all MCQs &amp; CBT tests.</div>
+      <a href="/courses" class="btn btn-primary text-xs shrink-0">Enroll to Unlock All →</a>
+    </div>
+  <% } %>
   <div class="space-y-4">
     <% for (const q of questions) { %>
       <div class="bg-background rounded-xl border border-line p-5 space-y-2 text-xs">
-        <div class="font-bold text-highlight"><%= q.subject %> • <%= q.topic %></div>
-        <p class="text-sm font-semibold text-body"><%= q.question %></p>
-        <ul class="space-y-1 text-body">
-          <% for (const opt of q.options) { %><li><strong><%= opt.key %>.</strong> <%= opt.text %></li><% } %>
-        </ul>
-        <details class="bg-surface-hover p-3 rounded-lg border border-line">
-          <summary class="cursor-pointer font-bold text-highlight">Show Answer &amp; AI Breakdown</summary>
-          <p class="mt-2"><strong>Correct:</strong> <%= q.correct_answer %> — <%= q.ai.coreConcept || '' %></p>
-        </details>
+        <div class="flex items-center justify-between gap-2">
+          <div class="font-bold text-highlight"><%= q.subject %> • <%= q.topic %></div>
+          <% if (q.isLocked) { %><span class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-bold">🔒 Locked</span><% } %>
+        </div>
+        <% if (q.isLocked) { %>
+          <p class="text-sm font-semibold text-muted"><%= q.question %></p>
+          <div class="bg-surface-hover rounded-lg border border-line p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <span class="text-body">🔒 Enroll in any batch to view options, answer key, and AI Breakdown.</span>
+            <a href="/courses" class="btn btn-primary text-xs shrink-0">Unlock Batch →</a>
+          </div>
+        <% } else { %>
+          <p class="text-sm font-semibold text-body"><%= q.question %></p>
+          <ul class="space-y-1 text-body">
+            <% for (const opt of q.options) { %><li><strong><%= opt.key %>.</strong> <%= opt.text %></li><% } %>
+          </ul>
+          <details class="bg-surface-hover p-3 rounded-lg border border-line">
+            <summary class="cursor-pointer font-bold text-highlight">Show Answer &amp; AI Breakdown</summary>
+            <p class="mt-2"><strong>Correct:</strong> <%= q.correct_answer %> — <%= q.ai.explanation || q.ai.coreConcept || '' %></p>
+          </details>
+        <% } %>
       </div>
     <% } %>
   </div>

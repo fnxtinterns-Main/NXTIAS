@@ -14,6 +14,9 @@
         <input id="login-p" type="password" name="password" required class="w-full px-3 py-2.5 rounded-lg border border-line" />
       </div>
       <button type="submit" class="btn btn-primary w-full">Sign In</button>
+      <div class="text-right">
+        <a href="/forgot-password" class="text-[11px] text-accent hover:underline font-semibold">Forgot Password?</a>
+      </div>
     </form>
 
     <% if (typeof adminLoginOnly === 'undefined' || !adminLoginOnly) { %>

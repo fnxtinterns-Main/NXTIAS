@@ -30,6 +30,10 @@ app.set("views", path.join(__dirname, "..", "frontend", "views"));
 
 app.use(
   helmet({
+    hsts: {
+      maxAge: 31536000,
+      includeSubDomains: true,
+    },
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],

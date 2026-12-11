@@ -3,11 +3,13 @@
 
 <div class="d-flex justify-between align-center flex-wrap gap-1 mb-2">
   <div>
-    <h1 class="gold-title">Admin Executive Deck</h1>
-    <p class="muted-text">Admissions, revenue, referral attribution, and academic operations.</p>
+    <span class="text-xs font-bold text-highlight uppercase tracking-wider">Institute Management</span>
+    <h1 class="gold-title">NXT IAS Admin Deck</h1>
+    <p class="muted-text">Admissions, revenue, referral attribution, role approvals, and academic operations.</p>
   </div>
   <div class="d-flex gap-1 flex-wrap">
     <a href="/manage/courses/create" class="btn btn-crimson btn-sm">+ Manage Courses</a>
+    <a href="/manage/roles/update" class="btn btn-outline-gold btn-sm">Approve Teacher/Admin Roles</a>
     <a href="/manage/demo-bookings" class="btn btn-outline-gold btn-sm">Counselling Leads</a>
   </div>
 </div>
@@ -29,7 +31,47 @@
     <div class="stat-num"><%= totalCourses %> / <%= totalBatches %></div>
     <div class="stat-label">Courses / Batches</div>
   </div>
+  <div class="stat-card">
+    <div class="stat-num"><%= pendingRoleRequests.length %></div>
+    <div class="stat-label">Pending Approvals</div>
+  </div>
 </div>
+
+<% if (pendingRoleRequests.length > 0) { %>
+  <div class="surface-card mb-2" style="border-color: var(--color-crimson);">
+    <div class="d-flex justify-between align-center flex-wrap gap-1 mb-1">
+      <div>
+        <h2 class="section-subtitle">Pending Teacher / Admin Approvals (<%= pendingRoleRequests.length %>)</h2>
+        <p class="muted-text small">Approve or reject newly registered faculty/admin accounts below.</p>
+      </div>
+      <a href="/manage/roles/update" class="btn btn-outline-gold btn-sm">Open Roles &amp; Access →</a>
+    </div>
+    <div class="stack-list">
+      <% pendingRoleRequests.forEach(u => { %>
+        <div class="list-row">
+          <div>
+            <strong><%= u.full_name || u.username %></strong> (@<%= u.username %>)
+            <div class="muted-text small"><%= u.email || 'No email' %> • Requested: <span class="badge badge-crimson"><%= u.requested_role %></span></div>
+          </div>
+          <div class="d-flex gap-1">
+            <form method="POST" action="/manage/roles/update">
+              <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+              <input type="hidden" name="user_id" value="<%= u.id %>" />
+              <input type="hidden" name="action" value="approve_request" />
+              <button type="submit" class="btn btn-crimson btn-sm">Approve</button>
+            </form>
+            <form method="POST" action="/manage/roles/update">
+              <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+              <input type="hidden" name="user_id" value="<%= u.id %>" />
+              <input type="hidden" name="action" value="reject_request" />
+              <button type="submit" class="btn btn-outline-gold btn-sm">Reject</button>
+            </form>
+          </div>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+<% } %>
 
 <div class="grid-2 mb-2">
   <div class="surface-card">
@@ -71,6 +113,53 @@
     </div>
   </div>
 </div>
+
+<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+  <a href="/manage/courses/create" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Manage Courses</h2>
+    <p class="muted-text small mt-1">Create, edit, delete courses and upload 20 MB posters.</p>
+  </a>
+  <a href="/manage/batches/create" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Manage Batches</h2>
+    <p class="muted-text small mt-1">Create and edit batch schedules, modes, and capacities.</p>
+  </a>
+  <a href="/manage/sessions/create" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Schedule Sessions</h2>
+    <p class="muted-text small mt-1">Assign faculty and schedule upcoming batch classes.</p>
+  </a>
+  <a href="/manage/roles/update" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Roles &amp; Approvals</h2>
+    <p class="muted-text small mt-1">Approve pending Teacher/Admin requests and revoke sessions.</p>
+  </a>
+  <a href="/manage/demo-bookings" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Counselling Leads</h2>
+    <p class="muted-text small mt-1">1-Click WhatsApp follow-up and lead status pipeline.</p>
+  </a>
+  <a href="/manage/coupons/create" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Promo Coupons</h2>
+    <p class="muted-text small mt-1">Create scholarship and discount promo codes.</p>
+  </a>
+  <a href="/manage/testimonials" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Testimonials</h2>
+    <p class="muted-text small mt-1">Publish consent-confirmed student reviews and photos.</p>
+  </a>
+  <a href="/manage/articles/publish" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Current Affairs CMS</h2>
+    <p class="muted-text small mt-1">Publish daily GS-tagged editorial articles.</p>
+  </a>
+  <a href="/manage/refunds/process" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Refunds</h2>
+    <p class="muted-text small mt-1">Issue verified payment refunds and adjust enrollments.</p>
+  </a>
+  <a href="/manage/audit-logs" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Security Audit Logs</h2>
+    <p class="muted-text small mt-1">Inspect login, RBAC, and admin audit events.</p>
+  </a>
+  <a href="/manage/change-password" class="surface-card card-lift block">
+    <h2 class="section-subtitle">Change Admin Password</h2>
+    <p class="muted-text small mt-1">Update Admin password and revoke all other sessions.</p>
+  </a>
+</section>
 
 <%- include('../partials/portal_end') %>
 <%- include('../partials/footer') %>

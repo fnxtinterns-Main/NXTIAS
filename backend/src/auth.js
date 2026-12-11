@@ -25,8 +25,26 @@ function getJwtSecret() {
   return _EPHEMERAL_DEV_JWT;
 }
 
-function hashPassword(plain) {
-  return bcrypt.hashSync(plain, 10);
+function getPasswordPepper() {
+  return (process.env.PASSWORD_PEPPER || "").trim();
+}
+
+function applyPepper(plain) {
+  const pepper = getPasswordPepper();
+  if (!pepper) return String(plain || "");
+  return crypto.createHmac("sha256", pepper).update(String(plain || "")).digest("hex");
+}
+
+function hashWithScrypt(plain) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(applyPepper(plain), salt, 64).toString("hex");
+  return `$scrypt$v1$${salt}$${derived}`;
+}
+
+function hashPassword(plain, preferFormat = null) {
+  const fmt = preferFormat || (crypto.randomInt(0, 2) === 0 ? "scrypt" : "bcrypt");
+  if (fmt === "scrypt") return hashWithScrypt(plain);
+  return bcrypt.hashSync(applyPepper(plain), 10);
 }
 
 function sanitizeUser(user) {
@@ -38,10 +56,72 @@ function sanitizeUser(user) {
 
 function verifyPassword(plain, hashed) {
   try {
-    return bcrypt.compareSync(plain, hashed);
+    if (!plain || !hashed) return false;
+    if (hashed.startsWith("$scrypt$v1$")) {
+      const parts = hashed.split("$");
+      if (parts.length !== 5) return false;
+      const salt = parts[3];
+      const expectedBuf = Buffer.from(parts[4], "hex");
+      const checkInput = (val) => {
+        const derived = crypto.scryptSync(val, salt, 64);
+        return derived.length === expectedBuf.length && crypto.timingSafeEqual(derived, expectedBuf);
+      };
+      if (checkInput(applyPepper(plain))) return true;
+      if (getPasswordPepper() && checkInput(String(plain))) return true;
+      return false;
+    }
+    if (bcrypt.compareSync(applyPepper(plain), hashed)) return true;
+    if (getPasswordPepper() && bcrypt.compareSync(String(plain), hashed)) return true;
+    return false;
   } catch {
     return false;
   }
+}
+
+function rotatePasswordHashOnLogin(user, plain) {
+  if (!user || !plain) return;
+  const userId = user.id;
+  const expectedOldHash = String(user.password_hash || "");
+  const nextFormat = expectedOldHash.startsWith("$scrypt$v1$") ? "bcrypt" : "scrypt";
+  const peppered = applyPepper(plain);
+  setImmediate(() => {
+    if (nextFormat === "scrypt") {
+      const salt = crypto.randomBytes(16).toString("hex");
+      crypto.scrypt(peppered, salt, 64, (err, derived) => {
+        if (err) return;
+        try {
+          db.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?").run(
+            `$scrypt$v1$${salt}$${derived.toString("hex")}`,
+            userId,
+            expectedOldHash
+          );
+        } catch (_) {}
+      });
+    } else {
+      bcrypt.hash(peppered, 10, (err, nextHash) => {
+        if (err) return;
+        try {
+          db.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?").run(
+            nextHash,
+            userId,
+            expectedOldHash
+          );
+        } catch (_) {}
+      });
+    }
+  });
+}
+
+function checkLoginEligibility(user) {
+  if (!user) return { ok: false, status: 401, error: "Invalid credentials or account temporarily locked." };
+  if (user.approval_status === "Pending" && user.requested_role && user.requested_role !== "student") {
+    const label = user.requested_role === "faculty" ? "Teacher" : "Admin";
+    return { ok: false, status: 403, error: `Your ${label} account is still pending Admin approval.` };
+  }
+  if (user.approval_status === "Rejected") {
+    return { ok: false, status: 403, error: "Your role request was not approved. Please contact support." };
+  }
+  return { ok: true, status: 200, error: null };
 }
 
 function getUserRole(user) {
@@ -496,6 +576,7 @@ function authenticateIdentifier(identifier, password) {
   }
   cacheDel(failKey);
   cacheDel(lockKey);
+  rotatePasswordHashOnLogin(user, password);
   return { user: sanitizeUser(user), locked: false };
 }
 
@@ -543,5 +624,6 @@ module.exports = {
   adminRequired: roleRequired("admin"),
   jwtRequired,
   authenticateIdentifier,
+  checkLoginEligibility,
   getTeacherFaculty,
 };

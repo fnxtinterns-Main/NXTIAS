@@ -1,24 +1,36 @@
-<%- include('../partials/head', { title: 'CBT Test Builder • Faculty Panel' }) %>
+<%- include('../partials/head', { title: 'CBT Test Builder • Teacher Deck' }) %>
 <%- include('../partials/portal_start', { roleLabel: 'Teacher Panel' }) %>
 
-<h1 class="gold-title mb-1">CBT Test Series Builder</h1>
-<p class="muted-text mb-2">Create new Prelims CBT tests linked to courses and question banks.</p>
+<div class="d-flex justify-between align-center flex-wrap gap-1 mb-2">
+  <div>
+    <h1 class="gold-title">CBT Test Builder &amp; Bulk Question Upload</h1>
+    <p class="muted-text">Create CBT mock tests, add individual MCQs, or bulk upload questions in Pipe Table Format.</p>
+  </div>
+  <a href="/teacher/test-builder/sample-format" class="btn btn-outline-gold btn-sm">Download Sample Format (.txt) ↓</a>
+</div>
 
-<div class="grid-2">
+<div class="grid-2 mb-2">
   <div class="surface-card">
-    <h2 class="section-subtitle mb-1">Create New CBT Test</h2>
+    <h2 class="section-subtitle mb-1">1. Create New CBT Test</h2>
     <form method="POST" action="/teacher/test-builder" class="royal-form">
       <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="action" value="create_test" />
       <div class="form-group">
         <label>Test Title</label>
         <input type="text" name="title" placeholder="GS Paper I — Modern History Mock" required />
       </div>
-      <div class="form-group">
-        <label>Subject</label>
-        <input type="text" name="subject" value="General Studies" required />
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Subject</label>
+          <input type="text" name="subject" value="General Studies" required />
+        </div>
+        <div class="form-group">
+          <label>Duration (Minutes)</label>
+          <input type="number" name="duration_minutes" value="30" min="5" max="180" required />
+        </div>
       </div>
       <div class="form-group">
-        <label>Course</label>
+        <label>Course (Leave empty for Open / All Courses)</label>
         <select name="course_id">
           <option value="">-- All Courses / Open --</option>
           <% courses.forEach(c => { %>
@@ -26,32 +38,131 @@
           <% }) %>
         </select>
       </div>
-      <div class="form-group">
-        <label>Duration (Minutes)</label>
-        <input type="number" name="duration_minutes" value="30" min="5" max="180" required />
-      </div>
       <button type="submit" class="btn btn-crimson">Publish CBT Test</button>
     </form>
   </div>
 
   <div class="surface-card">
-    <h2 class="section-subtitle mb-1">Existing Tests (<%= tests.length %>)</h2>
-    <% if (!tests.length) { %>
-      <p class="muted-text">No CBT tests created yet.</p>
-    <% } else { %>
-      <div class="stack-list">
-        <% tests.forEach(t => { %>
-          <div class="list-row">
-            <div>
-              <strong><%= t.title %></strong>
-              <div class="muted-text small"><%= t.subject %> • <%= t.duration_minutes %> mins</div>
-            </div>
-            <span class="badge badge-gold">Active</span>
-          </div>
-        <% }) %>
+    <h2 class="section-subtitle mb-1">2. Add Single MCQ Question</h2>
+    <form method="POST" action="/teacher/test-builder" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="action" value="add_question" />
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Target CBT Test</label>
+          <select name="test_id">
+            <option value="">-- Prelims Practice Only --</option>
+            <% tests.forEach(t => { %>
+              <option value="<%= t.id %>"><%= t.title %> (<%= t.question_count %> Qs)</option>
+            <% }) %>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Subject</label>
+          <input type="text" name="q_subject" value="Polity" required />
+        </div>
       </div>
-    <% } %>
+      <div class="form-group">
+        <label>Question</label>
+        <textarea name="question" rows="2" placeholder="Enter UPSC Prelims MCQ question..." required></textarea>
+      </div>
+      <div class="grid-2">
+        <div class="form-group"><input type="text" name="option_a" placeholder="Option A" required /></div>
+        <div class="form-group"><input type="text" name="option_b" placeholder="Option B" required /></div>
+        <div class="form-group"><input type="text" name="option_c" placeholder="Option C" /></div>
+        <div class="form-group"><input type="text" name="option_d" placeholder="Option D" /></div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Correct Option</label>
+          <select name="correct_answer">
+            <option value="A">A</option>
+            <option value="B">B</option>
+            <option value="C">C</option>
+            <option value="D">D</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Explanation (Optional)</label>
+          <input type="text" name="explanation" placeholder="Key Constitutional article / concept..." />
+        </div>
+      </div>
+      <label class="small muted-text"><input type="checkbox" name="is_public" checked /> Also publish to Student Prelims Practice (`/ai-pilot`)</label>
+      <button type="submit" class="btn btn-outline-gold">Add Question</button>
+    </form>
   </div>
+</div>
+
+<div class="surface-card mb-2">
+  <div class="d-flex justify-between align-center flex-wrap gap-1 mb-1">
+    <div>
+      <h2 class="section-subtitle">3. Bulk Question Upload (Pipe Table Format)</h2>
+      <p class="muted-text small">Upload a <code>.txt</code> / <code>.md</code> file or paste Pipe Table rows below to publish multiple MCQs at once.</p>
+    </div>
+    <a href="/teacher/test-builder/sample-format" class="btn btn-outline-gold btn-sm">Download Sample (.txt) ↓</a>
+  </div>
+
+  <div class="mb-2" style="background: var(--color-canvas); border: 1px solid var(--color-border); border-radius: 0.75rem; padding: 0.9rem;">
+    <div class="small" style="color: var(--gold); font-weight: 700; margin-bottom: 0.4rem;">Sample Format (Use this exact Pipe Table structure):</div>
+    <pre style="font-size: 0.76rem; color: var(--color-text); overflow-x: auto; margin: 0; white-space: pre;"><%= sampleFormat %></pre>
+  </div>
+
+  <form method="POST" action="/teacher/test-builder" enctype="multipart/form-data" class="royal-form">
+    <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+    <input type="hidden" name="action" value="bulk_upload" />
+    <div class="grid-2">
+      <div class="form-group">
+        <label>Target CBT Test</label>
+        <select name="test_id">
+          <option value="">+ Create New Test (enter name →)</option>
+          <% tests.forEach(t => { %>
+            <option value="<%= t.id %>"><%= t.title %> (<%= t.subject %>)</option>
+          <% }) %>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>New Test Name (if creating new)</label>
+        <input type="text" name="new_test_title" placeholder="e.g. Weekly Mock Test 01" />
+      </div>
+      <div class="form-group">
+        <label>Subject *</label>
+        <input type="text" name="q_subject" value="General Studies" required />
+      </div>
+      <div class="form-group">
+        <label>Duration (Minutes, if new)</label>
+        <input type="number" name="duration_minutes" value="30" min="5" max="300" />
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Upload `.txt` / `.md` File (optional if pasting below)</label>
+      <input type="file" name="bulk_file" accept=".txt,.md,text/plain,text/markdown" />
+    </div>
+    <div class="form-group">
+      <label>Or Paste Pipe Table Questions</label>
+      <textarea name="bulk_text" rows="7" placeholder="| Question | Your question text? | |&#10;| Type | multiple_choice | |&#10;| Option | Option A | correct |&#10;| Option | Option B | incorrect |&#10;| Option | Option C | incorrect |&#10;| Option | Option D | incorrect |&#10;| Solution | Explanation here. | |&#10;| Marks | 1 | |"></textarea>
+    </div>
+    <label class="small muted-text"><input type="checkbox" name="is_public" checked /> Also publish to Student Prelims Practice (`/ai-pilot`)</label>
+    <button type="submit" class="btn btn-crimson">Upload Questions to Test</button>
+  </form>
+</div>
+
+<div class="surface-card">
+  <h2 class="section-subtitle mb-1">Published CBT Tests (<%= tests.length %>)</h2>
+  <% if (!tests.length) { %>
+    <p class="muted-text">No CBT tests created yet.</p>
+  <% } else { %>
+    <div class="stack-list">
+      <% tests.forEach(t => { %>
+        <div class="list-row">
+          <div>
+            <strong><%= t.title %></strong>
+            <div class="muted-text small"><%= t.subject %> • <%= t.duration_minutes %> mins • <%= t.question_count %> Question(s)</div>
+          </div>
+          <span class="badge badge-gold">Active</span>
+        </div>
+      <% }) %>
+    </div>
+  <% } %>
 </div>
 
 <%- include('../partials/portal_end') %>
