@@ -545,6 +545,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       body: JSON.stringify({
         username: uname,
         email: `${uname}@example.com`,
+        full_name: 'JWT Test User',
         password: REGISTRATION_TEST_PASSWORD,
         dpdpa_consent: true,
       }),
@@ -1318,5 +1319,160 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const bmPage = await unpaidBmClient.getText('/current-affairs?bookmarked=1');
     assert.equal(bmPage.res.status, 200);
     assert.ok(bmPage.text.includes('Very Old Bookmarked CA'));
+  });
+
+  it('limits login/register to 2/min with "Please login after some time.", validates email/fields, and requires email verification when SMTP is configured', async () => {
+    const { createEmailVerifyToken } = require('../src/auth');
+
+    // 1. Login rate limit: 2 attempts allowed per minute, 3rd returns 429 "Please login after some time."
+    const rlClient = new Client();
+    await rlClient.login('rl_user_' + Date.now(), 'WrongPass!123');
+    await rlClient.login('rl_user_' + Date.now(), 'WrongPass!123');
+    const rl3 = await rlClient.login('rl_user_' + Date.now(), 'WrongPass!123');
+    assert.equal(rl3.status, 429);
+    assert.ok((await rl3.text()).includes('Please login after some time.'));
+
+    // 2. Register rate limit: 2 attempts allowed per minute, 3rd returns 429 "Please login after some time."
+    const regClient = new Client();
+    const rCsrf1 = await regClient.getCsrfToken('/login');
+    const regBadEmail = await regClient.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: rCsrf1,
+        action: 'register',
+        full_name: 'Bad Email User',
+        username: 'bad_em_' + Date.now(),
+        email: 'not-a-valid-email',
+        password: 'StrongPassword!2026',
+        requested_role: 'student',
+        dpdpa_consent: 'on',
+      }).toString(),
+    });
+    assert.equal(regBadEmail.status, 302);
+    assert.equal(db.prepare("SELECT 1 FROM users WHERE email = 'not-a-valid-email'").get(), undefined);
+
+    const rCsrf2 = await regClient.getCsrfToken('/login');
+    await regClient.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: rCsrf2,
+        action: 'register',
+        full_name: 'Valid User Two',
+        username: 'rl_reg2_' + Date.now(),
+        email: `rl_reg2_${Date.now()}@nxtias.in`,
+        password: 'StrongPassword!2026',
+        requested_role: 'faculty',
+        dpdpa_consent: 'on',
+      }).toString(),
+    });
+
+    const rCsrf3 = await regClient.getCsrfToken('/login');
+    const reg3 = await regClient.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: rCsrf3,
+        action: 'register',
+        full_name: 'Valid User Three',
+        username: 'rl_reg3_' + Date.now(),
+        email: `rl_reg3_${Date.now()}@nxtias.in`,
+        password: 'StrongPassword!2026',
+        requested_role: 'student',
+        dpdpa_consent: 'on',
+      }).toString(),
+    });
+    assert.equal(reg3.status, 429);
+    assert.ok((await reg3.text()).includes('Please login after some time.'));
+
+    // 3. When SMTP_HOST is set, newly registered student cannot log in until email is verified
+    const prevSmtp = process.env.SMTP_HOST;
+    process.env.SMTP_HOST = 'smtp.test.local';
+    try {
+      const evClient = new Client();
+      const evName = 'ev_stu_' + Date.now();
+      const evEmail = `${evName}@nxtias.in`;
+      const evCsrf = await evClient.getCsrfToken('/login');
+      const evReg = await evClient.request('/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          csrfmiddlewaretoken: evCsrf,
+          action: 'register',
+          full_name: 'Verify Gate Student',
+          username: evName,
+          email: evEmail,
+          password: 'VerifyGate!2026',
+          requested_role: 'student',
+          dpdpa_consent: 'on',
+        }).toString(),
+      });
+      assert.equal(evReg.status, 302);
+      // Not auto-logged in before email verification
+      assert.equal((await evClient.request('/student/dashboard')).status, 302);
+
+      // Login blocked with 403 until email is verified
+      const blockedLogin = await evClient.login(evName, 'VerifyGate!2026');
+      assert.equal(blockedLogin.status, 403);
+      assert.ok((await blockedLogin.text()).includes('verify your email'));
+
+      // Verify email via signed token, then login succeeds
+      const evRow = db.prepare('SELECT * FROM users WHERE username = ?').get(evName);
+      assert.equal(evRow.email_verified, 0);
+      const vRes = await evClient.request(`/verify-email?token=${encodeURIComponent(createEmailVerifyToken(evRow))}`);
+      assert.equal(vRes.status, 302);
+
+      cacheDel(`rl:login_u:${evName}`);
+      const okLogin = await evClient.login(evName, 'VerifyGate!2026');
+      assert.equal(okLogin.status, 302);
+      assert.equal(okLogin.headers.get('location'), '/student/dashboard');
+
+      // 4. Verify 6-digit Email OTP flow (/verify-otp)
+      const otpClient = new Client();
+      const otpName = 'otp_stu_' + Date.now();
+      const otpEmail = `${otpName}@nxtias.in`;
+      const oCsrf = await otpClient.getCsrfToken('/login');
+      const oReg = await otpClient.request('/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          csrfmiddlewaretoken: oCsrf,
+          action: 'register',
+          full_name: 'OTP Student',
+          username: otpName,
+          email: otpEmail,
+          password: 'OtpUserPass!2026',
+          requested_role: 'student',
+          dpdpa_consent: 'on',
+        }).toString(),
+      });
+      assert.equal(oReg.status, 302);
+      assert.ok((oReg.headers.get('location') || '').startsWith('/verify-otp?email='));
+
+      const { cacheSet } = require('../src/security');
+      const cryptoNode = require('node:crypto');
+      const otpRow = db.prepare('SELECT id FROM users WHERE username = ?').get(otpName);
+      cacheSet(`reg_otp:${otpEmail}`, { hash: cryptoNode.createHash('sha256').update('654321').digest('hex'), userId: otpRow.id }, 600);
+
+      const vCsrf = await otpClient.getCsrfToken(`/verify-otp?email=${encodeURIComponent(otpEmail)}`);
+      const badOtp = await otpClient.request('/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ csrfmiddlewaretoken: vCsrf, email: otpEmail, otp: '000000' }).toString(),
+      });
+      assert.equal(badOtp.status, 400);
+
+      const goodOtp = await otpClient.request('/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ csrfmiddlewaretoken: vCsrf, email: otpEmail, otp: '654321' }).toString(),
+      });
+      assert.equal(goodOtp.status, 302);
+      assert.equal(db.prepare('SELECT email_verified FROM users WHERE id = ?').get(otpRow.id).email_verified, 1);
+    } finally {
+      if (prevSmtp === undefined) delete process.env.SMTP_HOST;
+      else process.env.SMTP_HOST = prevSmtp;
+    }
   });
 });

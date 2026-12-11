@@ -8,6 +8,8 @@ const {
   ALLOWED_IMAGE_EXT,
   ALLOWED_DOC_EXT,
   cacheDel,
+  cacheGet,
+  cacheSet,
   getClientIp,
   getDeckUrl,
   isRateLimited,
@@ -24,6 +26,7 @@ const {
   getUserRole,
   hashPassword,
   issueAuthSession,
+  isValidEmail,
   loginRequired,
   revokeAllUserSessions,
   revokeAuthSession,
@@ -676,9 +679,42 @@ router.get("/verify-email", (req, res) => {
     setFlash(req, "error", "Verification link no longer matches account email.");
     return res.redirect(req.user ? "/deck" : "/login");
   }
+  cacheDel(`reg_otp:${verified.email.toLowerCase()}`);
   logAudit(req, "EMAIL_VERIFIED", "User", verified.userId);
-  setFlash(req, "success", "Email address verified! You can now enroll in courses.");
+  setFlash(req, "success", "Email verified! Registration successful — you can now sign in.");
   return res.redirect(req.user ? "/deck" : "/login");
+});
+
+router.get("/verify-otp", (req, res) => {
+  const email = (req.query.email || "").trim().toLowerCase();
+  return res.render("public/verify_otp", { email });
+});
+
+router.post("/verify-otp", (req, res) => {
+  const email = (req.body.email || "").trim().toLowerCase();
+  const otp = (req.body.otp || "").trim();
+  const ip = getClientIp(req);
+  if (isRateLimited(`rl:otp:${ip}`, 5, 60)) {
+    res.locals.flashes = [{ type: "error", text: "Please try again after some time." }];
+    return res.status(429).render("public/verify_otp", { email });
+  }
+  const entry = cacheGet(`reg_otp:${email}`);
+  const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
+  if (!entry || !otp || otpHash !== entry.hash) {
+    res.locals.flashes = [{ type: "error", text: "Invalid or expired 6-digit OTP." }];
+    return res.status(400).render("public/verify_otp", { email });
+  }
+  cacheDel(`reg_otp:${email}`);
+  db.prepare("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)").run(entry.userId, email);
+  const uRow = db.prepare("SELECT id, requested_role FROM users WHERE id = ?").get(entry.userId);
+  logAudit(req, "EMAIL_OTP_VERIFIED", "User", entry.userId);
+  if (uRow && uRow.requested_role && uRow.requested_role !== "student") {
+    const label = uRow.requested_role === "faculty" ? "Teacher" : "Admin";
+    setFlash(req, "success", `Email verified! Your ${label} account is pending Admin approval.`);
+  } else {
+    setFlash(req, "success", "Email verified! Registration successful — you can now sign in.");
+  }
+  return res.redirect("/login");
 });
 
 router.get("/deck", (req, res) => {
@@ -715,22 +751,33 @@ function handleLogin(req, res, adminLoginOnly = false) {
   let authMethod = "password";
   if (action === "register") {
     const ip = getClientIp(req);
-    if (isRateLimited(`rl:reg:${ip}`, 5, 60)) return res.status(429).send("Too many registration attempts.");
+    if (isRateLimited(`rl:reg:${ip}`, 2, 60)) {
+      res.locals.flashes = [{ type: "error", text: "Please login after some time. Maximum 2 registration attempts per minute allowed." }];
+      return res.status(429).render("public/login", {
+        nextUrl: req.body.next || "",
+        oauthGoogleEnabled,
+        adminLoginOnly,
+        loginAction: "/login",
+      });
+    }
     const username = (req.body.username || "").trim();
     const email = (req.body.email || "").trim();
     const password = (req.body.password || "").trim();
     const fullName = (req.body.full_name || "").trim();
-    if (!username || !email || password.length < 8 || req.body.dpdpa_consent !== "on") {
+    const rawRole = (req.body.requested_role || "").trim().toLowerCase();
+    if (!fullName || !username || !email || !rawRole || password.length < 8 || req.body.dpdpa_consent !== "on") {
       setFlash(req, "error", "All fields, 8+ char password, and DPDPA consent are required.");
+      return res.redirect("/login");
+    }
+    if (!isValidEmail(email)) {
+      setFlash(req, "error", "Please enter a valid email address.");
       return res.redirect("/login");
     }
     if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?)").get(username, email)) {
       setFlash(req, "error", "Username or email is already registered.");
       return res.redirect("/login");
     }
-    const reqRole = ["student", "faculty", "admin"].includes((req.body.requested_role || "").toLowerCase())
-      ? req.body.requested_role.toLowerCase()
-      : "student";
+    const reqRole = ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student";
     const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
     const r = db
       .prepare(
@@ -741,12 +788,17 @@ function handleLogin(req, res, adminLoginOnly = false) {
       .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?")
       .get(r.lastInsertRowid);
     if (smtpConfigured) {
+      const otpCode = String(crypto.randomInt(100000, 1000000));
+      const otpHash = crypto.createHash("sha256").update(otpCode).digest("hex");
+      cacheSet(`reg_otp:${user.email.toLowerCase()}`, { hash: otpHash, userId: user.id }, 600);
       const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
       sendMailSafe({
         to: user.email,
-        subject: "Verify your NXT IAS account email",
-        text: `Dear ${user.full_name || user.username},\n\nVerify your email address by opening:\n${verifyUrl}\n`,
+        subject: "NXT IAS Verification OTP & Email Link",
+        text: `Dear ${user.full_name || user.username},\n\nYour 6-digit verification OTP is: ${otpCode} (valid for 10 minutes).\n\nOr click the link below to verify your email:\n${verifyUrl}\n`,
       });
+      setFlash(req, "info", "Verification OTP & link sent to your email. Enter the 6-digit OTP below to complete registration.");
+      return res.redirect(`/verify-otp?email=${encodeURIComponent(user.email)}`);
     }
     if (reqRole !== "student") {
       setFlash(
@@ -757,17 +809,13 @@ function handleLogin(req, res, adminLoginOnly = false) {
       return res.redirect("/login");
     }
     authMethod = "register";
-    setFlash(
-      req,
-      "info",
-      smtpConfigured ? "Account created! Check your email for the verification link." : "Account created! Welcome to NXT IAS."
-    );
+    setFlash(req, "info", "Account created! Welcome to NXT IAS.");
   } else {
     const ip = getClientIp(req);
     const identifier = (req.body.username || "").trim();
     const password = (req.body.password || "").trim();
     const renderLoginErr = (status, msg) => {
-      setFlash(req, "error", msg);
+      res.locals.flashes = [{ type: "error", text: msg }];
       return res.status(status).render("public/login", {
         nextUrl: req.body.next || "",
         oauthGoogleEnabled,
@@ -775,8 +823,10 @@ function handleLogin(req, res, adminLoginOnly = false) {
         loginAction: adminLoginOnly ? ADMIN_LOGIN_PATH : "/login",
       });
     };
-    if (isRateLimited(`rl:login_ip:${ip}`, 25, 60) || isRateLimited(`rl:login_u:${identifier.toLowerCase()}`, 8, 60)) {
-      return renderLoginErr(429, "Too many login attempts. Please wait a minute and try again.");
+    const ipLimit = adminLoginOnly ? 25 : 2;
+    const userLimit = adminLoginOnly ? 8 : 2;
+    if (isRateLimited(`rl:login_ip:${ip}`, ipLimit, 60) || isRateLimited(`rl:login_u:${identifier.toLowerCase()}`, userLimit, 60)) {
+      return renderLoginErr(429, "Please login after some time.");
     }
     const authRes = authenticateIdentifier(identifier, password);
     if (!authRes.user) {

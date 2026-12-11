@@ -10,6 +10,7 @@ const {
   getUserRole,
   hashPassword,
   issueAuthSession,
+  isValidEmail,
   jwtRequired,
   revokeAuthSession,
   rotateRefreshSession,
@@ -28,10 +29,10 @@ router.get("/healthz", (_req, res) => {
   }
 });
 
-router.post("/api/auth/register", rateLimitMiddleware("api_register", 5, 60), (req, res) => {
+router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Please login after some time."), (req, res) => {
   const { username, email, password, full_name, dpdpa_consent } = req.body || {};
-  if (!username || !email || !password || String(password).length < 8 || !dpdpa_consent) {
-    return res.status(400).json({ error: "Invalid registration payload." });
+  if (!username || !email || !isValidEmail(email) || !String(full_name || "").trim() || !password || String(password).length < 8 || !dpdpa_consent) {
+    return res.status(400).json({ error: "All fields, a valid email, 8+ char password, and DPDPA consent are required." });
   }
   if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?)").get(username)) {
     return res.status(409).json({ error: "Username already exists." });
@@ -64,7 +65,7 @@ router.post("/api/auth/register", rateLimitMiddleware("api_register", 5, 60), (r
   });
 });
 
-router.post("/api/auth/login", rateLimitMiddleware("api_login", 5, 60), (req, res) => {
+router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please login after some time."), (req, res) => {
   const { username, email, password } = req.body || {};
   const identifier = username || email || "";
   const { user, locked } = authenticateIdentifier(identifier, password);

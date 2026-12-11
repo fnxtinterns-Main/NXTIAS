@@ -108,11 +108,11 @@ function isRateLimited(scopeKey, limit = 30, windowSeconds = 60) {
   return count > limit;
 }
 
-function rateLimitMiddleware(scope, limit = 5, windowSeconds = 60) {
+function rateLimitMiddleware(scope, limit = 5, windowSeconds = 60, message = "Too many requests. Please try again shortly.") {
   return (req, res, next) => {
     const ip = getClientIp(req);
     if (isRateLimited(`rl:${scope}:${ip}`, limit, windowSeconds)) {
-      return res.status(429).json({ error: "Too many requests. Please try again shortly." });
+      return res.status(429).json({ error: message });
     }
     next();
   };

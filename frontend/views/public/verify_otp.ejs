@@ -1,0 +1,22 @@
+<%- include('../partials/head', { pageTitle: 'Verify Email OTP | NXT IAS' }) %>
+<div class="max-w-md mx-auto px-4 py-12">
+  <div class="bg-background rounded-2xl border border-line p-6 sm:p-8 shadow-lg space-y-5">
+    <h1 class="text-2xl font-extrabold text-highlight text-center">Verify Your Email</h1>
+    <p class="text-xs text-muted text-center">
+      We sent a <strong>6-digit OTP</strong> and a verification link to <strong class="text-highlight"><%= email %></strong>. Enter the OTP below or click the link in your email to complete registration.
+    </p>
+    <form method="post" action="/verify-otp" class="space-y-4 text-xs">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="email" value="<%= email %>" />
+      <div>
+        <label for="reg-otp" class="block font-bold text-highlight mb-1">6-Digit Email OTP</label>
+        <input id="reg-otp" type="text" name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="Enter 6-digit OTP" class="w-full px-3 py-2.5 rounded-lg border border-line tracking-widest text-center font-bold text-base" />
+      </div>
+      <button type="submit" class="btn btn-primary w-full">Verify &amp; Complete Registration</button>
+    </form>
+    <div class="text-center text-xs">
+      <a href="/login" class="text-accent hover:underline font-semibold">← Back to Login</a>
+    </div>
+  </div>
+</div>
+<%- include('../partials/footer') %>

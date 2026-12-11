@@ -112,6 +112,12 @@ function rotatePasswordHashOnLogin(user, plain) {
   });
 }
 
+function isValidEmail(email) {
+  const s = String(email || "").trim();
+  if (!s || s.length > 254 || s.includes("..")) return false;
+  return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(s);
+}
+
 function checkLoginEligibility(user) {
   if (!user) return { ok: false, status: 401, error: "Invalid credentials or account temporarily locked." };
   if (user.approval_status === "Pending" && user.requested_role && user.requested_role !== "student") {
@@ -120,6 +126,10 @@ function checkLoginEligibility(user) {
   }
   if (user.approval_status === "Rejected") {
     return { ok: false, status: 403, error: "Your role request was not approved. Please contact support." };
+  }
+  const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
+  if (smtpConfigured && !user.email_verified && getUserRole(user) !== "admin") {
+    return { ok: false, status: 403, error: "Please verify your email address using the link sent to your email before logging in." };
   }
   return { ok: true, status: 200, error: null };
 }
@@ -625,5 +635,6 @@ module.exports = {
   jwtRequired,
   authenticateIdentifier,
   checkLoginEligibility,
+  isValidEmail,
   getTeacherFaculty,
 };
