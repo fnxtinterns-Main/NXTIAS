@@ -9,6 +9,10 @@
         <a href="/courses" class="btn btn-primary shadow gap-2"><span><%= t("Explore Courses") %></span></a>
         <a href="/courses" class="btn btn-outline shadow gap-2"><span><%= t("Join") %></span></a>
       </div>
+      <form method="get" action="/courses" toolname="search_courses" tooldescription="Search UPSC CSE courses and batches at NXT IAS Academy." class="flex flex-wrap sm:flex-nowrap gap-2 max-w-md pt-1">
+        <input type="search" name="q" placeholder="Search UPSC GS, Prelims, Mains batches..." aria-label="Search UPSC courses" class="flex-1 px-3 py-2 rounded-lg border border-line text-xs bg-background text-body" />
+        <button type="submit" class="btn btn-secondary text-xs px-4 shrink-0">Search</button>
+      </form>
     </div>
     <div class="lg:col-span-5">
       <div data-hero-carousel data-interval="3000" class="relative rounded-xl border border-line shadow-xl overflow-hidden bg-secondary-hover">

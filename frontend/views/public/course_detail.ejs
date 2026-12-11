@@ -19,10 +19,10 @@
           'csat-complete-batch': '/static/images/nxt-ias-poster-1.webp',
           'mains-answer-mastery': '/static/images/nxt-ias-poster-2.webp',
         };
-        const _detailPoster = course.poster ? `/courses/${course.slug}/poster` : (_detailFallbacks[course.slug] || '/static/images/nxt-ias-hero-banner.webp');
+        const _detailPoster = course.poster ? `/courses/${course.slug}/poster?v=${encodeURIComponent(course.poster)}` : (_detailFallbacks[course.slug] || '/static/images/nxt-ias-hero-banner.webp');
       %>
       <div class="overflow-hidden rounded-xl border border-line bg-surface-hover shadow-lg">
-        <img src="<%= _detailPoster %>" alt="<%= course.title %>" class="w-full h-auto max-h-80 object-contain mx-auto block" />
+        <img src="<%= _detailPoster %>" alt="<%= course.title %>" width="800" height="450" class="w-full h-auto max-h-80 object-contain mx-auto block" />
       </div>
     </div>
   </div>

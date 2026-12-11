@@ -127,8 +127,9 @@ router.get("/sitemap.xml", (req, res) => {
   ];
   const courseSlugs = db.prepare("SELECT slug FROM courses ORDER BY id ASC").all().map((c) => `/courses/${c.slug}`);
   const allPaths = [...staticPaths, ...courseSlugs];
+  const lastmod = new Date().toISOString().slice(0, 10);
   const urlsXml = allPaths
-    .map((p) => `  <url><loc>${escXml(`${baseUrl}${p}`)}</loc></url>`)
+    .map((p) => `  <url><loc>${escXml(`${baseUrl}${p}`)}</loc><lastmod>${lastmod}</lastmod></url>`)
     .join("\n");
   res.setHeader("Content-Type", "application/xml; charset=utf-8");
   return res.send(
@@ -355,6 +356,7 @@ router.get("/courses/:slug", (req, res) => {
 router.get("/courses/:slug/poster", (req, res) => {
   const course = db.prepare("SELECT poster FROM courses WHERE slug = ?").get(req.params.slug);
   if (!course || !course.poster) return res.status(404).send("Not found");
+  res.setHeader("Cache-Control", "no-cache, must-revalidate");
   return serveProtectedMedia(res, course.poster, false);
 });
 

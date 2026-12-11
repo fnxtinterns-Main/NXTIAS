@@ -75,14 +75,15 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
         posterRel = up.relPath;
       }
       db.prepare(
-        "UPDATE courses SET title = ?, fee = ?, duration = ?, stage = ?, mode = ?, medium = ?, is_featured = ?, poster = ? WHERE id = ?"
+        "UPDATE courses SET title = ?, fee = ?, duration = ?, stage = ?, mode = ?, medium = ?, description = ?, is_featured = ?, poster = ? WHERE id = ?"
       ).run(
         (req.body.title || course.title).trim(),
         Math.max(0, Number(req.body.fee ?? course.fee) || 0),
         (req.body.duration || course.duration).trim(),
         req.body.stage || course.stage,
         req.body.mode || course.mode,
-        req.body.medium || course.medium,
+        (req.body.medium || course.medium).trim(),
+        (req.body.description !== undefined ? String(req.body.description) : course.description).trim(),
         req.body.is_featured === "on" ? 1 : 0,
         posterRel,
         cid

@@ -1216,6 +1216,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(sitemap.res.status, 200);
     assert.match(sitemap.res.headers.get('content-type') || '', /xml/);
     assert.ok(sitemap.text.includes('<urlset'));
+    assert.ok(sitemap.text.includes('<lastmod>'));
     assert.ok(sitemap.text.includes('/courses'));
 
     const llms = await anon.getText('/llms.txt');
@@ -1242,6 +1243,8 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.ok(homeHtml.text.includes('FAQPage'));
     assert.ok(homeHtml.text.includes('mailto:'));
     assert.ok(homeHtml.text.includes('tel:'));
+    assert.ok(homeHtml.text.includes('toolname="search_courses"'));
+    assert.ok(homeHtml.text.includes('tooldescription='));
 
     const homeMdRes = await anon.request('/', { headers: { Accept: 'text/markdown' } });
     assert.equal(homeMdRes.status, 200);
