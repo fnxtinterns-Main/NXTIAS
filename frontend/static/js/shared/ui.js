@@ -248,8 +248,13 @@
     startAuto();
   });
 
-  // Register WebMCP tools for in-browser AI agents
-  if (typeof navigator !== "undefined" && navigator.modelContext && typeof navigator.modelContext.registerTool === "function") {
+  // Register WebMCP tools for in-browser AI agents (immediately and on DOMContentLoaded)
+  function registerWebMcpTools() {
+    if (window.__nxtiasWebMcpRegistered) return;
+    if (typeof navigator === "undefined" || !navigator.modelContext || typeof navigator.modelContext.registerTool !== "function") {
+      return;
+    }
+    window.__nxtiasWebMcpRegistered = true;
     try {
       navigator.modelContext.registerTool({
         name: "search_courses",
@@ -292,4 +297,6 @@
       });
     } catch (_) {}
   }
+  registerWebMcpTools();
+  document.addEventListener("DOMContentLoaded", registerWebMcpTools);
 })();
