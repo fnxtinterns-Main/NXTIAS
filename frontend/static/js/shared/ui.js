@@ -247,4 +247,49 @@
 
     startAuto();
   });
+
+  // Register WebMCP tools for in-browser AI agents
+  if (typeof navigator !== "undefined" && navigator.modelContext && typeof navigator.modelContext.registerTool === "function") {
+    try {
+      navigator.modelContext.registerTool({
+        name: "search_courses",
+        description: "Browse and filter UPSC CSE courses and batches at NXT IAS Academy.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Optional course keyword or subject" },
+          },
+        },
+        execute: async function (input) {
+          const q = input && input.query ? "?q=" + encodeURIComponent(input.query) : "";
+          window.location.href = "/courses" + q;
+          return { navigatedTo: "/courses" + q };
+        },
+      });
+      navigator.modelContext.registerTool({
+        name: "search_current_affairs",
+        description: "Search Daily Current Affairs articles for UPSC CSE.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            q: { type: "string", description: "Topic or keyword to search" },
+          },
+        },
+        execute: async function (input) {
+          const q = input && input.q ? "?q=" + encodeURIComponent(input.q) : "";
+          window.location.href = "/current-affairs" + q;
+          return { navigatedTo: "/current-affairs" + q };
+        },
+      });
+      navigator.modelContext.registerTool({
+        name: "open_counselling",
+        description: "Open the NXT IAS counselling and demo booking page.",
+        inputSchema: { type: "object", properties: {} },
+        execute: async function () {
+          window.location.href = "/contact#demo-booking";
+          return { navigatedTo: "/contact#demo-booking" };
+        },
+      });
+    } catch (_) {}
+  }
 })();

@@ -326,7 +326,7 @@ function runClassReminderJob() {
 function hasPaidBatchAccess(user) {
   if (!user) return false;
   const role = String(user.role || "").toLowerCase();
-  if (role === "admin" || role === "teacher") return true;
+  if (role === "admin" || role === "teacher" || role === "faculty") return true;
   if (db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND status = 'Active' LIMIT 1").get(user.id)) return true;
   if (
     db

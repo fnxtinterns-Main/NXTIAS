@@ -80,7 +80,138 @@ function attachNextBatches(courses) {
   }
 }
 
+function escXml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+router.get("/robots.txt", (req, res) => {
+  const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  return res.send(
+    [
+      "User-agent: *",
+      "Allow: /",
+      "Disallow: /manage/",
+      "Disallow: /student/",
+      "Disallow: /teacher/",
+      "Disallow: /api/",
+      "",
+      "Content-Signal: search=yes, ai-train=no",
+      "",
+      `Sitemap: ${baseUrl}/sitemap.xml`,
+    ].join("\n")
+  );
+});
+
+router.get("/sitemap.xml", (req, res) => {
+  const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+  const staticPaths = [
+    "/",
+    "/courses",
+    "/classes",
+    "/current-affairs",
+    "/ai-pilot",
+    "/human-intervention",
+    "/resources",
+    "/about",
+    "/contact",
+    "/privacy-policy",
+    "/terms",
+    "/refund-policy",
+    "/grievance",
+  ];
+  const courseSlugs = db.prepare("SELECT slug FROM courses ORDER BY id ASC").all().map((c) => `/courses/${c.slug}`);
+  const allPaths = [...staticPaths, ...courseSlugs];
+  const urlsXml = allPaths
+    .map((p) => `  <url><loc>${escXml(`${baseUrl}${p}`)}</loc></url>`)
+    .join("\n");
+  res.setHeader("Content-Type", "application/xml; charset=utf-8");
+  return res.send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`
+  );
+});
+
+router.get("/llms.txt", (req, res) => {
+  const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+  const courses = db.prepare("SELECT title, slug, fee FROM courses ORDER BY id LIMIT 10").all();
+  const courseLines = courses.map((c) => `- [${c.title}](${baseUrl}/courses/${c.slug}): ₹${Number(c.fee || 0).toLocaleString("en-IN")} + 18% GST`);
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  return res.send(
+    [
+      "# NXT IAS Academy (Futurenxt Edutech Pvt. Ltd.)",
+      "",
+      "> India's Premier UPSC CSE Hybrid Academy in Patna & Ranchi blending AI Pilot analytics with Ex-Bureaucrat mentorship.",
+      "",
+      "## Key Pages",
+      `- [Home](${baseUrl}/): Overview, 3-Step Learning Method, Expert Guidance & Mentoring, FAQs`,
+      `- [Courses & Batches](${baseUrl}/courses): UPSC Foundation, Prelims, Mains & Optional batches`,
+      `- [Live & Hybrid Classes](${baseUrl}/classes): Enrolled student live & recorded lecture schedule`,
+      `- [Daily Current Affairs](${baseUrl}/current-affairs): Daily PIB & editorial briefs`,
+      `- [Prelims AI Pilot Practice](${baseUrl}/ai-pilot): UPSC Prelims MCQs and CBT practice`,
+      `- [Mains & Mentors](${baseUrl}/human-intervention): AI + Ex-IAS Mains answer evaluation`,
+      `- [Study Resources](${baseUrl}/resources): Curated UPSC preparation resources`,
+      `- [About Us](${baseUrl}/about): Faculty, centres in Patna & Ranchi, and pedagogy`,
+      `- [Contact & Counselling](${baseUrl}/contact): Book counselling or reach us at info@nxtias.in / +91 9801506511`,
+      `- [Sitemap](${baseUrl}/sitemap.xml)`,
+      "",
+      "## Featured Courses",
+      ...courseLines,
+    ].join("\n")
+  );
+});
+
+router.get("/.well-known/mcp/server-card.json", (req, res) => {
+  const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+  return res.json({
+    serverInfo: {
+      name: "nxtias-webmcp",
+      version: "1.0.0",
+      title: "NXT IAS Academy",
+      description: "UPSC CSE Hybrid Coaching, Courses, Prelims Practice & Daily Current Affairs platform.",
+    },
+    transport: {
+      type: "streamable-http",
+      endpoint: `${baseUrl}/courses`,
+    },
+    capabilities: {
+      tools: true,
+      resources: true,
+      prompts: false,
+    },
+    tools: [
+      {
+        name: "search_courses",
+        description: "Browse and filter UPSC CSE courses and batches at NXT IAS Academy.",
+        inputSchema: { type: "object", properties: { query: { type: "string" } } },
+      },
+      {
+        name: "search_current_affairs",
+        description: "Search Daily Current Affairs articles for UPSC CSE.",
+        inputSchema: { type: "object", properties: { q: { type: "string" } } },
+      },
+      {
+        name: "open_counselling",
+        description: "Open the NXT IAS counselling and demo booking page.",
+        inputSchema: { type: "object", properties: {} },
+      },
+    ],
+  });
+});
+
 router.get("/", (req, res) => {
+  res.setHeader(
+    "Link",
+    [
+      '</llms.txt>; rel="alternate"; type="text/plain"',
+      '</?format=markdown>; rel="alternate"; type="text/markdown"',
+      '</sitemap.xml>; rel="sitemap"; type="application/xml"',
+    ].join(", ")
+  );
   const featuredCourses = db.prepare("SELECT * FROM courses WHERE is_featured = 1 ORDER BY id LIMIT 3").all();
   attachNextBatches(featuredCourses);
   const mentors = db.prepare("SELECT * FROM faculty ORDER BY id LIMIT 4").all();
@@ -97,7 +228,95 @@ router.get("/", (req, res) => {
     mentors: db.prepare("SELECT COUNT(*) AS c FROM faculty").get().c,
     attempts: 1500 + db.prepare("SELECT COUNT(*) AS c FROM test_attempts").get().c,
   };
-  res.render("public/home", { featuredCourses, mentors, prelimsQuestions, latestAffairs, testimonials, counts });
+
+  const acceptHeader = String(req.headers.accept || "").toLowerCase();
+  if (req.query.format === "markdown" || acceptHeader.includes("text/markdown")) {
+    const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    const courseMd = featuredCourses
+      .map((c) => `- **${c.title}** — ₹${Number(c.fee || 0).toLocaleString("en-IN")} + 18% GST ([Enroll](${baseUrl}/courses/${c.slug}))`)
+      .join("\n");
+    res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+    return res.send(
+      [
+        "# NXT IAS — Crack IAS — AI Precision Meets Ex-Bureaucrat Mentorship",
+        "",
+        "India's Premier UPSC CSE Hybrid Academy blending deep AI Pilot intelligence with seasoned Ex-Bureaucrats (Patna & Ranchi + Online).",
+        "",
+        `- **CBT Attempts Recorded:** ${counts.attempts}`,
+        `- **Active UPSC Programs:** ${counts.courses}`,
+        `- **Faculty & Mentors:** ${counts.mentors}`,
+        "",
+        "## Featured UPSC CSE Courses",
+        courseMd || "- Explore all batches at /courses",
+        "",
+        "## 3-Step Learning Method",
+        "1. **Concept + Daily Current Affairs** — Structured NCERT + GS classes integrated with daily PIB & editorial briefs.",
+        "2. **Prelims CBT & Mistake Bank** — Timed UPSC mocks with All-India Rank, Topper comparison, and Mistake Bank revision.",
+        "3. **AI + Ex-IAS Mains Review** — 4-dimension rubric evaluation + checked answer-copy PDF from senior mentors.",
+        "",
+        "## Expert Guidance & Mentoring",
+        "- CSAT | PRELIMS | ESSAYS | GK / GS / CURRENT AFFAIRS | INTERVIEWS",
+        "",
+        "## Contact",
+        `- Email: ${res.locals.company?.email || "info@nxtias.in"}`,
+        `- Phone: ${res.locals.company?.phone || "+91 9801506511"}`,
+        `- [Courses](${baseUrl}/courses) | [Current Affairs](${baseUrl}/current-affairs) | [Prelims Practice](${baseUrl}/ai-pilot) | [Counselling](${baseUrl}/contact)`,
+      ].join("\n")
+    );
+  }
+
+  const HOME_FAQS = [
+    {
+      q: "Does NXT IAS offer both Offline (Patna & Ranchi) and Online Live classes?",
+      a: "Yes. Batches run in hybrid mode from our Patna & Ranchi centres and live online with full recording playback.",
+    },
+    {
+      q: "What unlocks immediately after I enroll in a batch?",
+      a: "Batch enrollment unlocks all Live & Recorded Classes with auto-resume playback, full Daily Current Affairs briefs, complete Prelims CBT Mock Tests, Mistake Bank, and Mains Answer Evaluation.",
+    },
+    {
+      q: "How do Prelims CBT Mock Tests and the Mistake Bank work?",
+      a: "Every timed CBT mock test calculates your All-India Rank, Topper score, and Subject Accuracy %, while automatically saving incorrect MCQs to your Mistake Bank so you can revise and mark them revised before the exam.",
+    },
+    {
+      q: "How are Mains answer copies evaluated?",
+      a: "Submitted answer sheets receive a 4-dimension AI Pilot rubric breakdown along with personalized mentor remarks and an annotated checked PDF uploaded directly to your Student Portal.",
+    },
+    {
+      q: "Are CSAT, Essay writing, and Interview guidance covered?",
+      a: "Yes. Our Expert Guidance & Mentoring covers Prelims GS & CSAT, Essay structuring workshops, Daily Current Affairs, and DAF-based Mock Interviews with seasoned ex-bureaucrats.",
+    },
+    {
+      q: "Do I get a GST invoice after payment, and where can I check the refund policy?",
+      a: "Yes, a downloadable PDF GST invoice (+18% GST) is generated immediately in your Student Portal under Invoices. You can review full terms anytime on our Refund Policy page in the footer.",
+    },
+  ];
+
+  const baseGraph = Array.isArray(res.locals.defaultJsonLd?.["@graph"]) ? res.locals.defaultJsonLd["@graph"] : [];
+  const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+  const pageJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      ...baseGraph,
+      ...featuredCourses.map((c) => ({
+        "@type": "Course",
+        name: c.title,
+        description: c.description || "UPSC CSE Coaching Program at NXT IAS Academy",
+        url: `${baseUrl}/courses/${c.slug}`,
+        provider: { "@id": `${baseUrl}/#organization` },
+      })),
+      {
+        "@type": "FAQPage",
+        mainEntity: HOME_FAQS.map((f) => ({
+          "@type": "Question",
+          name: f.q,
+          acceptedAnswer: { "@type": "Answer", text: f.a },
+        })),
+      },
+    ],
+  };
+
+  res.render("public/home", { featuredCourses, mentors, prelimsQuestions, latestAffairs, testimonials, counts, faqs: HOME_FAQS, pageJsonLd });
 });
 
 router.get("/courses", (req, res) => {
@@ -267,15 +486,14 @@ router.get("/current-affairs", (req, res) => {
       bookmarkedIds.add(r.article_id);
     }
   }
-  let sql = "SELECT * FROM current_affairs_articles WHERE is_published = 1";
-  const params = [];
-  if (category) { sql += " AND lower(category) = lower(?)"; params.push(category); }
-  if (q) { sql += " AND (title LIKE ? OR summary LIKE ?)"; params.push(`%${q}%`, `%${q}%`); }
-  sql += " ORDER BY published_date DESC, id DESC LIMIT 25";
+  let sql = onlyBookmarked && req.user
+    ? "SELECT a.* FROM current_affairs_articles a JOIN article_bookmarks ab ON ab.article_id = a.id AND ab.user_id = ? WHERE a.is_published = 1"
+    : "SELECT a.* FROM current_affairs_articles a WHERE a.is_published = 1";
+  const params = onlyBookmarked && req.user ? [req.user.id] : [];
+  if (category) { sql += " AND lower(a.category) = lower(?)"; params.push(category); }
+  if (q) { sql += " AND (a.title LIKE ? OR a.summary LIKE ?)"; params.push(`%${q}%`, `%${q}%`); }
+  sql += " ORDER BY a.published_date DESC, a.id DESC LIMIT 25";
   let articles = db.prepare(sql).all(...params);
-  if (onlyBookmarked && req.user) {
-    articles = articles.filter((a) => bookmarkedIds.has(a.id));
-  }
   articles = articles.map((a, idx) => {
     const isLocked = !hasAccess && idx >= FREE_PREVIEW_COUNT;
     if (!isLocked) return { ...a, isLocked: false };
@@ -292,6 +510,17 @@ router.get("/current-affairs", (req, res) => {
 
 router.post("/current-affairs/:id/bookmark", loginRequired, (req, res) => {
   const artId = Number(req.params.id);
+  const article = db.prepare("SELECT id FROM current_affairs_articles WHERE id = ? AND is_published = 1").get(artId);
+  if (!article) return res.status(404).send("Not found");
+  if (!hasPaidBatchAccess(req.user)) {
+    const freeIds = db
+      .prepare("SELECT id FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT 2")
+      .all()
+      .map((r) => r.id);
+    if (!freeIds.includes(artId)) {
+      return res.status(403).send("Active batch enrollment is required to bookmark this article.");
+    }
+  }
   const existing = db.prepare("SELECT id FROM article_bookmarks WHERE user_id = ? AND article_id = ?").get(req.user.id, artId);
   if (existing) db.prepare("DELETE FROM article_bookmarks WHERE id = ?").run(existing.id);
   else db.prepare("INSERT OR IGNORE INTO article_bookmarks (user_id, article_id) VALUES (?, ?)").run(req.user.id, artId);
@@ -302,8 +531,17 @@ router.get("/resources", (req, res) => res.render("public/resources"));
 
 router.get("/ai-pilot", (req, res) => {
   const hasAccess = hasPaidBatchAccess(req.user);
-  const FREE_PREVIEW_COUNT = 2;
   const subject = (req.query.subject || "").trim();
+  const totalQuestions = db.prepare("SELECT COUNT(*) AS cnt FROM prelims_questions WHERE is_public = 1").get().cnt;
+  if (!hasAccess) {
+    return res.render("public/ai_pilot", {
+      questions: [],
+      selectedSubject: subject,
+      publishedTests: [],
+      hasAccess: false,
+      totalQuestions,
+    });
+  }
   let sql = "SELECT * FROM prelims_questions WHERE is_public = 1";
   const params = [];
   if (subject && subject !== "All") { sql += " AND subject LIKE ?"; params.push(`%${subject}%`); }
@@ -311,18 +549,12 @@ router.get("/ai-pilot", (req, res) => {
   const questions = db
     .prepare(sql)
     .all(...params)
-    .map((q, idx) => {
-      const isLocked = !hasAccess && idx >= FREE_PREVIEW_COUNT;
-      if (isLocked) {
-        return { ...q, options: [], correct_answer: "", ai: {}, isLocked: true };
-      }
-      return { ...q, options: JSON.parse(q.options_json || "[]"), ai: JSON.parse(q.ai_analysis_json || "{}"), isLocked: false };
-    });
+    .map((q) => ({ ...q, options: JSON.parse(q.options_json || "[]"), ai: JSON.parse(q.ai_analysis_json || "{}"), isLocked: false }));
   const publishedTests = db
     .prepare("SELECT * FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 4")
     .all()
-    .map((t, idx) => ({ ...t, isLocked: !hasAccess && idx >= FREE_PREVIEW_COUNT }));
-  res.render("public/ai_pilot", { questions, selectedSubject: subject, publishedTests, hasAccess, freeLimit: FREE_PREVIEW_COUNT });
+    .map((t) => ({ ...t, isLocked: false }));
+  res.render("public/ai_pilot", { questions, selectedSubject: subject, publishedTests, hasAccess: true, totalQuestions });
 });
 
 async function handleEssaySubmit(req, res, redirectTarget) {

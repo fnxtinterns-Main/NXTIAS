@@ -5,9 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#121212" />
   <title><%= typeof pageTitle !== 'undefined' ? pageTitle : (typeof title !== 'undefined' ? title : 'NXT IAS — UPSC CSE Coaching & Mentorship Platform') %></title>
+  <meta name="description" content="<%= typeof metaDescription !== 'undefined' && metaDescription ? metaDescription : metaDescriptionDefault %>" />
+  <link rel="canonical" href="<%= typeof canonicalUrl !== 'undefined' ? canonicalUrl : '/' %>" />
+  <link rel="alternate" type="text/plain" title="LLMs Summary" href="/llms.txt" />
+  <link rel="alternate" type="text/markdown" title="Markdown" href="/?format=markdown" />
+  <script type="application/ld+json"><%- JSON.stringify(typeof pageJsonLd !== 'undefined' && pageJsonLd ? pageJsonLd : defaultJsonLd).replace(/</g, '\\u003c') %></script>
   <link rel="icon" type="image/x-icon" href="/static/images/favicon.ico" />
-  <link rel="stylesheet" href="/static/css/fonts.css" />
-  <link rel="stylesheet" href="/static/css/tokens.css" />
+  <% if (typeof preloadHeroImage !== 'undefined' && preloadHeroImage) { %>
+    <link rel="preload" as="image" href="<%= preloadHeroImage %>" fetchpriority="high" />
+  <% } %>
   <link rel="stylesheet" href="/static/css/app.min.css" />
   <script src="/static/js/shared/ui.js" defer></script>
   <% if (typeof extraJs !== 'undefined' && extraJs) { %>

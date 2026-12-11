@@ -2,35 +2,34 @@
 <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
   <div class="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
     <h1 class="text-2xl sm:text-3xl font-extrabold text-highlight">Prelims AI Pilot Practice</h1>
-    <form method="get" class="flex gap-2 text-xs">
-      <select name="subject" class="px-3 py-2 rounded-lg border border-line">
-        <option value="All">All Subjects</option>
-        <option value="Polity" <%= selectedSubject === 'Polity' ? 'selected' : '' %>>Indian Polity</option>
-        <option value="Economy" <%= selectedSubject === 'Economy' ? 'selected' : '' %>>Economy</option>
-      </select>
-      <button type="submit" class="btn btn-secondary text-xs">Filter</button>
-    </form>
+    <% if (hasAccess) { %>
+      <form method="get" class="flex gap-2 text-xs">
+        <select name="subject" class="px-3 py-2 rounded-lg border border-line">
+          <option value="All">All Subjects</option>
+          <option value="Polity" <%= selectedSubject === 'Polity' ? 'selected' : '' %>>Indian Polity</option>
+          <option value="Economy" <%= selectedSubject === 'Economy' ? 'selected' : '' %>>Economy</option>
+        </select>
+        <button type="submit" class="btn btn-secondary text-xs">Filter</button>
+      </form>
+    <% } %>
   </div>
-  <% if (!hasAccess && questions.length > 2) { %>
-    <div class="bg-surface-hover rounded-xl border border-line p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
-      <div><strong class="text-highlight">Preview Mode:</strong> First 2 Prelims &amp; CBT questions are open. Enroll in any batch to unlock all MCQs &amp; CBT tests.</div>
-      <a href="/courses" class="btn btn-primary text-xs shrink-0">Enroll to Unlock All →</a>
+  <% if (!hasAccess) { %>
+    <div class="bg-background rounded-2xl border border-line p-8 text-center space-y-4">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary text-on-primary text-xs font-bold">🔒 Prelims Practice Locked</div>
+      <h2 class="text-xl font-extrabold text-highlight">Enroll in Any Batch to Unlock Prelims Practice &amp; AI Breakdown</h2>
+      <p class="text-sm text-muted max-w-xl mx-auto">
+        <%= totalQuestions %> UPSC Prelims MCQs with detailed AI explanations are available for enrolled students. Purchase any batch to unlock full access.
+      </p>
+      <div class="flex flex-wrap justify-center gap-3 pt-2">
+        <a href="/courses" class="btn btn-primary text-sm">Explore Batches &amp; Enroll →</a>
+        <% if (!user) { %><a href="/login" class="btn btn-outline text-sm">Student Login</a><% } %>
+      </div>
     </div>
-  <% } %>
-  <div class="space-y-4">
-    <% for (const q of questions) { %>
-      <div class="bg-background rounded-xl border border-line p-5 space-y-2 text-xs">
-        <div class="flex items-center justify-between gap-2">
+  <% } else { %>
+    <div class="space-y-4">
+      <% for (const q of questions) { %>
+        <div class="bg-background rounded-xl border border-line p-5 space-y-2 text-xs">
           <div class="font-bold text-highlight"><%= q.subject %> • <%= q.topic %></div>
-          <% if (q.isLocked) { %><span class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-bold">🔒 Locked</span><% } %>
-        </div>
-        <% if (q.isLocked) { %>
-          <p class="text-sm font-semibold text-muted"><%= q.question %></p>
-          <div class="bg-surface-hover rounded-lg border border-line p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <span class="text-body">🔒 Enroll in any batch to view options, answer key, and AI Breakdown.</span>
-            <a href="/courses" class="btn btn-primary text-xs shrink-0">Unlock Batch →</a>
-          </div>
-        <% } else { %>
           <p class="text-sm font-semibold text-body"><%= q.question %></p>
           <ul class="space-y-1 text-body">
             <% for (const opt of q.options) { %><li><strong><%= opt.key %>.</strong> <%= opt.text %></li><% } %>
@@ -39,9 +38,9 @@
             <summary class="cursor-pointer font-bold text-highlight">Show Answer &amp; AI Breakdown</summary>
             <p class="mt-2"><strong>Correct:</strong> <%= q.correct_answer %> — <%= q.ai.explanation || q.ai.coreConcept || '' %></p>
           </details>
-        <% } %>
-      </div>
-    <% } %>
-  </div>
+        </div>
+      <% } %>
+    </div>
+  <% } %>
 </div>
 <%- include('../partials/footer') %>

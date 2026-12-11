@@ -1100,7 +1100,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       }).toString(),
     });
     assert.equal(addQRes.status, 302);
-    const aiPilotPage = await new Client().request('/ai-pilot');
+    const aiPilotPage = await tClient.request('/ai-pilot');
     assert.equal(aiPilotPage.status, 200);
     assert.ok((await aiPilotPage.text()).includes(explText));
 
@@ -1140,7 +1140,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     for (let i = 1; i <= 3; i++) {
       db.prepare(
         `INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published)
-         VALUES (?, ?, 'Polity', ?, ?, '2026-12-10', 1)`
+         VALUES (?, ?, 'Polity', ?, ?, '2099-12-31', 1)`
       ).run(`Lock CA Title ${i}`, `lock-ca-${i}-${Date.now()}`, `Summary CA ${i}`, `Secret Full Content CA ${i}`);
       db.prepare(
         `INSERT INTO prelims_questions (subject, topic, question, options_json, correct_answer, ai_analysis_json, is_public)
@@ -1174,8 +1174,8 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
 
     const aiUnpaid = await unpaidClient.getText('/ai-pilot');
     assert.equal(aiUnpaid.res.status, 200);
-    assert.ok(aiUnpaid.text.includes('Lock MCQ Question 3?'));
-    assert.ok(aiUnpaid.text.includes('🔒 Locked'));
+    assert.ok(aiUnpaid.text.includes('Prelims Practice Locked'));
+    assert.ok(!aiUnpaid.text.includes('Lock MCQ Question 3?'));
 
     const testsOrdered = db.prepare('SELECT id FROM tests WHERE is_published = 1 ORDER BY id DESC').all();
     assert.ok(testsOrdered.length >= 3);
@@ -1199,6 +1199,121 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.ok(caPaid.text.includes('Secret Full Content CA 1'));
 
     const aiPaid = await unpaidClient.getText('/ai-pilot');
-    assert.ok(!aiPaid.text.includes('🔒 Locked'));
+    assert.ok(!aiPaid.text.includes('Prelims Practice Locked'));
+    assert.ok(aiPaid.text.includes('Lock MCQ Question 3?'));
+  });
+
+  it('serves agent-ready sitemap.xml, robots.txt, llms.txt, MCP server card, Markdown negotiation, Link headers, JSON-LD, SEO meta, and WebMCP tools', async () => {
+    const anon = new Client();
+
+    const robots = await anon.getText('/robots.txt');
+    assert.equal(robots.res.status, 200);
+    assert.ok(robots.text.includes('Sitemap:'));
+    assert.ok(robots.text.includes('Content-Signal: search=yes, ai-train=no'));
+    assert.ok(robots.text.includes('Disallow: /manage/'));
+
+    const sitemap = await anon.getText('/sitemap.xml');
+    assert.equal(sitemap.res.status, 200);
+    assert.match(sitemap.res.headers.get('content-type') || '', /xml/);
+    assert.ok(sitemap.text.includes('<urlset'));
+    assert.ok(sitemap.text.includes('/courses'));
+
+    const llms = await anon.getText('/llms.txt');
+    assert.equal(llms.res.status, 200);
+    assert.ok(llms.text.includes('NXT IAS Academy'));
+    assert.ok(llms.text.includes('/courses'));
+
+    const mcpCardRes = await anon.request('/.well-known/mcp/server-card.json');
+    assert.equal(mcpCardRes.status, 200);
+    const mcpCard = await mcpCardRes.json();
+    assert.equal(mcpCard.serverInfo.name, 'nxtias-webmcp');
+    assert.ok(mcpCard.transport && mcpCard.transport.endpoint);
+    assert.equal(mcpCard.capabilities.tools, true);
+
+    const homeHtml = await anon.getText('/');
+    assert.equal(homeHtml.res.status, 200);
+    assert.ok((homeHtml.res.headers.get('link') || '').includes('/llms.txt'));
+    assert.ok(homeHtml.text.includes('<meta name="description"'));
+    assert.ok(homeHtml.text.includes('<link rel="canonical"'));
+    assert.ok(homeHtml.text.includes('application/ld+json'));
+    assert.ok(homeHtml.text.includes('EducationalOrganization'));
+    assert.ok(homeHtml.text.includes('LocalBusiness'));
+    assert.ok(homeHtml.text.includes('sameAs'));
+    assert.ok(homeHtml.text.includes('FAQPage'));
+    assert.ok(homeHtml.text.includes('mailto:'));
+    assert.ok(homeHtml.text.includes('tel:'));
+
+    const homeMdRes = await anon.request('/', { headers: { Accept: 'text/markdown' } });
+    assert.equal(homeMdRes.status, 200);
+    assert.match(homeMdRes.headers.get('content-type') || '', /text\/markdown/);
+    assert.ok((await homeMdRes.text()).includes('# NXT IAS'));
+
+    const uiJs = await anon.getText('/static/js/shared/ui.js');
+    assert.equal(uiJs.res.status, 200);
+    assert.ok(uiJs.text.includes('navigator.modelContext.registerTool'));
+  });
+
+  it('skips malformed pipe-table rows in bulk upload and scopes saved CA bookmarks in SQL', async () => {
+    const { hashPassword } = require('../src/auth');
+    const tClient = new Client();
+    await tClient.login('faculty_ramanathan', FACULTY_TEST_PASSWORD);
+    const tCsrf = await tClient.getCsrfToken('/teacher/test-builder');
+    const mixed = [
+      '| Question | Malformed Valid Q1? |',
+      '| Option | Opt A |',
+      '| Option | Opt B | correct |',
+      '| Explanation | Good explanation |',
+      'Broken row without pipes',
+      '| Question | Incomplete Q without options? |',
+      '| Option | Only one opt |',
+    ].join('\n');
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', tCsrf);
+    fd.append('action', 'bulk_upload');
+    fd.append('new_test_title', 'Malformed Filter Test');
+    fd.append('q_subject', 'Polity');
+    fd.append('bulk_text', mixed);
+    const upRes = await tClient.request('/teacher/test-builder', { method: 'POST', body: fd });
+    assert.equal(upRes.status, 302);
+    const createdT = db.prepare("SELECT id FROM tests WHERE title = 'Malformed Filter Test'").get();
+    assert.ok(createdT);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM test_questions WHERE test_id = ?').get(createdT.id).c, 1);
+
+    // Unpaid student cannot bookmark locked article (idx >= 2), while paid student sees older bookmarks beyond LIMIT 25
+    const unpaid2Name = 'unpaid_bm_' + Date.now();
+    const unpaid2Id = db
+      .prepare("INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Unpaid BM', 'student', 'Approved', 1)")
+      .run(unpaid2Name, `${unpaid2Name}@nxtias.in`, hashPassword('UnpaidBm!2026')).lastInsertRowid;
+    const unpaidBmClient = new Client();
+    await unpaidBmClient.login(unpaid2Name, 'UnpaidBm!2026');
+
+    const oldArtId = db
+      .prepare(
+        "INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published) VALUES ('Very Old Bookmarked CA', ?, 'Economy', 'Old sum', 'Old full', '2020-01-01', 1)"
+      )
+      .run('old-bm-' + Date.now()).lastInsertRowid;
+    for (let i = 0; i < 26; i++) {
+      db.prepare(
+        "INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published) VALUES (?, ?, 'Polity', 'S', 'C', '2099-12-31', 1)"
+      ).run(`Filler CA ${i}`, `filler-ca-${i}-${Date.now()}`);
+    }
+    const bmCsrf = await unpaidBmClient.getCsrfToken('/current-affairs');
+    const lockedBmRes = await unpaidBmClient.request(`/current-affairs/${oldArtId}/bookmark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: bmCsrf }).toString(),
+    });
+    assert.equal(lockedBmRes.status, 403);
+
+    const batchRow = db.prepare('SELECT id, course_id FROM batches LIMIT 1').get();
+    db.prepare("INSERT INTO enrollments (user_id, course_id, batch_id, status) VALUES (?, ?, ?, 'Active')").run(
+      unpaid2Id,
+      batchRow.course_id,
+      batchRow.id
+    );
+    db.prepare('INSERT OR IGNORE INTO article_bookmarks (user_id, article_id) VALUES (?, ?)').run(unpaid2Id, oldArtId);
+    const bmPage = await unpaidBmClient.getText('/current-affairs?bookmarked=1');
+    assert.equal(bmPage.res.status, 200);
+    assert.ok(bmPage.text.includes('Very Old Bookmarked CA'));
   });
 });

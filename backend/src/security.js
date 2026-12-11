@@ -23,8 +23,19 @@ function cacheGet(key) {
   }
   return entry.val;
 }
+const MEM_STORE_MAX = 10000;
 function cacheSet(key, val, ttlSeconds = 60) {
-  _memStore.set(key, { val, exp: Date.now() + ttlSeconds * 1000 });
+  const now = Date.now();
+  if (_memStore.size >= MEM_STORE_MAX && !_memStore.has(key)) {
+    for (const [k, entry] of _memStore.entries()) {
+      if (entry.exp && now > entry.exp) _memStore.delete(k);
+    }
+    if (_memStore.size >= MEM_STORE_MAX) {
+      const oldest = _memStore.keys().next().value;
+      if (oldest !== undefined) _memStore.delete(oldest);
+    }
+  }
+  _memStore.set(key, { val, exp: now + ttlSeconds * 1000 });
 }
 function cacheDel(key) {
   _memStore.delete(key);

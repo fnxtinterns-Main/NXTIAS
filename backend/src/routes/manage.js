@@ -238,16 +238,23 @@ router.post("/refunds/process", adminRequired, (req, res) => {
     return res.redirect("/manage/refunds/process");
   }
   const enr = db.prepare("SELECT * FROM enrollments WHERE id = ?").get(pay.enrollment_id);
-  db.prepare("INSERT INTO refunds (payment_id, reason, amount, status, processed_by) VALUES (?, ?, ?, 'Processed', ?)").run(
-    pay.id,
-    (req.body.reason || "Admin approved refund").trim(),
-    pay.amount,
-    req.user.id
-  );
-  db.prepare("UPDATE payments SET status = 'Refunded' WHERE id = ?").run(pay.id);
-  db.prepare("UPDATE enrollments SET status = 'Cancelled' WHERE id = ?").run(enr.id);
-  if (enr.status === "Active") {
-    db.prepare("UPDATE batches SET seats_filled = MAX(0, seats_filled - 1) WHERE id = ?").run(enr.batch_id);
+  db.exec("BEGIN");
+  try {
+    db.prepare("INSERT INTO refunds (payment_id, reason, amount, status, processed_by) VALUES (?, ?, ?, 'Processed', ?)").run(
+      pay.id,
+      (req.body.reason || "Admin approved refund").trim(),
+      pay.amount,
+      req.user.id
+    );
+    db.prepare("UPDATE payments SET status = 'Refunded' WHERE id = ?").run(pay.id);
+    db.prepare("UPDATE enrollments SET status = 'Cancelled' WHERE id = ?").run(enr.id);
+    if (enr.status === "Active") {
+      db.prepare("UPDATE batches SET seats_filled = MAX(0, seats_filled - 1) WHERE id = ?").run(enr.batch_id);
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
   }
   logAudit(req, "REFUND_PROCESSED", "Payment", pay.id, { amount: pay.amount });
   setFlash(req, "success", `Refund processed for ${pay.invoice_number}.`);

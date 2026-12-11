@@ -5,7 +5,8 @@
         <h3 class="text-on-secondary font-bold text-lg">NXT IAS Academy</h3>
         <p class="text-xs leading-relaxed text-on-secondary-muted">Futurenxt Edutech Pvt. Ltd. • Structured UPSC Civil Services preparation combining academic rigor, AI analytics, and mentorship.</p>
         <div class="space-y-1.5 text-xs text-on-secondary-muted">
-          <div><strong class="text-on-secondary">Phone:</strong> <%= company.phone %></div>
+          <div><strong class="text-on-secondary">Phone:</strong> <a href="tel:<%= String(company.phone || '+919801506511').replace(/[^+\d]/g, '') %>" class="hover:text-accent transition"><%= company.phone %></a></div>
+          <div><strong class="text-on-secondary">Email:</strong> <a href="mailto:<%= company.email || 'info@nxtias.in' %>" class="hover:text-accent transition"><%= company.email || 'info@nxtias.in' %></a></div>
           <div><strong class="text-on-secondary">Ranchi:</strong> 505A, 5th Floor, Mahabir Tower, Main Road</div>
           <div><strong class="text-on-secondary">Patna:</strong> 3rd Floor, Krishna Building, S P Verma Road</div>
         </div>

@@ -93,26 +93,94 @@ app.use(
   })
 );
 
-app.use("/static", express.static(path.join(__dirname, "..", "frontend", "static"), { maxAge: "1h" }));
+app.use(
+  "/static",
+  express.static(path.join(__dirname, "..", "frontend", "static"), {
+    maxAge: "30d",
+    etag: true,
+    lastModified: true,
+  })
+);
 
 app.use(loadUserMiddleware);
 app.use(csrfMiddleware);
 
 app.use((req, res, next) => {
   const lang = req.cookies?.nxtias_lang === "hi" ? "hi" : "en";
-  res.locals.lang = lang;
-  res.locals.t = makeTranslator(lang);
-  res.locals.currentPath = req.path;
-  res.locals.activePromoCoupon = getActivePromoCoupon();
-  res.locals.flashes = req.session?.flashes || [];
-  if (req.session) req.session.flashes = [];
-  res.locals.company = {
+  const proto = req.headers["x-forwarded-proto"] ? String(req.headers["x-forwarded-proto"]).split(",")[0].trim() : req.protocol;
+  const host = req.get("host") || "nxtias.in";
+  const envSite = (process.env.CANONICAL_SITE_URL || "").trim().replace(/\/+$/, "");
+  const baseUrl = envSite || `${proto}://${host}`;
+  const cleanPath = req.path === "/" ? "/" : req.path.replace(/\/+$/, "");
+  const company = {
     gstin: process.env.COMPANY_GSTIN || "",
     cin: process.env.COMPANY_CIN || "",
     address: process.env.COMPANY_ADDRESS || "Ranchi & Patna",
     phone: process.env.COMPANY_PHONE || "+91 9801506511",
     whatsapp: process.env.COMPANY_WHATSAPP || "919801506511",
+    email: process.env.COMPANY_EMAIL || "info@nxtias.in",
   };
+  res.locals.lang = lang;
+  res.locals.t = makeTranslator(lang);
+  res.locals.currentPath = req.path;
+  res.locals.baseUrl = baseUrl;
+  res.locals.canonicalUrl = `${baseUrl}${cleanPath}`;
+  res.locals.metaDescriptionDefault =
+    "NXT IAS Academy — India's Premier UPSC CSE Hybrid Coaching in Patna & Ranchi with AI Pilot analytics, Ex-Bureaucrat mentorship, Prelims CBT mocks, and Daily Current Affairs.";
+  res.locals.defaultJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": ["EducationalOrganization", "LocalBusiness"],
+        "@id": `${baseUrl}/#organization`,
+        name: "NXT IAS Academy",
+        legalName: "Futurenxt Edutech Pvt. Ltd.",
+        url: baseUrl,
+        logo: `${baseUrl}/static/images/nxt-ias-logo.webp`,
+        description: res.locals.metaDescriptionDefault,
+        telephone: company.phone,
+        email: company.email,
+        address: {
+          "@type": "PostalAddress",
+          streetAddress: "505A, 5th Floor, Mahabir Tower, Main Road",
+          addressLocality: "Ranchi & Patna",
+          addressRegion: "JH / BR",
+          addressCountry: "IN",
+        },
+        sameAs: [
+          "https://www.instagram.com/nxtias/",
+          "https://www.youtube.com/@nxtias",
+          "https://www.linkedin.com/company/nxtias/",
+          "https://x.com/nxtias_in",
+        ],
+      },
+      {
+        "@type": "WebSite",
+        "@id": `${baseUrl}/#website`,
+        url: baseUrl,
+        name: "NXT IAS Academy",
+        publisher: { "@id": `${baseUrl}/#organization` },
+        potentialAction: {
+          "@type": "SearchAction",
+          target: `${baseUrl}/current-affairs?q={search_term_string}`,
+          "query-input": "required name=search_term_string",
+        },
+      },
+      {
+        "@type": "WebPage",
+        "@id": `${baseUrl}${cleanPath}#webpage`,
+        url: `${baseUrl}${cleanPath}`,
+        name: "NXT IAS Academy — UPSC CSE Hybrid Coaching",
+        isPartOf: { "@id": `${baseUrl}/#website` },
+        about: { "@id": `${baseUrl}/#organization` },
+        description: res.locals.metaDescriptionDefault,
+      },
+    ],
+  };
+  res.locals.activePromoCoupon = getActivePromoCoupon();
+  res.locals.flashes = req.session?.flashes || [];
+  if (req.session) req.session.flashes = [];
+  res.locals.company = company;
   next();
 });
 
