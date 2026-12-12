@@ -14,6 +14,7 @@
   <% if (typeof preloadHeroImage !== 'undefined' && preloadHeroImage) { %>
     <link rel="preload" as="image" href="<%= preloadHeroImage %>" fetchpriority="high" />
   <% } %>
+  <link rel="preload" as="style" href="/static/css/app.min.css" />
   <link rel="stylesheet" href="/static/css/app.min.css" />
   <script src="/static/js/shared/ui.js?v=3" defer></script>
   <% if (typeof extraJs !== 'undefined' && extraJs) { %>

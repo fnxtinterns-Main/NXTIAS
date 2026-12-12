@@ -953,13 +953,13 @@ router.post("/admin-2fa", async (req, res) => {
   if (!uid) return res.redirect("/login");
   const ip = getClientIp(req);
   if (isRateLimited(`rl:2fa:${ip}`, 5, 60)) {
-    setFlash(req, "error", "Too many 2FA attempts. Please wait a minute.");
+    res.locals.flashes = [{ type: "error", text: "Too many 2FA attempts. Please wait a minute." }];
     return res.status(429).render("public/admin_2fa");
   }
   const row = await db.get("SELECT * FROM users WHERE id = ? AND is_active = 1", uid);
   if (!row || !row.totp_enabled || !verifyTotpCode(req.body.totp_code, row.totp_secret)) {
     logAudit(req, "ADMIN_2FA_FAILED", "User", uid);
-    setFlash(req, "error", "Invalid 6-digit authenticator code.");
+    res.locals.flashes = [{ type: "error", text: "Invalid 6-digit authenticator code." }];
     return res.status(401).render("public/admin_2fa");
   }
   const nextUrl = req.session.pending2faNext || "";

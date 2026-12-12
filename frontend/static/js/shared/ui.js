@@ -206,12 +206,13 @@
       });
       dots.forEach(function (dot, idx) {
         const active = idx === current;
-        dot.setAttribute("aria-selected", active ? "true" : "false");
-        dot.classList.toggle("bg-accent", active);
-        dot.classList.toggle("w-6", active);
-        dot.classList.toggle("bg-background", !active);
-        dot.classList.toggle("w-2.5", !active);
-        dot.classList.toggle("opacity-80", !active);
+        dot.setAttribute("aria-pressed", active ? "true" : "false");
+        const pill = dot.firstElementChild || dot;
+        pill.classList.toggle("bg-accent", active);
+        pill.classList.toggle("w-6", active);
+        pill.classList.toggle("bg-background", !active);
+        pill.classList.toggle("w-2.5", !active);
+        pill.classList.toggle("opacity-80", !active);
       });
     }
 

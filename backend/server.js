@@ -9,6 +9,7 @@ const session = require("express-session");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
 const cors = require("cors");
+const compression = require("compression");
 const { rateLimit } = require("express-rate-limit");
 const { logger } = require("./src/logger");
 const { isTurnstileEnabled } = require("./src/validation");
@@ -35,6 +36,7 @@ app.ready = (async () => {
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
+app.use(compression());
 
 app.use(async (_req, _res, next) => {
   try {
