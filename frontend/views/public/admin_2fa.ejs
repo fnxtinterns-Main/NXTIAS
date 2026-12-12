@@ -1,0 +1,22 @@
+<%- include('../partials/head', { title: 'Admin 2FA Verification • NXT IAS' }) %>
+<%- include('../partials/navbar') %>
+
+<section class="section-pad">
+  <div class="container" style="max-width: 460px;">
+    <div class="surface-card">
+      <span class="badge-gold mb-1">2FA Verification</span>
+      <h1 class="gold-title mb-1">Enter Authenticator Code</h1>
+      <p class="muted-text mb-2">Enter the 6-digit TOTP code from your authenticator app to complete Admin sign-in.</p>
+      <form method="POST" action="/admin-2fa" class="royal-form">
+        <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+        <div class="form-group">
+          <label>6-Digit TOTP Code</label>
+          <input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus />
+        </div>
+        <button type="submit" class="btn btn-gold" style="width: 100%;">Verify &amp; Open Admin Deck</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<%- include('../partials/footer') %>

@@ -12,7 +12,7 @@ const ALLOWED_IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 const ALLOWED_DOC_EXT = new Set([".pdf", ".txt", ".md"]);
 const ALLOWED_VIDEO_EXT = new Set([".mp4", ".webm", ".mkv"]);
 
-// In-memory TTL store for rate limits, lockouts, OTPs, and promo cache
+// shortcut: single-process in-memory TTL store (sufficient for 1 Hostinger Node process; move reg_otp to DB if scaling to multiple workers)
 const _memStore = new Map();
 function cacheGet(key) {
   const entry = _memStore.get(key);
@@ -41,26 +41,26 @@ function cacheDel(key) {
   _memStore.delete(key);
 }
 
-// Periodic 60s sweep of expired in-memory rate-limit keys and SQLite sessions
-setInterval(() => {
+// Periodic 60s sweep of expired in-memory rate-limit keys and DB sessions
+setInterval(async () => {
   const now = Date.now();
   for (const [k, entry] of _memStore.entries()) {
     if (entry.exp && now > entry.exp) _memStore.delete(k);
   }
   try {
-    db.prepare("DELETE FROM http_sessions WHERE expires_at <= ?").run(now);
-    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE revoked = 0 AND datetime(expires_at) <= datetime('now')").run();
+    await db.run("DELETE FROM http_sessions WHERE expires_at <= ?", now);
+    await db.run("UPDATE auth_sessions SET revoked = 1 WHERE revoked = 0 AND expires_at <= ?", new Date().toISOString());
   } catch (_) {}
 }, 60 * 1000).unref();
 
 function createSqliteSessionStore(session) {
-  class SqliteSessionStore extends session.Store {
-    get(sid, cb) {
+  class DbSessionStore extends session.Store {
+    async get(sid, cb) {
       try {
-        const row = db.prepare("SELECT sess_json, expires_at FROM http_sessions WHERE sid = ?").get(sid);
+        const row = await db.get("SELECT sess_json, expires_at FROM http_sessions WHERE sid = ?", sid);
         if (!row) return cb(null, null);
-        if (row.expires_at <= Date.now()) {
-          db.prepare("DELETE FROM http_sessions WHERE sid = ?").run(sid);
+        if (Number(row.expires_at) <= Date.now()) {
+          await db.run("DELETE FROM http_sessions WHERE sid = ?", sid);
           return cb(null, null);
         }
         return cb(null, JSON.parse(row.sess_json));
@@ -68,21 +68,24 @@ function createSqliteSessionStore(session) {
         return cb(err);
       }
     }
-    set(sid, sess, cb) {
+    async set(sid, sess, cb) {
       try {
         const maxAge = sess?.cookie?.maxAge || 7 * 24 * 60 * 60 * 1000;
         const exp = sess?.cookie?.expires ? new Date(sess.cookie.expires).getTime() : Date.now() + maxAge;
-        db.prepare(
-          "INSERT INTO http_sessions (sid, sess_json, expires_at) VALUES (?, ?, ?) ON CONFLICT(sid) DO UPDATE SET sess_json = excluded.sess_json, expires_at = excluded.expires_at"
-        ).run(sid, JSON.stringify(sess), exp);
+        await db.run(
+          "INSERT INTO http_sessions (sid, sess_json, expires_at) VALUES (?, ?, ?) ON CONFLICT(sid) DO UPDATE SET sess_json = excluded.sess_json, expires_at = excluded.expires_at",
+          sid,
+          JSON.stringify(sess),
+          exp
+        );
         return cb && cb(null);
       } catch (err) {
         return cb && cb(err);
       }
     }
-    destroy(sid, cb) {
+    async destroy(sid, cb) {
       try {
-        db.prepare("DELETE FROM http_sessions WHERE sid = ?").run(sid);
+        await db.run("DELETE FROM http_sessions WHERE sid = ?", sid);
         return cb && cb(null);
       } catch (err) {
         return cb && cb(err);
@@ -92,7 +95,7 @@ function createSqliteSessionStore(session) {
       return this.set(sid, sess, cb);
     }
   }
-  return new SqliteSessionStore();
+  return new DbSessionStore();
 }
 
 function getClientIp(req) {
@@ -122,9 +125,15 @@ function logAudit(req, action, targetModel = "", targetId = "", metadata = {}) {
   try {
     const actorId = req?.user?.id || null;
     const ip = req ? getClientIp(req) : "";
-    db.prepare(
-      "INSERT INTO audit_logs (actor_id, action, target_model, target_id, ip_address, metadata_json) VALUES (?, ?, ?, ?, ?, ?)"
-    ).run(actorId, action, targetModel, String(targetId || ""), ip, JSON.stringify(metadata || {}));
+    db.run(
+      "INSERT INTO audit_logs (actor_id, action, target_model, target_id, ip_address, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
+      actorId,
+      action,
+      targetModel,
+      String(targetId || ""),
+      ip,
+      JSON.stringify(metadata || {})
+    ).catch(() => {});
   } catch (_) {}
 }
 
@@ -241,6 +250,23 @@ function safeRedirectTarget(role, nextUrl) {
   return fallback;
 }
 
+function wrapAsyncRouter(router) {
+  if (!router || !Array.isArray(router.stack)) return router;
+  for (const layer of router.stack) {
+    if (layer.route && Array.isArray(layer.route.stack)) {
+      for (const routeLayer of layer.route.stack) {
+        const fn = routeLayer.handle;
+        if (typeof fn === "function" && fn.length < 4 && !fn.__asyncWrapped) {
+          const wrapped = (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+          wrapped.__asyncWrapped = true;
+          routeLayer.handle = wrapped;
+        }
+      }
+    }
+  }
+  return router;
+}
+
 module.exports = {
   MEDIA_ROOT,
   ALLOWED_IMAGE_EXT,
@@ -261,4 +287,5 @@ module.exports = {
   verifyMultipartCsrf,
   createSqliteSessionStore,
   safeRedirectTarget,
+  wrapAsyncRouter,
 };

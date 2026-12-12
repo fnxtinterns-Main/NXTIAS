@@ -9,8 +9,10 @@ try {
   argon2 = null;
 }
 const jwt = require("jsonwebtoken");
+const { generateSecret, generateURI, verifySync } = require("otplib");
 const { db } = require("./db");
 const { cacheGet, cacheSet, cacheDel, getClientIp, getDeckUrl, logAudit } = require("./security");
+const { logger } = require("./logger");
 
 const _EPHEMERAL_DEV_JWT = crypto.randomBytes(32).toString("hex");
 const ACCESS_MINS = Number(process.env.JWT_ACCESS_MINUTES || 30);
@@ -20,7 +22,7 @@ const SESSION_COOKIE = "nxtias_session_key";
 const ACCESS_COOKIE = "nxtias_access_token";
 const REFRESH_COOKIE = "nxtias_refresh_token";
 const USER_COLUMNS =
-  "id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified, dpdpa_consent, dpdpa_consent_at, phone, medium, target_year, optional_subject, erasure_requested_at, created_at, oauth_provider, oauth_sub";
+  "id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified, dpdpa_consent, dpdpa_consent_at, phone, medium, target_year, optional_subject, erasure_requested_at, created_at, oauth_provider, oauth_sub, totp_enabled";
 
 function getJwtSecret() {
   const env = (process.env.JWT_SECRET_KEY || process.env.JWT_SECRET || "").trim();
@@ -188,7 +190,8 @@ function rotatePasswordHashOnLogin(user, plain) {
   setImmediate(async () => {
     try {
       const nextHash = argon2 && ARGON2_OPTS ? await argon2.hash(peppered, ARGON2_OPTS) : hashWithScrypt(plain);
-      db.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?").run(
+      await db.run(
+        "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
         nextHash,
         userId,
         expectedOldHash
@@ -301,7 +304,7 @@ function clearAuthCookies(res) {
  * Unified issuer for Email/Password, OAuth 2.0, Registration, and API logins.
  * Persists a role-bound Session Key + OAuth Access/Refresh token pair.
  */
-function issueAuthSession(req, res, user, authMethod = "password") {
+async function issueAuthSession(req, res, user, authMethod = "password") {
   const role = getUserRole(user);
   const scope = getDeckScope(role);
   const sessionKey = crypto.randomBytes(32).toString("hex");
@@ -311,10 +314,19 @@ function issueAuthSession(req, res, user, authMethod = "password") {
   const ip = req ? getClientIp(req) : "";
   const ua = req ? String(req.headers?.["user-agent"] || "").slice(0, 250) : "";
 
-  db.prepare(
+  await db.run(
     `INSERT INTO auth_sessions (session_key, user_id, role, auth_method, access_jti, refresh_jti, ip_address, user_agent, expires_at, revoked)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
-  ).run(sessionKey, user.id, role, authMethod, accessJti, refreshJti, ip, ua, expiresAt);
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+    sessionKey,
+    user.id,
+    role,
+    authMethod,
+    accessJti,
+    refreshJti,
+    ip,
+    ua,
+    expiresAt
+  );
 
   const accessToken = createAccessToken(user, sessionKey, accessJti);
   const refreshToken = createRefreshToken(user, sessionKey, refreshJti);
@@ -343,7 +355,7 @@ function issueAuthSession(req, res, user, authMethod = "password") {
   };
 }
 
-function rotateRefreshSession(refreshToken, req = null, res = null, explicitSessionKey = "") {
+async function rotateRefreshSession(refreshToken, req = null, res = null, explicitSessionKey = "") {
   const { payload, error } = decodeJwt(refreshToken, "refresh");
   if (error || !payload) return { bundle: null, user: null, session: null, error: error || "Invalid refresh token." };
 
@@ -361,27 +373,28 @@ function rotateRefreshSession(refreshToken, req = null, res = null, explicitSess
     return { bundle: null, user: null, session: null, error: "Session key does not match refresh token." };
   }
 
-  const sess = db.prepare("SELECT * FROM auth_sessions WHERE session_key = ? AND revoked = 0").get(payload.sid);
+  const sess = await db.get("SELECT * FROM auth_sessions WHERE session_key = ? AND revoked = 0", payload.sid);
   if (!sess) return { bundle: null, user: null, session: null, error: "Session key has been revoked or does not exist." };
   if (new Date(sess.expires_at).getTime() <= Date.now()) {
-    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sess.session_key);
+    await db.run("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?", sess.session_key);
     return { bundle: null, user: null, session: null, error: "Session key has expired." };
   }
 
-  const user = db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ? AND is_active = 1`).get(Number(payload.sub));
+  const user = await db.get(`SELECT ${USER_COLUMNS} FROM users WHERE id = ? AND is_active = 1`, Number(payload.sub));
   if (!user || user.id !== sess.user_id) {
     return { bundle: null, user: null, session: null, error: "User account is inactive or missing." };
   }
 
   const dbRole = getUserRole(user);
   if (sess.refresh_jti !== payload.jti || sess.role !== dbRole || payload.role !== dbRole || payload.scope !== getDeckScope(dbRole)) {
-    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sess.session_key);
+    await db.run("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?", sess.session_key);
     return { bundle: null, user: null, session: null, error: "Role binding mismatch or refresh token replay detected." };
   }
 
   const newAccessJti = crypto.randomUUID();
   const newRefreshJti = crypto.randomUUID();
-  db.prepare("UPDATE auth_sessions SET access_jti = ?, refresh_jti = ? WHERE session_key = ?").run(
+  await db.run(
+    "UPDATE auth_sessions SET access_jti = ?, refresh_jti = ? WHERE session_key = ?",
     newAccessJti,
     newRefreshJti,
     sess.session_key
@@ -414,7 +427,7 @@ function rotateRefreshSession(refreshToken, req = null, res = null, explicitSess
   };
 }
 
-function revokeAuthSession(req, res) {
+async function revokeAuthSession(req, res) {
   const candidates = new Set();
   if (req?.session?.sessionKey) candidates.add(req.session.sessionKey);
   if (req?.cookies?.[SESSION_COOKIE]) candidates.add(req.cookies[SESSION_COOKIE]);
@@ -430,20 +443,20 @@ function revokeAuthSession(req, res) {
   }
 
   for (const sk of candidates) {
-    if (sk) db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sk);
+    if (sk) await db.run("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?", sk);
   }
   clearAuthCookies(res);
 }
 
-function revokeAllUserSessions(userId) {
+async function revokeAllUserSessions(userId) {
   if (!userId) return;
-  db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE user_id = ?").run(Number(userId));
+  await db.run("UPDATE auth_sessions SET revoked = 1 WHERE user_id = ?", Number(userId));
 }
 
 /**
  * Validates BOTH the OAuth 2.0 Access Token AND the server-side Session Key + Role Binding.
  */
-function resolveAuthenticatedContext(req, res) {
+async function resolveAuthenticatedContext(req, res) {
   const authHdr = req.headers.authorization || "";
   const hasBearer = authHdr.startsWith("Bearer ");
   const bearerToken = hasBearer ? authHdr.slice(7).trim() : "";
@@ -476,7 +489,7 @@ function resolveAuthenticatedContext(req, res) {
       if (payload.sid !== sessionKey) {
         return { user: null, role: "anonymous", error: "OAuth token session binding mismatch." };
       }
-      const checked = verifyPayloadAgainstSession(payload);
+      const checked = await verifyPayloadAgainstSession(payload);
       if (checked.user) return checked;
       return checked;
     }
@@ -487,7 +500,7 @@ function resolveAuthenticatedContext(req, res) {
 
   // Access token missing or expired -> attempt seamless refresh rotation bound to the exact same sessionKey
   if (cookieRefresh) {
-    const rotated = rotateRefreshSession(cookieRefresh, req, res);
+    const rotated = await rotateRefreshSession(cookieRefresh, req, res);
     if (rotated.user && rotated.session && rotated.session.session_key === sessionKey) {
       const role = getUserRole(rotated.user);
       return {
@@ -511,65 +524,69 @@ function resolveAuthenticatedContext(req, res) {
   return { user: null, role: "anonymous", error: "Authentication expired or invalid." };
 }
 
-function verifyPayloadAgainstSession(payload) {
-  const sess = db.prepare("SELECT * FROM auth_sessions WHERE session_key = ? AND revoked = 0").get(payload.sid);
+async function verifyPayloadAgainstSession(payload) {
+  const sess = await db.get("SELECT * FROM auth_sessions WHERE session_key = ? AND revoked = 0", payload.sid);
   if (!sess) return { user: null, role: "anonymous", error: "Session key is revoked or invalid." };
   if (new Date(sess.expires_at).getTime() <= Date.now()) {
-    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sess.session_key);
+    await db.run("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?", sess.session_key);
     return { user: null, role: "anonymous", error: "Session key has expired." };
   }
   if (sess.access_jti !== payload.jti || sess.user_id !== Number(payload.sub)) {
     return { user: null, role: "anonymous", error: "OAuth token does not match active session." };
   }
 
-  const user = db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ? AND is_active = 1`).get(sess.user_id);
+  const user = await db.get(`SELECT ${USER_COLUMNS} FROM users WHERE id = ? AND is_active = 1`, sess.user_id);
   if (!user) return { user: null, role: "anonymous", error: "User account is inactive or missing." };
 
   const dbRole = getUserRole(user);
   if (sess.role !== dbRole || payload.role !== dbRole || payload.scope !== getDeckScope(dbRole)) {
-    db.prepare("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?").run(sess.session_key);
+    await db.run("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?", sess.session_key);
     return { user: null, role: "anonymous", error: "Session role mismatch; please sign in again." };
   }
 
   return { user, role: dbRole, session: sess, jwtPayload: { ...payload, role: dbRole }, error: null };
 }
 
-function loadUserMiddleware(req, res, next) {
-  const isTokenRefreshRoute = req.path === "/auth/refresh" || req.path === "/api/auth/refresh" || req.path === "/oauth/token";
-  if (isTokenRefreshRoute) {
-    req.user = null;
-    req.authSession = null;
-    req.jwtUser = null;
-    res.locals.user = null;
-    res.locals.userRole = "anonymous";
-    res.locals.deckUrl = "/login";
-    return next();
-  }
-  const ctx = resolveAuthenticatedContext(req, res);
-  if (!ctx.user) {
-    const hadStaleBrowserAuth = Boolean(
-      req.session?.userId ||
-        req.session?.sessionKey ||
-        req.cookies?.[SESSION_COOKIE] ||
-        req.cookies?.[ACCESS_COOKIE] ||
-        req.cookies?.[REFRESH_COOKIE]
-    );
-    if (hadStaleBrowserAuth && !req.headers.authorization && !req.headers["x-session-key"]) {
-      if (req.session) {
-        delete req.session.userId;
-        delete req.session.sessionKey;
-        delete req.session.role;
-      }
-      clearAuthCookies(res);
+async function loadUserMiddleware(req, res, next) {
+  try {
+    const isTokenRefreshRoute = req.path === "/auth/refresh" || req.path === "/api/auth/refresh" || req.path === "/oauth/token";
+    if (isTokenRefreshRoute) {
+      req.user = null;
+      req.authSession = null;
+      req.jwtUser = null;
+      res.locals.user = null;
+      res.locals.userRole = "anonymous";
+      res.locals.deckUrl = "/login";
+      return next();
     }
+    const ctx = await resolveAuthenticatedContext(req, res);
+    if (!ctx.user) {
+      const hadStaleBrowserAuth = Boolean(
+        req.session?.userId ||
+          req.session?.sessionKey ||
+          req.cookies?.[SESSION_COOKIE] ||
+          req.cookies?.[ACCESS_COOKIE] ||
+          req.cookies?.[REFRESH_COOKIE]
+      );
+      if (hadStaleBrowserAuth && !req.headers.authorization && !req.headers["x-session-key"]) {
+        if (req.session) {
+          delete req.session.userId;
+          delete req.session.sessionKey;
+          delete req.session.role;
+        }
+        clearAuthCookies(res);
+      }
+    }
+    req.user = sanitizeUser(ctx.user);
+    req.authSession = ctx.session || null;
+    req.jwtUser = ctx.jwtPayload || null;
+    res.locals.user = req.user;
+    res.locals.userRole = ctx.user ? ctx.role : "anonymous";
+    res.locals.deckUrl = ctx.user ? getDeckUrl(ctx.role) : "/login";
+    return next();
+  } catch (err) {
+    return next(err);
   }
-  req.user = sanitizeUser(ctx.user);
-  req.authSession = ctx.session || null;
-  req.jwtUser = ctx.jwtPayload || null;
-  res.locals.user = req.user;
-  res.locals.userRole = ctx.user ? ctx.role : "anonymous";
-  res.locals.deckUrl = ctx.user ? getDeckUrl(ctx.role) : "/login";
-  next();
 }
 
 function roleRequired(...allowedRoles) {
@@ -620,33 +637,37 @@ function loginRequired(req, res, next) {
 
 function jwtRequired(allowedRoles = null) {
   const allowed = allowedRoles ? new Set(allowedRoles) : null;
-  return (req, res, next) => {
-    const ctx = resolveAuthenticatedContext(req, res);
-    if (!ctx.user || !ctx.session) {
-      return res.status(401).json({
-        error: ctx.error || "Unauthorized: valid OAuth token and Session Key required.",
-        redirect_to: "/login",
-      });
+  return async (req, res, next) => {
+    try {
+      const ctx = await resolveAuthenticatedContext(req, res);
+      if (!ctx.user || !ctx.session) {
+        return res.status(401).json({
+          error: ctx.error || "Unauthorized: valid OAuth token and Session Key required.",
+          redirect_to: "/login",
+        });
+      }
+      if (allowed && !allowed.has(ctx.role)) {
+        const ownDeck = getDeckUrl(ctx.role);
+        logAudit(req, "API_PERMISSION_DENIED", "Endpoint", req.originalUrl, {
+          user_role: ctx.role,
+          required: [...allowed],
+          redirect_to: ownDeck,
+        });
+        res.setHeader("X-Redirect-Deck", ownDeck);
+        return res.status(403).json({
+          error: "Cross-deck access forbidden.",
+          role: ctx.role,
+          redirect_to: ownDeck,
+          allowed_deck: ownDeck,
+        });
+      }
+      req.user = sanitizeUser(ctx.user);
+      req.authSession = ctx.session;
+      req.jwtUser = ctx.jwtPayload;
+      return next();
+    } catch (err) {
+      return next(err);
     }
-    if (allowed && !allowed.has(ctx.role)) {
-      const ownDeck = getDeckUrl(ctx.role);
-      logAudit(req, "API_PERMISSION_DENIED", "Endpoint", req.originalUrl, {
-        user_role: ctx.role,
-        required: [...allowed],
-        redirect_to: ownDeck,
-      });
-      res.setHeader("X-Redirect-Deck", ownDeck);
-      return res.status(403).json({
-        error: "Cross-deck access forbidden.",
-        role: ctx.role,
-        redirect_to: ownDeck,
-        allowed_deck: ownDeck,
-      });
-    }
-    req.user = sanitizeUser(ctx.user);
-    req.authSession = ctx.session;
-    req.jwtUser = ctx.jwtPayload;
-    next();
   };
 }
 
@@ -658,15 +679,16 @@ async function authenticateIdentifierAsync(identifier, password) {
   if (cacheGet(lockKey)) return { user: null, locked: true };
 
   const user =
-    db.prepare(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(username) = ? AND is_active = 1`).get(norm) ||
+    (await db.get(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(username) = ? AND is_active = 1`, norm)) ||
     (norm.includes("@")
-      ? db.prepare(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(email) = ? AND is_active = 1`).get(norm)
+      ? await db.get(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(email) = ? AND is_active = 1`, norm)
       : null);
 
   if (!user || !(await verifyPasswordAsync(password, user.password_hash))) {
     const fails = (cacheGet(failKey) || 0) + 1;
     cacheSet(failKey, fails, 900);
     if (fails >= 10) cacheSet(lockKey, true, 900);
+    logger.warn({ event: "auth_failed", identifier: norm, fails, locked: fails >= 10 }, "Failed login attempt");
     return { user: null, locked: false };
   }
   cacheDel(failKey);
@@ -675,29 +697,8 @@ async function authenticateIdentifierAsync(identifier, password) {
   return { user: sanitizeUser(user), locked: false };
 }
 
-function authenticateIdentifier(identifier, password) {
-  const norm = (identifier || "").trim().toLowerCase();
-  if (!norm || !password) return { user: null, locked: false };
-  const lockKey = `auth_lock:${norm}`;
-  const failKey = `auth_fail:${norm}`;
-  if (cacheGet(lockKey)) return { user: null, locked: true };
-
-  const user =
-    db.prepare(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(username) = ? AND is_active = 1`).get(norm) ||
-    (norm.includes("@")
-      ? db.prepare(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(email) = ? AND is_active = 1`).get(norm)
-      : null);
-
-  if (!user || !verifyPassword(password, user.password_hash)) {
-    const fails = (cacheGet(failKey) || 0) + 1;
-    cacheSet(failKey, fails, 900);
-    if (fails >= 10) cacheSet(lockKey, true, 900);
-    return { user: null, locked: false };
-  }
-  cacheDel(failKey);
-  cacheDel(lockKey);
-  rotatePasswordHashOnLogin(user, password);
-  return { user: sanitizeUser(user), locked: false };
+async function authenticateIdentifier(identifier, password) {
+  return authenticateIdentifierAsync(identifier, password);
 }
 
 function createEmailVerifyToken(user) {
@@ -714,9 +715,29 @@ function verifyEmailToken(token) {
   return { userId: Number(payload.sub), email: String(payload.email).toLowerCase() };
 }
 
-function getTeacherFaculty(user) {
+async function getTeacherFaculty(user) {
   if (!user) return null;
-  return db.prepare("SELECT * FROM faculty WHERE user_id = ?").get(user.id) || null;
+  return (await db.get("SELECT * FROM faculty WHERE user_id = ?", user.id)) || null;
+}
+
+function generateTotpSecret() {
+  return generateSecret();
+}
+
+function generateTotpUri(label, secret) {
+  return generateURI({ issuer: "NXT IAS", label: String(label || "admin"), secret });
+}
+
+function verifyTotpCode(token, secret) {
+  const cleanTok = String(token || "").replace(/\s+/g, "");
+  const cleanSec = String(secret || "").trim();
+  if (!/^\d{6}$/.test(cleanTok) || !cleanSec) return false;
+  try {
+    const res = verifySync({ token: cleanTok, secret: cleanSec });
+    return Boolean(res && res.valid);
+  } catch {
+    return false;
+  }
 }
 
 module.exports = {
@@ -752,4 +773,7 @@ module.exports = {
   checkLoginEligibility,
   isValidEmail,
   getTeacherFaculty,
+  generateTotpSecret,
+  generateTotpUri,
+  verifyTotpCode,
 };

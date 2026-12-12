@@ -34,7 +34,9 @@ const {
   revokeAuthSession,
   validatePasswordStrength,
   verifyEmailToken,
+  verifyTotpCode,
 } = require("../auth");
+const { contactSchema, parseWithSchema, registerSchema, sanitizePlainText, verifyTurnstile } = require("../validation");
 const {
   calculateCouponDiscount,
   computeCheckoutTotals,
@@ -43,6 +45,7 @@ const {
   hasPaidBatchAccess,
   istDateString,
   sendMailSafe,
+  sendWelcomeEmail,
   verifyRazorpaySignature,
 } = require("../services");
 
@@ -74,12 +77,13 @@ router.get("/lang/toggle", (req, res) => {
   return res.redirect("/");
 });
 
-function attachNextBatches(courses) {
+async function attachNextBatches(courses) {
   if (!courses.length) return;
   const ids = courses.map((c) => c.id);
-  const rows = db
-    .prepare(`SELECT * FROM batches WHERE course_id IN (${ids.map(() => "?").join(",")}) ORDER BY start_date ASC, id ASC`)
-    .all(...ids);
+  const rows = await db.all(
+    `SELECT * FROM batches WHERE course_id IN (${ids.map(() => "?").join(",")}) ORDER BY start_date ASC, id ASC`,
+    ...ids
+  );
   const firstByCourse = new Map();
   for (const b of rows) {
     if (!firstByCourse.has(b.course_id)) firstByCourse.set(b.course_id, b);
@@ -117,7 +121,7 @@ router.get("/robots.txt", (req, res) => {
   );
 });
 
-router.get("/sitemap.xml", (req, res) => {
+router.get("/sitemap.xml", async (req, res) => {
   const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
   const staticPaths = [
     "/",
@@ -134,7 +138,7 @@ router.get("/sitemap.xml", (req, res) => {
     "/refund-policy",
     "/grievance",
   ];
-  const courseSlugs = db.prepare("SELECT slug FROM courses ORDER BY id ASC").all().map((c) => `/courses/${c.slug}`);
+  const courseSlugs = (await db.all("SELECT slug FROM courses ORDER BY id ASC")).map((c) => `/courses/${c.slug}`);
   const allPaths = [...staticPaths, ...courseSlugs];
   const lastmod = new Date().toISOString().slice(0, 10);
   const urlsXml = allPaths
@@ -146,9 +150,9 @@ router.get("/sitemap.xml", (req, res) => {
   );
 });
 
-router.get("/llms.txt", (req, res) => {
+router.get("/llms.txt", async (req, res) => {
   const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-  const courses = db.prepare("SELECT title, slug, fee FROM courses ORDER BY id LIMIT 10").all();
+  const courses = await db.all("SELECT title, slug, fee FROM courses ORDER BY id LIMIT 10");
   const courseLines = courses.map((c) => `- [${c.title}](${baseUrl}/courses/${c.slug}): ₹${Number(c.fee || 0).toLocaleString("en-IN")} + 18% GST`);
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   return res.send(
@@ -213,7 +217,7 @@ router.get("/.well-known/mcp/server-card.json", (req, res) => {
   });
 });
 
-router.get("/", (req, res) => {
+router.get("/", async (req, res) => {
   res.setHeader(
     "Link",
     [
@@ -222,21 +226,22 @@ router.get("/", (req, res) => {
       '</sitemap.xml>; rel="sitemap"; type="application/xml"',
     ].join(", ")
   );
-  const featuredCourses = db.prepare("SELECT * FROM courses WHERE is_featured = 1 ORDER BY id LIMIT 3").all();
-  attachNextBatches(featuredCourses);
-  const mentors = db.prepare("SELECT * FROM faculty ORDER BY id LIMIT 4").all();
-  const prelimsQuestions = db
-    .prepare("SELECT * FROM prelims_questions WHERE is_public = 1 ORDER BY id LIMIT 3")
-    .all()
-    .map((q) => ({ ...q, options: JSON.parse(q.options_json || "[]"), ai: JSON.parse(q.ai_analysis_json || "{}") }));
-  const latestAffairs = db
-    .prepare("SELECT * FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT 3")
-    .all();
-  const testimonials = db.prepare("SELECT * FROM testimonials WHERE consent_confirmed = 1 ORDER BY id DESC LIMIT 6").all();
+  const featuredCourses = await db.all("SELECT * FROM courses WHERE is_featured = 1 ORDER BY id LIMIT 3");
+  await attachNextBatches(featuredCourses);
+  const mentors = await db.all("SELECT * FROM faculty ORDER BY id LIMIT 4");
+  const prelimsQuestions = (await db.all("SELECT * FROM prelims_questions WHERE is_public = 1 ORDER BY id LIMIT 3")).map((q) => ({
+    ...q,
+    options: JSON.parse(q.options_json || "[]"),
+    ai: JSON.parse(q.ai_analysis_json || "{}"),
+  }));
+  const latestAffairs = await db.all(
+    "SELECT * FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT 3"
+  );
+  const testimonials = await db.all("SELECT * FROM testimonials WHERE consent_confirmed = 1 ORDER BY id DESC LIMIT 6");
   const counts = {
-    courses: db.prepare("SELECT COUNT(*) AS c FROM courses").get().c,
-    mentors: db.prepare("SELECT COUNT(*) AS c FROM faculty").get().c,
-    attempts: 1500 + db.prepare("SELECT COUNT(*) AS c FROM test_attempts").get().c,
+    courses: (await db.get("SELECT COUNT(*) AS c FROM courses")).c,
+    mentors: (await db.get("SELECT COUNT(*) AS c FROM faculty")).c,
+    attempts: 1500 + (await db.get("SELECT COUNT(*) AS c FROM test_attempts")).c,
   };
 
   const acceptHeader = String(req.headers.accept || "").toLowerCase();
@@ -329,7 +334,7 @@ router.get("/", (req, res) => {
   res.render("public/home", { featuredCourses, mentors, prelimsQuestions, latestAffairs, testimonials, counts, faqs: HOME_FAQS, pageJsonLd });
 });
 
-router.get("/courses", (req, res) => {
+router.get("/courses", async (req, res) => {
   const stage = (req.query.stage || "").trim();
   const mode = (req.query.mode || "").trim();
   const q = (req.query.q || "").trim();
@@ -339,19 +344,20 @@ router.get("/courses", (req, res) => {
   if (mode) { sql += " AND mode = ?"; params.push(mode); }
   if (q) { sql += " AND (title LIKE ? OR description LIKE ?)"; params.push(`%${q}%`, `%${q}%`); }
   sql += " ORDER BY is_featured DESC, id ASC";
-  const courses = db.prepare(sql).all(...params);
-  attachNextBatches(courses);
+  const courses = await db.all(sql, ...params);
+  await attachNextBatches(courses);
   res.render("public/courses", { courses, stage, mode, q });
 });
 
-router.get("/courses/:slug", (req, res) => {
-  const course = db.prepare("SELECT * FROM courses WHERE slug = ?").get(req.params.slug);
+router.get("/courses/:slug", async (req, res) => {
+  const course = await db.get("SELECT * FROM courses WHERE slug = ?", req.params.slug);
   if (!course) return res.status(404).render("errors/404");
-  const batches = db.prepare("SELECT * FROM batches WHERE course_id = ? ORDER BY start_date").all(course.id);
-  const facultyList = db
-    .prepare("SELECT f.* FROM faculty f JOIN course_faculty cf ON cf.faculty_id = f.id WHERE cf.course_id = ?")
-    .all(course.id);
-  const related = db.prepare("SELECT * FROM courses WHERE id != ? ORDER BY id LIMIT 3").all(course.id);
+  const batches = await db.all("SELECT * FROM batches WHERE course_id = ? ORDER BY start_date", course.id);
+  const facultyList = await db.all(
+    "SELECT f.* FROM faculty f JOIN course_faculty cf ON cf.faculty_id = f.id WHERE cf.course_id = ?",
+    course.id
+  );
+  const related = await db.all("SELECT * FROM courses WHERE id != ? ORDER BY id LIMIT 3", course.id);
   const schemaJson = JSON.stringify({
     "@context": "https://schema.org",
     "@type": "Course",
@@ -362,20 +368,20 @@ router.get("/courses/:slug", (req, res) => {
   res.render("public/course_detail", { course, batches, facultyList, related, schemaJson });
 });
 
-router.get("/courses/:slug/poster", (req, res) => {
-  const course = db.prepare("SELECT poster FROM courses WHERE slug = ?").get(req.params.slug);
+router.get("/courses/:slug/poster", async (req, res) => {
+  const course = await db.get("SELECT poster FROM courses WHERE slug = ?", req.params.slug);
   if (!course || !course.poster) return res.status(404).send("Not found");
   res.setHeader("Cache-Control", "no-cache, must-revalidate");
   return serveProtectedMedia(res, course.poster, false);
 });
 
-router.get("/courses/:slug/enroll", loginRequired, (req, res) => {
-  const course = db.prepare("SELECT * FROM courses WHERE slug = ?").get(req.params.slug);
+router.get("/courses/:slug/enroll", loginRequired, async (req, res) => {
+  const course = await db.get("SELECT * FROM courses WHERE slug = ?", req.params.slug);
   if (!course) return res.status(404).render("errors/404");
-  const batches = db.prepare("SELECT * FROM batches WHERE course_id = ? ORDER BY start_date").all(course.id);
+  const batches = await db.all("SELECT * FROM batches WHERE course_id = ? ORDER BY start_date", course.id);
   const couponCode = (req.query.coupon || "").trim();
   const selectedBatchId = /^\d+$/.test(req.query.batch_id || "") ? Number(req.query.batch_id) : null;
-  const { discount, code, msg } = calculateCouponDiscount(course.fee, couponCode, req.user.id);
+  const { discount, code, msg } = await calculateCouponDiscount(course.fee, couponCode, req.user.id);
   const { gstAmount, finalAmount } = computeCheckoutTotals(course.fee, discount);
   const hasOpenBatch = batches.some((b) => b.seats_total - b.seats_filled > 0);
   res.render("public/enroll", {
@@ -393,12 +399,12 @@ router.get("/courses/:slug/enroll", loginRequired, (req, res) => {
 });
 
 router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res) => {
-  const course = db.prepare("SELECT * FROM courses WHERE slug = ?").get(req.params.slug);
+  const course = await db.get("SELECT * FROM courses WHERE slug = ?", req.params.slug);
   if (!course) return res.status(404).json({ error: "Course not found." });
-  const batch = db.prepare("SELECT * FROM batches WHERE id = ? AND course_id = ?").get(Number(req.body.batch_id), course.id);
+  const batch = await db.get("SELECT * FROM batches WHERE id = ? AND course_id = ?", Number(req.body.batch_id), course.id);
   if (!batch) return res.status(404).json({ error: "Batch not found." });
 
-  if (db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status = 'Active'").get(req.user.id, course.id, batch.id)) {
+  if (await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status = 'Active'", req.user.id, course.id, batch.id)) {
     return res.status(400).json({ error: "You are already enrolled in this batch." });
   }
   if (!req.user.email_verified) {
@@ -410,7 +416,7 @@ router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res
 
   const couponCode = (req.body.coupon_code || "").trim();
   const referralCode = (req.body.referral_code || "").trim().toUpperCase().slice(0, 40);
-  const { discount, code } = calculateCouponDiscount(course.fee, couponCode, req.user.id);
+  const { discount, code } = await calculateCouponDiscount(course.fee, couponCode, req.user.id);
   const { finalAmount } = computeCheckoutTotals(course.fee, discount);
   const payable = Math.max(1, finalAmount);
 
@@ -433,36 +439,45 @@ router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res
     return res.status(503).json({ error: "Online payment is temporarily unavailable." });
   }
 
-  const enrRes = db
-    .prepare("INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Pending', ?)")
-    .run(req.user.id, course.id, batch.id, req.body.dpdpa_consent === "on" ? 1 : 0);
+  const enrRes = await db.run(
+    "INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Pending', ?)",
+    req.user.id,
+    course.id,
+    batch.id,
+    req.body.dpdpa_consent === "on" ? 1 : 0
+  );
   const invNo = `NXTIAS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
-  const payRes = db
-    .prepare(
-      "INSERT INTO payments (enrollment_id, razorpay_order_id, amount, discount_amount, coupon_code, referral_code, status, invoice_number) VALUES (?, ?, ?, ?, ?, ?, 'Created', ?)"
-    )
-    .run(enrRes.lastInsertRowid, rzpOrderId, payable, discount, code, referralCode, invNo);
+  const payRes = await db.run(
+    "INSERT INTO payments (enrollment_id, razorpay_order_id, amount, discount_amount, coupon_code, referral_code, status, invoice_number) VALUES (?, ?, ?, ?, ?, ?, 'Created', ?)",
+    enrRes.lastInsertRowid,
+    rzpOrderId,
+    payable,
+    discount,
+    code,
+    referralCode,
+    invNo
+  );
 
   return res.json({ order_id: rzpOrderId, amount: payable * 100, currency: "INR", key_id: keyId, payment_id: payRes.lastInsertRowid });
 });
 
-router.post("/courses/:slug/enroll/verify", loginRequired, (req, res) => {
+router.post("/courses/:slug/enroll/verify", loginRequired, async (req, res) => {
   const orderId = (req.body.razorpay_order_id || "").trim();
   const paymentId = (req.body.razorpay_payment_id || "").trim();
   const signature = (req.body.razorpay_signature || "").trim();
-  const pay = db
-    .prepare(
-      "SELECT p.* FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE p.razorpay_order_id = ? AND e.user_id = ?"
-    )
-    .get(orderId, req.user.id);
+  const pay = await db.get(
+    "SELECT p.* FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE p.razorpay_order_id = ? AND e.user_id = ?",
+    orderId,
+    req.user.id
+  );
   if (!pay) return res.status(404).json({ error: "Payment record not found." });
 
   if (!verifyRazorpaySignature(orderId, paymentId, signature)) {
-    db.prepare("UPDATE payments SET status = 'Failed' WHERE id = ?").run(pay.id);
+    await db.run("UPDATE payments SET status = 'Failed' WHERE id = ?", pay.id);
     return res.status(400).json({ error: "Invalid payment signature." });
   }
-  finalizePaidEnrollment(pay.id, paymentId);
-  const enr = db.prepare("SELECT status FROM enrollments WHERE id = ?").get(pay.enrollment_id);
+  await finalizePaidEnrollment(pay.id, paymentId);
+  const enr = await db.get("SELECT status FROM enrollments WHERE id = ?", pay.enrollment_id);
   return res.json({
     success: true,
     invoice_number: pay.invoice_number,
@@ -472,28 +487,26 @@ router.post("/courses/:slug/enroll/verify", loginRequired, (req, res) => {
   });
 });
 
-router.get("/classes", (req, res) => {
-  const hasAccess = hasPaidBatchAccess(req.user);
-  const totalSessions = db.prepare("SELECT COUNT(*) AS cnt FROM class_sessions").get().cnt;
+router.get("/classes", async (req, res) => {
+  const hasAccess = await hasPaidBatchAccess(req.user);
+  const totalSessions = (await db.get("SELECT COUNT(*) AS cnt FROM class_sessions")).cnt;
   const sessions = hasAccess
-    ? db
-        .prepare(
-          "SELECT s.*, b.name AS batch_name, c.title AS course_title, f.name AS faculty_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id JOIN courses c ON c.id = b.course_id LEFT JOIN faculty f ON f.id = s.faculty_id ORDER BY s.session_date DESC LIMIT 30"
-        )
-        .all()
+    ? await db.all(
+        "SELECT s.*, b.name AS batch_name, c.title AS course_title, f.name AS faculty_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id JOIN courses c ON c.id = b.course_id LEFT JOIN faculty f ON f.id = s.faculty_id ORDER BY s.session_date DESC LIMIT 30"
+      )
     : [];
   res.render("public/classes", { sessions, hasAccess, totalSessions });
 });
 
-router.get("/current-affairs", (req, res) => {
-  const hasAccess = hasPaidBatchAccess(req.user);
+router.get("/current-affairs", async (req, res) => {
+  const hasAccess = await hasPaidBatchAccess(req.user);
   const FREE_PREVIEW_COUNT = 2;
   const category = (req.query.category || "").trim();
   const q = (req.query.q || "").trim();
   const onlyBookmarked = req.query.bookmarked === "1";
   let bookmarkedIds = new Set();
   if (req.user) {
-    for (const r of db.prepare("SELECT article_id FROM article_bookmarks WHERE user_id = ?").all(req.user.id)) {
+    for (const r of await db.all("SELECT article_id FROM article_bookmarks WHERE user_id = ?", req.user.id)) {
       bookmarkedIds.add(r.article_id);
     }
   }
@@ -504,7 +517,7 @@ router.get("/current-affairs", (req, res) => {
   if (category) { sql += " AND lower(a.category) = lower(?)"; params.push(category); }
   if (q) { sql += " AND (a.title LIKE ? OR a.summary LIKE ?)"; params.push(`%${q}%`, `%${q}%`); }
   sql += " ORDER BY a.published_date DESC, a.id DESC LIMIT 25";
-  let articles = db.prepare(sql).all(...params);
+  let articles = await db.all(sql, ...params);
   articles = articles.map((a, idx) => {
     const isLocked = !hasAccess && idx >= FREE_PREVIEW_COUNT;
     if (!isLocked) return { ...a, isLocked: false };
@@ -515,35 +528,34 @@ router.get("/current-affairs", (req, res) => {
       content: "",
     };
   });
-  const categories = db.prepare("SELECT DISTINCT category FROM current_affairs_articles WHERE is_published = 1 ORDER BY category").all().map((r) => r.category);
+  const categories = (await db.all("SELECT DISTINCT category FROM current_affairs_articles WHERE is_published = 1 ORDER BY category")).map((r) => r.category);
   res.render("public/current_affairs", { articles, categories, category, q, onlyBookmarked, bookmarkedIds, hasAccess, freeLimit: FREE_PREVIEW_COUNT });
 });
 
-router.post("/current-affairs/:id/bookmark", loginRequired, (req, res) => {
+router.post("/current-affairs/:id/bookmark", loginRequired, async (req, res) => {
   const artId = Number(req.params.id);
-  const article = db.prepare("SELECT id FROM current_affairs_articles WHERE id = ? AND is_published = 1").get(artId);
+  const article = await db.get("SELECT id FROM current_affairs_articles WHERE id = ? AND is_published = 1", artId);
   if (!article) return res.status(404).send("Not found");
-  if (!hasPaidBatchAccess(req.user)) {
-    const freeIds = db
-      .prepare("SELECT id FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT 2")
-      .all()
-      .map((r) => r.id);
+  if (!(await hasPaidBatchAccess(req.user))) {
+    const freeIds = (
+      await db.all("SELECT id FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT 2")
+    ).map((r) => r.id);
     if (!freeIds.includes(artId)) {
       return res.status(403).send("Active batch enrollment is required to bookmark this article.");
     }
   }
-  const existing = db.prepare("SELECT id FROM article_bookmarks WHERE user_id = ? AND article_id = ?").get(req.user.id, artId);
-  if (existing) db.prepare("DELETE FROM article_bookmarks WHERE id = ?").run(existing.id);
-  else db.prepare("INSERT OR IGNORE INTO article_bookmarks (user_id, article_id) VALUES (?, ?)").run(req.user.id, artId);
+  const existing = await db.get("SELECT id FROM article_bookmarks WHERE user_id = ? AND article_id = ?", req.user.id, artId);
+  if (existing) await db.run("DELETE FROM article_bookmarks WHERE id = ?", existing.id);
+  else await db.run("INSERT OR IGNORE INTO article_bookmarks (user_id, article_id) VALUES (?, ?)", req.user.id, artId);
   return res.redirect("/current-affairs");
 });
 
 router.get("/resources", (req, res) => res.render("public/resources"));
 
-router.get("/ai-pilot", (req, res) => {
-  const hasAccess = hasPaidBatchAccess(req.user);
+router.get("/ai-pilot", async (req, res) => {
+  const hasAccess = await hasPaidBatchAccess(req.user);
   const subject = (req.query.subject || "").trim();
-  const totalQuestions = db.prepare("SELECT COUNT(*) AS cnt FROM prelims_questions WHERE is_public = 1").get().cnt;
+  const totalQuestions = (await db.get("SELECT COUNT(*) AS cnt FROM prelims_questions WHERE is_public = 1")).cnt;
   if (!hasAccess) {
     return res.render("public/ai_pilot", {
       questions: [],
@@ -557,22 +569,28 @@ router.get("/ai-pilot", (req, res) => {
   const params = [];
   if (subject && subject !== "All") { sql += " AND subject LIKE ?"; params.push(`%${subject}%`); }
   sql += " ORDER BY id DESC LIMIT 30";
-  const questions = db
-    .prepare(sql)
-    .all(...params)
-    .map((q) => ({ ...q, options: JSON.parse(q.options_json || "[]"), ai: JSON.parse(q.ai_analysis_json || "{}"), isLocked: false }));
-  const publishedTests = db
-    .prepare("SELECT * FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 4")
-    .all()
-    .map((t) => ({ ...t, isLocked: false }));
+  const questions = (await db.all(sql, ...params)).map((q) => ({
+    ...q,
+    options: JSON.parse(q.options_json || "[]"),
+    ai: JSON.parse(q.ai_analysis_json || "{}"),
+    isLocked: false,
+  }));
+  const publishedTests = (await db.all("SELECT * FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 4")).map((t) => ({
+    ...t,
+    isLocked: false,
+  }));
   res.render("public/ai_pilot", { questions, selectedSubject: subject, publishedTests, hasAccess: true, totalQuestions });
 });
 
 async function handleEssaySubmit(req, res, redirectTarget) {
   const today = istDateString();
-  const used = db
-    .prepare("SELECT COUNT(*) AS cnt FROM essay_submissions WHERE user_id = ? AND substr(created_at, 1, 10) = ? AND status != 'Failed'")
-    .get(req.user.id, today).cnt;
+  const used = (
+    await db.get(
+      "SELECT COUNT(*) AS cnt FROM essay_submissions WHERE user_id = ? AND substr(created_at, 1, 10) = ? AND status != 'Failed'",
+      req.user.id,
+      today
+    )
+  ).cnt;
   if (used >= 3) {
     setFlash(req, "error", "Daily limit (3 evaluations/day) reached. Please try again tomorrow.");
     return res.redirect(redirectTarget);
@@ -590,49 +608,56 @@ async function handleEssaySubmit(req, res, redirectTarget) {
   const paperType = (req.body.paper_type || "GS-2").trim();
   const essayText = (req.body.essay_text || "").trim();
   const wordCount = essayText ? essayText.split(/\s+/).length : 0;
-  const assignedFac = db
-    .prepare(
-      "SELECT f.name FROM enrollments e JOIN course_faculty cf ON cf.course_id = e.course_id JOIN faculty f ON f.id = cf.faculty_id WHERE e.user_id = ? AND e.status = 'Active' ORDER BY e.id DESC LIMIT 1"
-    )
-    .get(req.user.id);
+  const assignedFac = await db.get(
+    "SELECT f.name FROM enrollments e JOIN course_faculty cf ON cf.course_id = e.course_id JOIN faculty f ON f.id = cf.faculty_id WHERE e.user_id = ? AND e.status = 'Active' ORDER BY e.id DESC LIMIT 1",
+    req.user.id
+  );
   const mentorName = assignedFac?.name || "";
-  const subRes = db
-    .prepare(
-      "INSERT INTO essay_submissions (user_id, topic, paper_type, student_name, word_count, transcription, mentor_name, answer_file, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')"
-    )
-    .run(req.user.id, topic, paperType, req.user.full_name || req.user.username, wordCount, essayText || "(Uploaded answer sheet pending review)", mentorName, answerRel);
+  const subRes = await db.run(
+    "INSERT INTO essay_submissions (user_id, topic, paper_type, student_name, word_count, transcription, mentor_name, answer_file, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')",
+    req.user.id,
+    topic,
+    paperType,
+    req.user.full_name || req.user.username,
+    wordCount,
+    essayText || "(Uploaded answer sheet pending review)",
+    mentorName,
+    answerRel
+  );
 
   const subId = subRes.lastInsertRowid;
   setImmediate(async () => {
-    const report = await evaluateWithGemini(topic, paperType, essayText);
-    if (report) {
-      db.prepare("UPDATE essay_submissions SET ai_report_json = ?, status = 'Awaiting mentor review' WHERE id = ?").run(JSON.stringify(report), subId);
-    } else {
-      db.prepare("UPDATE essay_submissions SET status = 'Awaiting mentor review' WHERE id = ?").run(subId);
-    }
+    try {
+      const report = await evaluateWithGemini(topic, paperType, essayText);
+      if (report) {
+        await db.run("UPDATE essay_submissions SET ai_report_json = ?, status = 'Awaiting mentor review' WHERE id = ?", JSON.stringify(report), subId);
+      } else {
+        await db.run("UPDATE essay_submissions SET status = 'Awaiting mentor review' WHERE id = ?", subId);
+      }
+    } catch (_) {}
   });
   setFlash(req, "success", "Answer submitted for AI + Mentor evaluation!");
   return res.redirect(redirectTarget);
 }
 
-router.get("/human-intervention", loginRequired, (req, res) => {
-  const submissions = db.prepare("SELECT * FROM essay_submissions WHERE user_id = ? ORDER BY id DESC LIMIT 8").all(req.user.id);
+router.get("/human-intervention", loginRequired, async (req, res) => {
+  const submissions = await db.all("SELECT * FROM essay_submissions WHERE user_id = ? ORDER BY id DESC LIMIT 8", req.user.id);
   res.render("public/human_intervention", { submissions });
 });
 router.post("/human-intervention", loginRequired, upload.single("answer_file"), verifyMultipartCsrf, (req, res) =>
   handleEssaySubmit(req, res, "/human-intervention")
 );
 
-router.get("/about", (req, res) => {
-  const facultyList = db.prepare("SELECT * FROM faculty ORDER BY id").all();
+router.get("/about", async (req, res) => {
+  const facultyList = await db.all("SELECT * FROM faculty ORDER BY id");
   res.render("public/about", { facultyList });
 });
 
-router.get("/contact", (req, res) => {
-  const courses = db.prepare("SELECT id, title FROM courses ORDER BY id").all();
+router.get("/contact", async (req, res) => {
+  const courses = await db.all("SELECT id, title FROM courses ORDER BY id");
   res.render("public/contact", { courses });
 });
-router.post("/contact", (req, res) => {
+router.post("/contact", async (req, res) => {
   if ((req.body.website || "").trim()) {
     setFlash(req, "success", "Thank you! Our academic counsellor will contact you within 24 hours.");
     return res.redirect("/contact");
@@ -642,16 +667,23 @@ router.post("/contact", (req, res) => {
     setFlash(req, "error", "Too many requests from this network. Please try again shortly.");
     return res.redirect("/contact");
   }
-  const fullName = (req.body.full_name || "").trim();
+  const ts = await verifyTurnstile(req.body["cf-turnstile-response"], ip);
+  if (!ts.ok) {
+    setFlash(req, "error", ts.error);
+    return res.redirect("/contact");
+  }
+  const parsedContact = parseWithSchema(contactSchema, req.body);
+  const fullName = sanitizePlainText(req.body.full_name || "", 140);
   const phone = (req.body.phone || "").trim();
   const email = (req.body.email || "").trim();
   const courseId = /^\d+$/.test(req.body.course_id || "") ? Number(req.body.course_id) : null;
-  const mode = (req.body.preferred_mode || "Online").trim() || "Online";
-  if (fullName.length < 2 || phone.replace(/\D/g, "").length < 10) {
-    setFlash(req, "error", "Please enter your full name and a valid 10-digit phone number.");
+  const mode = sanitizePlainText(req.body.preferred_mode || "Online", 30) || "Online";
+  if (!parsedContact.ok || fullName.length < 2 || phone.replace(/\D/g, "").length < 10) {
+    setFlash(req, "error", parsedContact.error || "Please enter your full name and a valid 10-digit phone number.");
     return res.redirect("/contact");
   }
-  db.prepare("INSERT INTO demo_bookings (full_name, email, phone, course_id, preferred_mode, status) VALUES (?, ?, ?, ?, ?, 'New')").run(
+  await db.run(
+    "INSERT INTO demo_bookings (full_name, email, phone, course_id, preferred_mode, status) VALUES (?, ?, ?, ?, ?, 'New')",
     fullName.slice(0, 140),
     email.slice(0, 254),
     phone.slice(0, 20),
@@ -669,15 +701,17 @@ router.post("/contact", (req, res) => {
   return res.redirect("/contact");
 });
 
-router.get("/verify-email", (req, res) => {
+router.get("/verify-email", async (req, res) => {
   const verified = verifyEmailToken(String(req.query.token || "").trim());
   if (!verified) {
     setFlash(req, "error", "Invalid or expired email verification link.");
     return res.redirect(req.user ? "/deck" : "/login");
   }
-  const info = db
-    .prepare("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)")
-    .run(verified.userId, verified.email);
+  const info = await db.run(
+    "UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)",
+    verified.userId,
+    verified.email
+  );
   if (!info.changes) {
     setFlash(req, "error", "Verification link no longer matches account email.");
     return res.redirect(req.user ? "/deck" : "/login");
@@ -693,7 +727,7 @@ router.get("/verify-otp", (req, res) => {
   return res.render("public/verify_otp", { email });
 });
 
-router.post("/verify-otp", (req, res) => {
+router.post("/verify-otp", async (req, res) => {
   const email = (req.body.email || "").trim().toLowerCase();
   const otp = (req.body.otp || "").trim();
   const ip = getClientIp(req);
@@ -708,8 +742,8 @@ router.post("/verify-otp", (req, res) => {
     return res.status(400).render("public/verify_otp", { email });
   }
   cacheDel(`reg_otp:${email}`);
-  db.prepare("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)").run(entry.userId, email);
-  const uRow = db.prepare("SELECT id, requested_role FROM users WHERE id = ?").get(entry.userId);
+  await db.run("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)", entry.userId, email);
+  const uRow = await db.get("SELECT id, requested_role FROM users WHERE id = ?", entry.userId);
   logAudit(req, "EMAIL_OTP_VERIFIED", "User", entry.userId);
   if (uRow && uRow.requested_role && uRow.requested_role !== "student") {
     const label = uRow.requested_role === "faculty" ? "Teacher" : "Admin";
@@ -753,7 +787,15 @@ async function handleLogin(req, res, adminLoginOnly = false) {
   let user = null;
   let authMethod = "password";
   if (action === "register") {
+    if (String(req.body.website || "").trim()) {
+      return res.status(400).send("Invalid submission.");
+    }
     const ip = getClientIp(req);
+    const tsReg = await verifyTurnstile(req.body["cf-turnstile-response"], ip);
+    if (!tsReg.ok) {
+      setFlash(req, "error", tsReg.error);
+      return res.redirect("/login");
+    }
     if (isRateLimited(`rl:reg:${ip}`, 2, 60)) {
       res.locals.flashes = [{ type: "error", text: "Please login after some time. Maximum 2 registration attempts per minute allowed." }];
       return res.status(429).render("public/login", {
@@ -766,7 +808,7 @@ async function handleLogin(req, res, adminLoginOnly = false) {
     const username = (req.body.username || "").trim();
     const email = (req.body.email || "").trim();
     const password = (req.body.password || "").trim();
-    const fullName = (req.body.full_name || "").trim();
+    const fullName = sanitizePlainText(req.body.full_name || "", 120);
     const rawRole = (req.body.requested_role || "").trim().toLowerCase();
     if (!fullName || !username || !email || !rawRole || password.length < 8 || req.body.dpdpa_consent !== "on") {
       setFlash(req, "error", "All fields, 8+ char password, and DPDPA consent are required.");
@@ -776,35 +818,48 @@ async function handleLogin(req, res, adminLoginOnly = false) {
       setFlash(req, "error", "Please enter a valid email address.");
       return res.redirect("/login");
     }
+    const regCheck = parseWithSchema(registerSchema, { full_name: fullName, username, email, password, requested_role: ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student" });
+    if (!regCheck.ok) {
+      setFlash(req, "error", regCheck.error);
+      return res.redirect("/login");
+    }
     const pwCheck = validatePasswordStrength(password, 8);
     if (!pwCheck.ok || (await isPasswordCompromised(password))) {
       setFlash(req, "error", pwCheck.error || "This password has appeared in a known data breach. Please choose a different password.");
       return res.redirect("/login");
     }
-    if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?)").get(username)) {
+    if (await db.get("SELECT 1 FROM users WHERE lower(username) = lower(?)", username)) {
       setFlash(req, "error", "This username is already taken. Please choose another.");
       return res.redirect("/login");
     }
-    if (db.prepare("SELECT 1 FROM users WHERE lower(email) = lower(?)").get(email)) {
+    if (await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?)", email)) {
       setFlash(req, "error", "This email address is already registered. Please sign in or reset your password.");
       return res.redirect("/login");
     }
     const reqRole = ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student";
     const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
     const argonHash = await hashPasswordArgon2(password);
-    const r = db
-      .prepare(
-        "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, dpdpa_consent, dpdpa_consent_at, email_verified) VALUES (?, ?, ?, ?, 'student', ?, ?, 1, datetime('now'), ?)"
-      )
-      .run(username, email, argonHash, fullName, reqRole, reqRole === "student" ? "Approved" : "Pending", smtpConfigured ? 0 : 1);
-    user = db
-      .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?")
-      .get(r.lastInsertRowid);
+    const r = await db.run(
+      "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, dpdpa_consent, dpdpa_consent_at, email_verified) VALUES (?, ?, ?, ?, 'student', ?, ?, 1, ?, ?)",
+      username,
+      email,
+      argonHash,
+      fullName,
+      reqRole,
+      reqRole === "student" ? "Approved" : "Pending",
+      new Date().toISOString(),
+      smtpConfigured ? 0 : 1
+    );
+    user = await db.get(
+      "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?",
+      r.lastInsertRowid
+    );
+    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    sendWelcomeEmail({ to: user.email, name: user.full_name || user.username, siteUrl: baseOrigin });
     if (smtpConfigured) {
       const otpCode = String(crypto.randomInt(100000, 1000000));
       const otpHash = crypto.createHash("sha256").update(otpCode).digest("hex");
       cacheSet(`reg_otp:${user.email.toLowerCase()}`, { hash: otpHash, userId: user.id }, 600);
-      const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
       const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
       sendMailSafe({
         to: user.email,
@@ -826,6 +881,11 @@ async function handleLogin(req, res, adminLoginOnly = false) {
     setFlash(req, "info", "Account created! Welcome to NXT IAS.");
   } else {
     const ip = getClientIp(req);
+    const tsLogin = await verifyTurnstile(req.body["cf-turnstile-response"], ip);
+    if (!tsLogin.ok) {
+      setFlash(req, "error", tsLogin.error);
+      return res.redirect(adminLoginOnly ? ADMIN_LOGIN_PATH : "/login");
+    }
     const identifier = (req.body.username || "").trim();
     const password = (req.body.password || "").trim();
     const renderLoginErr = (status, msg) => {
@@ -871,9 +931,44 @@ async function handleLogin(req, res, adminLoginOnly = false) {
     setFlash(req, "error", "User account not found.");
     return res.redirect("/login");
   }
-  const bundle = issueAuthSession(req, res, user, authMethod);
+  if (getUserRole(user) === "admin" && user.totp_enabled) {
+    if (req.session) {
+      req.session.pending2faUserId = user.id;
+      req.session.pending2faNext = (req.query.next || req.body.next || "").trim();
+      return req.session.save(() => res.redirect("/admin-2fa"));
+    }
+    return res.redirect("/admin-2fa");
+  }
+  const bundle = await issueAuthSession(req, res, user, authMethod);
   return res.redirect(safeRedirectTarget(bundle.role, (req.query.next || req.body.next || "").trim()));
 }
+
+router.get("/admin-2fa", (req, res) => {
+  if (!req.session?.pending2faUserId) return res.redirect("/login");
+  return res.render("public/admin_2fa");
+});
+
+router.post("/admin-2fa", async (req, res) => {
+  const uid = Number(req.session?.pending2faUserId || 0);
+  if (!uid) return res.redirect("/login");
+  const ip = getClientIp(req);
+  if (isRateLimited(`rl:2fa:${ip}`, 5, 60)) {
+    setFlash(req, "error", "Too many 2FA attempts. Please wait a minute.");
+    return res.status(429).render("public/admin_2fa");
+  }
+  const row = await db.get("SELECT * FROM users WHERE id = ? AND is_active = 1", uid);
+  if (!row || !row.totp_enabled || !verifyTotpCode(req.body.totp_code, row.totp_secret)) {
+    logAudit(req, "ADMIN_2FA_FAILED", "User", uid);
+    setFlash(req, "error", "Invalid 6-digit authenticator code.");
+    return res.status(401).render("public/admin_2fa");
+  }
+  const nextUrl = req.session.pending2faNext || "";
+  delete req.session.pending2faUserId;
+  delete req.session.pending2faNext;
+  const bundle = await issueAuthSession(req, res, row, "password_2fa");
+  const target = safeRedirectTarget(bundle.role, nextUrl);
+  return req.session ? req.session.save(() => res.redirect(target)) : res.redirect(target);
+});
 
 router.get("/login", (req, res) => renderLoginPage(req, res));
 router.post("/login", (req, res) => handleLogin(req, res));
@@ -954,14 +1049,14 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
     }
 
     let user =
-      db
-        .prepare(
-          "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE oauth_provider = 'google' AND oauth_sub = ?"
-        )
-        .get(String(profile.sub)) ||
-      db
-        .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE lower(email) = lower(?)")
-        .get(String(profile.email).trim());
+      (await db.get(
+        "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE oauth_provider = 'google' AND oauth_sub = ?",
+        String(profile.sub)
+      )) ||
+      (await db.get(
+        "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE lower(email) = lower(?)",
+        String(profile.email).trim()
+      ));
 
     if (user) {
       if (!user.is_active) {
@@ -973,27 +1068,34 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
         setFlash(req, "error", elig.error);
         return res.status(403).redirect("/login");
       }
-      db.prepare("UPDATE users SET oauth_provider = 'google', oauth_sub = ?, email_verified = 1 WHERE id = ?").run(
+      await db.run(
+        "UPDATE users SET oauth_provider = 'google', oauth_sub = ?, email_verified = 1 WHERE id = ?",
         String(profile.sub),
         user.id
       );
-      user = db
-        .prepare("SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE id = ?")
-        .get(user.id);
+      user = await db.get(
+        "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE id = ?",
+        user.id
+      );
     } else {
       const baseUname = String(profile.email).split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").slice(0, 20) || "aspirant";
       const uname = `${baseUname}_${crypto.randomBytes(2).toString("hex")}`;
-      const r = db
-        .prepare(
-          "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, dpdpa_consent, dpdpa_consent_at, oauth_provider, oauth_sub) VALUES (?, ?, ?, ?, 'student', 'student', 'Approved', 1, 1, datetime('now'), 'google', ?)"
-        )
-        .run(uname, String(profile.email).trim(), hashPassword(crypto.randomBytes(24).toString("hex")), String(profile.name || uname).trim(), String(profile.sub));
-      user = db
-        .prepare("SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?")
-        .get(r.lastInsertRowid);
+      const r = await db.run(
+        "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, dpdpa_consent, dpdpa_consent_at, oauth_provider, oauth_sub) VALUES (?, ?, ?, ?, 'student', 'student', 'Approved', 1, 1, ?, 'google', ?)",
+        uname,
+        String(profile.email).trim(),
+        hashPassword(crypto.randomBytes(24).toString("hex")),
+        String(profile.name || uname).trim(),
+        new Date().toISOString(),
+        String(profile.sub)
+      );
+      user = await db.get(
+        "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?",
+        r.lastInsertRowid
+      );
     }
 
-    const bundle = issueAuthSession(req, res, user, "oauth_google");
+    const bundle = await issueAuthSession(req, res, user, "oauth_google");
     return res.redirect(safeRedirectTarget(bundle.role, nextUrl));
   } catch (_) {
     setFlash(req, "error", "Google OAuth 2.0 authentication failed. Please try again.");
@@ -1005,7 +1107,7 @@ router.get("/forgot-password", (_req, res) => {
   res.render("public/forgot_password");
 });
 
-router.post("/forgot-password", (req, res) => {
+router.post("/forgot-password", async (req, res) => {
   const ip = getClientIp(req);
   if (isRateLimited(`rl:forgot:${ip}`, 5, 60)) {
     setFlash(req, "error", "Too many reset requests. Please wait a minute.");
@@ -1013,14 +1115,17 @@ router.post("/forgot-password", (req, res) => {
   }
   const email = (req.body.email || "").trim().toLowerCase();
   if (email) {
-    const user = db.prepare("SELECT id, username, email, full_name FROM users WHERE lower(email) = ? AND is_active = 1").get(email);
+    const user = await db.get("SELECT id, username, email, full_name FROM users WHERE lower(email) = ? AND is_active = 1", email);
     if (user) {
       const rawToken = crypto.randomBytes(32).toString("hex");
       const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
-      db.prepare("UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0").run(user.id);
-      db.prepare("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '+15 minutes'), 0)").run(
+      const expIso = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      await db.run("UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0", user.id);
+      await db.run(
+        "INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, ?, 0)",
         user.id,
-        tokenHash
+        tokenHash,
+        expIso
       );
       const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
       const resetUrl = `${baseOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
@@ -1036,15 +1141,16 @@ router.post("/forgot-password", (req, res) => {
   return res.redirect("/forgot-password");
 });
 
-router.get("/reset-password", (req, res) => {
+router.get("/reset-password", async (req, res) => {
   const rawToken = String(req.query.token || "").trim();
   const tokenHash = rawToken ? crypto.createHash("sha256").update(rawToken).digest("hex") : "";
+  const nowIso = new Date().toISOString();
   const rec = tokenHash
-    ? db
-        .prepare(
-          "SELECT pr.id, u.role, u.is_staff FROM password_resets pr JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = ? AND pr.used = 0 AND datetime(pr.expires_at) > datetime('now') AND u.is_active = 1"
-        )
-        .get(tokenHash)
+    ? await db.get(
+        "SELECT pr.id, u.role, u.is_staff FROM password_resets pr JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = ? AND pr.used = 0 AND pr.expires_at > ? AND u.is_active = 1",
+        tokenHash,
+        nowIso
+      )
     : null;
   const minLen = rec && (rec.is_staff || rec.role === "admin") ? 12 : 8;
   res.render("public/reset_password", { token: rawToken, validToken: Boolean(rec), minLen });
@@ -1055,12 +1161,13 @@ router.post("/reset-password", async (req, res) => {
   const password = String(req.body.password || "");
   const confirm = String(req.body.confirm_password || "");
   const tokenHash = rawToken ? crypto.createHash("sha256").update(rawToken).digest("hex") : "";
+  const nowIso = new Date().toISOString();
   const rec = tokenHash
-    ? db
-        .prepare(
-          "SELECT pr.id, pr.user_id, u.role, u.is_staff FROM password_resets pr JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = ? AND pr.used = 0 AND datetime(pr.expires_at) > datetime('now') AND u.is_active = 1"
-        )
-        .get(tokenHash)
+    ? await db.get(
+        "SELECT pr.id, pr.user_id, u.role, u.is_staff FROM password_resets pr JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = ? AND pr.used = 0 AND pr.expires_at > ? AND u.is_active = 1",
+        tokenHash,
+        nowIso
+      )
     : null;
   if (!rec) {
     setFlash(req, "error", "Invalid or expired password reset link.");
@@ -1073,23 +1180,18 @@ router.post("/reset-password", async (req, res) => {
     return res.redirect(`/reset-password?token=${encodeURIComponent(rawToken)}`);
   }
   const nextArgonHash = await hashPasswordArgon2(password);
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(nextArgonHash, rec.user_id);
-    db.prepare("UPDATE password_resets SET used = 1 WHERE id = ?").run(rec.id);
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
+  const usedUpd = await db.run("UPDATE password_resets SET used = 1 WHERE id = ? AND used = 0", rec.id);
+  if (usedUpd.changes) {
+    await db.run("UPDATE users SET password_hash = ? WHERE id = ?", nextArgonHash, rec.user_id);
   }
-  revokeAllUserSessions(rec.user_id);
+  await revokeAllUserSessions(rec.user_id);
   logAudit(req, "PASSWORD_RESET_COMPLETED", "User", rec.user_id);
   setFlash(req, "success", "Password updated! Please sign in with your new password.");
   return res.redirect("/login");
 });
 
-router.post("/logout", (req, res) => {
-  revokeAuthSession(req, res);
+router.post("/logout", async (req, res) => {
+  await revokeAuthSession(req, res);
   req.session.destroy(() => {
     res.clearCookie("nxtias_sid", { path: "/" });
     res.redirect("/");

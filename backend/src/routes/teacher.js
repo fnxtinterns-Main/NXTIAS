@@ -15,37 +15,44 @@ function setFlash(req, type, text) {
   req.session.flashes.push({ type, text });
 }
 
-router.get("/dashboard", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
+router.get("/dashboard", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
   const sessions = fac
-    ? db
-        .prepare("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 20")
-        .all(fac.id)
+    ? await db.all(
+        "SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 20",
+        fac.id
+      )
     : [];
   const pendingEssays = fac
-    ? db
-        .prepare("SELECT COUNT(*) AS c FROM essay_submissions WHERE (mentor_name = ? OR mentor_name = '') AND status != 'Review Completed'")
-        .get(fac.name).c
+    ? (
+        await db.get(
+          "SELECT COUNT(*) AS c FROM essay_submissions WHERE (mentor_name = ? OR mentor_name = '') AND status != 'Review Completed'",
+          fac.name
+        )
+      ).c
     : 0;
   const openDoubts = fac
-    ? db
-        .prepare("SELECT COUNT(*) AS c FROM doubts d JOIN course_faculty cf ON cf.course_id = d.course_id WHERE cf.faculty_id = ? AND d.status = 'Open'")
-        .get(fac.id).c
+    ? (
+        await db.get(
+          "SELECT COUNT(*) AS c FROM doubts d JOIN course_faculty cf ON cf.course_id = d.course_id WHERE cf.faculty_id = ? AND d.status = 'Open'",
+          fac.id
+        )
+      ).c
     : 0;
   res.render("teacher/dashboard", { fac, sessions, pendingEssays, openDoubts });
 });
 
-router.get("/go-live", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
+router.get("/go-live", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
   const sessions = fac
-    ? db.prepare("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 25").all(fac.id)
+    ? await db.all("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 25", fac.id)
     : [];
   res.render("teacher/go_live", { sessions });
 });
 
-router.post("/go-live", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
-  const session = db.prepare("SELECT * FROM class_sessions WHERE id = ?").get(Number(req.body.session_id));
+router.post("/go-live", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
+  const session = await db.get("SELECT * FROM class_sessions WHERE id = ?", Number(req.body.session_id));
   if (!session) return res.status(404).send("Not found");
   if (!fac || session.faculty_id !== fac.id) return res.status(403).send("You can only manage your own class sessions.");
   const liveUrl = (req.body.live_url || "").trim();
@@ -53,15 +60,20 @@ router.post("/go-live", teacherRequired, (req, res) => {
     setFlash(req, "error", "Live URL must be a valid https:// or http:// link.");
     return res.redirect("/teacher/go-live");
   }
-  db.prepare("UPDATE class_sessions SET mode = 'Live', is_live_now = 1, live_url = ? WHERE id = ?").run(liveUrl, session.id);
+  await db.run("UPDATE class_sessions SET mode = 'Live', is_live_now = 1, live_url = ? WHERE id = ?", liveUrl, session.id);
 
-  const enrolled = db
-    .prepare("SELECT u.id, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id = ? AND e.status = 'Active'")
-    .all(session.batch_id);
-  const ins = db.prepare("INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)");
+  const enrolled = await db.all(
+    "SELECT u.id, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id = ? AND e.status = 'Active'",
+    session.batch_id
+  );
   const emails = [];
   for (const stu of enrolled) {
-    ins.run(stu.id, `Live Class Started: ${session.title}`, "Join now from your Student Dashboard.");
+    await db.run(
+      "INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)",
+      stu.id,
+      `Live Class Started: ${session.title}`,
+      "Join now from your Student Dashboard."
+    );
     if (stu.email) emails.push(stu.email);
   }
   if (emails.length) {
@@ -76,27 +88,27 @@ router.post("/go-live", teacherRequired, (req, res) => {
   return res.redirect("/teacher/go-live");
 });
 
-router.post("/end-live", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
-  const session = db.prepare("SELECT * FROM class_sessions WHERE id = ?").get(Number(req.body.session_id));
+router.post("/end-live", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
+  const session = await db.get("SELECT * FROM class_sessions WHERE id = ?", Number(req.body.session_id));
   if (!session) return res.status(404).send("Not found");
   if (!fac || session.faculty_id !== fac.id) return res.status(403).send("Forbidden");
-  db.prepare("UPDATE class_sessions SET is_live_now = 0 WHERE id = ?").run(session.id);
+  await db.run("UPDATE class_sessions SET is_live_now = 0 WHERE id = ?", session.id);
   setFlash(req, "success", `Live session '${session.title}' ended.`);
   return res.redirect("/teacher/go-live");
 });
 
-router.get("/recordings", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
+router.get("/recordings", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
   const sessions = fac
-    ? db.prepare("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 25").all(fac.id)
+    ? await db.all("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 25", fac.id)
     : [];
   res.render("teacher/recordings", { sessions });
 });
 
-router.post("/recordings", teacherRequired, upload.single("video_file"), verifyMultipartCsrf, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
-  const session = db.prepare("SELECT * FROM class_sessions WHERE id = ?").get(Number(req.body.session_id));
+router.post("/recordings", teacherRequired, upload.single("video_file"), verifyMultipartCsrf, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
+  const session = await db.get("SELECT * FROM class_sessions WHERE id = ?", Number(req.body.session_id));
   if (!session) return res.status(404).send("Not found");
   if (!fac || session.faculty_id !== fac.id) return res.status(403).send("Forbidden");
   const videoUrl = (req.body.video_url || "").trim();
@@ -110,24 +122,28 @@ router.post("/recordings", teacherRequired, upload.single("video_file"), verifyM
     }
     videoRel = up.relPath;
   }
-  db.prepare(
-    "INSERT INTO recordings (session_id, video_url, video_file, duration_minutes) VALUES (?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET video_url = excluded.video_url, video_file = CASE WHEN excluded.video_file != '' THEN excluded.video_file ELSE recordings.video_file END, duration_minutes = excluded.duration_minutes"
-  ).run(session.id, videoUrl, videoRel, duration);
+  await db.run(
+    "INSERT INTO recordings (session_id, video_url, video_file, duration_minutes) VALUES (?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET video_url = excluded.video_url, video_file = CASE WHEN excluded.video_file != '' THEN excluded.video_file ELSE recordings.video_file END, duration_minutes = excluded.duration_minutes",
+    session.id,
+    videoUrl,
+    videoRel,
+    duration
+  );
   setFlash(req, "success", `Recording saved for '${session.title}'.`);
   return res.redirect("/teacher/recordings");
 });
 
-router.get("/notes", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
+router.get("/notes", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
   const sessions = fac
-    ? db.prepare("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 25").all(fac.id)
+    ? await db.all("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 25", fac.id)
     : [];
   res.render("teacher/notes", { sessions });
 });
 
-router.post("/notes", teacherRequired, upload.single("notes_file"), verifyMultipartCsrf, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
-  const session = db.prepare("SELECT * FROM class_sessions WHERE id = ?").get(Number(req.body.session_id));
+router.post("/notes", teacherRequired, upload.single("notes_file"), verifyMultipartCsrf, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
+  const session = await db.get("SELECT * FROM class_sessions WHERE id = ?", Number(req.body.session_id));
   if (!session) return res.status(404).send("Not found");
   if (!fac || session.faculty_id !== fac.id) return res.status(403).send("Forbidden");
   let notesRel = session.notes_file || "";
@@ -140,59 +156,57 @@ router.post("/notes", teacherRequired, upload.single("notes_file"), verifyMultip
     notesRel = up.relPath;
   }
   const notesUrl = (req.body.notes_url || session.notes_url || "").trim();
-  db.prepare("UPDATE class_sessions SET notes_file = ?, notes_url = ? WHERE id = ?").run(notesRel, notesUrl, session.id);
+  await db.run("UPDATE class_sessions SET notes_file = ?, notes_url = ? WHERE id = ?", notesRel, notesUrl, session.id);
   setFlash(req, "success", `Notes updated for '${session.title}'.`);
   return res.redirect("/teacher/notes");
 });
 
-router.get("/attendance", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
+router.get("/attendance", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
   const sessions = fac
-    ? db.prepare("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 25").all(fac.id)
+    ? await db.all("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 25", fac.id)
     : [];
   const rawSid = (req.query.session_id || "").trim();
   const selectedSession = (/^\d+$/.test(rawSid) ? sessions.find((s) => String(s.id) === rawSid) : sessions[0]) || null;
   const sessionStudents = selectedSession
-    ? db
-        .prepare(
-          "SELECT DISTINCT u.id, u.username, u.full_name, COALESCE(a.status, 'Present') AS current_attendance FROM enrollments e JOIN users u ON u.id = e.user_id LEFT JOIN attendance a ON a.user_id = u.id AND a.session_id = ? WHERE e.batch_id = ? AND e.status = 'Active' ORDER BY u.full_name, u.username"
-        )
-        .all(selectedSession.id, selectedSession.batch_id)
+    ? await db.all(
+        "SELECT DISTINCT u.id, u.username, u.full_name, COALESCE(a.status, 'Present') AS current_attendance FROM enrollments e JOIN users u ON u.id = e.user_id LEFT JOIN attendance a ON a.user_id = u.id AND a.session_id = ? WHERE e.batch_id = ? AND e.status = 'Active' ORDER BY u.full_name, u.username",
+        selectedSession.id,
+        selectedSession.batch_id
+      )
     : [];
   const batchIds = [...new Set(sessions.map((s) => s.batch_id))];
   const students = batchIds.length
-    ? db
-        .prepare(
-          `SELECT DISTINCT u.id, u.username, u.full_name FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id IN (${batchIds.map(() => "?").join(",")}) AND e.status = 'Active' ORDER BY u.full_name, u.username LIMIT 50`
-        )
-        .all(...batchIds)
+    ? await db.all(
+        `SELECT DISTINCT u.id, u.username, u.full_name FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id IN (${batchIds.map(() => "?").join(",")}) AND e.status = 'Active' ORDER BY u.full_name, u.username LIMIT 50`,
+        ...batchIds
+      )
     : [];
   res.render("teacher/attendance", { sessions, selectedSession, sessionStudents, students });
 });
 
-router.post("/attendance", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
+router.post("/attendance", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
   const action = (req.body.action || "single").trim();
-  const session = db.prepare("SELECT * FROM class_sessions WHERE id = ?").get(Number(req.body.session_id));
+  const session = await db.get("SELECT * FROM class_sessions WHERE id = ?", Number(req.body.session_id));
   if (!session) return res.status(404).send("Not found");
   if (!fac || session.faculty_id !== fac.id) return res.status(403).send("You can only mark attendance for your own sessions.");
 
-  const upsert = db.prepare(
-    "INSERT INTO attendance (user_id, session_id, status) VALUES (?, ?, ?) ON CONFLICT(user_id, session_id) DO UPDATE SET status = excluded.status"
-  );
+  const upsertSql =
+    "INSERT INTO attendance (user_id, session_id, status) VALUES (?, ?, ?) ON CONFLICT(user_id, session_id) DO UPDATE SET status = excluded.status";
   if (action === "mark_all_present") {
-    const uids = db.prepare("SELECT DISTINCT user_id FROM enrollments WHERE batch_id = ? AND status = 'Active'").all(session.batch_id);
-    for (const row of uids) upsert.run(row.user_id, session.id, "Present");
+    const uids = await db.all("SELECT DISTINCT user_id FROM enrollments WHERE batch_id = ? AND status = 'Active'", session.batch_id);
+    for (const row of uids) await db.run(upsertSql, row.user_id, session.id, "Present");
     setFlash(req, "success", `Marked Present for ${uids.length} active student(s).`);
     return res.redirect(`/teacher/attendance?session_id=${session.id}`);
   }
   if (action === "bulk_save") {
-    const uids = db.prepare("SELECT DISTINCT user_id FROM enrollments WHERE batch_id = ? AND status = 'Active'").all(session.batch_id);
+    const uids = await db.all("SELECT DISTINCT user_id FROM enrollments WHERE batch_id = ? AND status = 'Active'", session.batch_id);
     let saved = 0;
     for (const row of uids) {
       const st = (req.body[`status_${row.user_id}`] || "").trim();
       if (st === "Present" || st === "Absent") {
-        upsert.run(row.user_id, session.id, st);
+        await db.run(upsertSql, row.user_id, session.id, st);
         saved++;
       }
     }
@@ -201,40 +215,41 @@ router.post("/attendance", teacherRequired, (req, res) => {
   }
 
   const studentId = Number(req.body.user_id);
-  if (!db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND batch_id = ? AND status = 'Active'").get(studentId, session.batch_id)) {
+  if (!(await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND batch_id = ? AND status = 'Active'", studentId, session.batch_id))) {
     return res.status(403).send("Student is not actively enrolled in this batch.");
   }
   const st = (req.body.status || "Present").trim();
   if (!["Present", "Absent"].includes(st)) return res.status(400).send("Invalid status.");
-  upsert.run(studentId, session.id, st);
+  await db.run(upsertSql, studentId, session.id, st);
   setFlash(req, "success", `Attendance marked ${st}.`);
   return res.redirect("/teacher/attendance");
 });
 
-function canTeacherAccessSubmission(fac, userId, sub) {
+async function canTeacherAccessSubmission(fac, userId, sub) {
   if (!fac || !sub) return false;
   if (!sub.mentor_name || sub.mentor_name === fac.name) return true;
-  return Boolean(db.prepare("SELECT 1 FROM mentor_feedback WHERE submission_id = ? AND mentor_id = ?").get(sub.id, userId));
+  return Boolean(await db.get("SELECT 1 FROM mentor_feedback WHERE submission_id = ? AND mentor_id = ?", sub.id, userId));
 }
 
-router.get("/mains-review", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
+router.get("/mains-review", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
   const essays = fac
-    ? db
-        .prepare(
-          "SELECT * FROM essay_submissions WHERE mentor_name = ? OR mentor_name = '' OR id IN (SELECT submission_id FROM mentor_feedback WHERE mentor_id = ?) ORDER BY id DESC LIMIT 15"
+    ? (
+        await db.all(
+          "SELECT * FROM essay_submissions WHERE mentor_name = ? OR mentor_name = '' OR id IN (SELECT submission_id FROM mentor_feedback WHERE mentor_id = ?) ORDER BY id DESC LIMIT 15",
+          fac.name,
+          req.user.id
         )
-        .all(fac.name, req.user.id)
-        .map((e) => ({ ...e, ai: JSON.parse(e.ai_report_json || "{}") }))
+      ).map((e) => ({ ...e, ai: JSON.parse(e.ai_report_json || "{}") }))
     : [];
   res.render("teacher/mains_review", { essays });
 });
 
-router.post("/mains-review", teacherRequired, upload.single("checked_pdf"), verifyMultipartCsrf, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
-  const sub = db.prepare("SELECT * FROM essay_submissions WHERE id = ?").get(Number(req.body.submission_id));
+router.post("/mains-review", teacherRequired, upload.single("checked_pdf"), verifyMultipartCsrf, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
+  const sub = await db.get("SELECT * FROM essay_submissions WHERE id = ?", Number(req.body.submission_id));
   if (!sub) return res.status(404).send("Not found");
-  if (!canTeacherAccessSubmission(fac, req.user.id, sub)) {
+  if (!(await canTeacherAccessSubmission(fac, req.user.id, sub))) {
     return res.status(403).send("You can only review Mains submissions assigned to you.");
   }
 
@@ -251,50 +266,56 @@ router.post("/mains-review", teacherRequired, upload.single("checked_pdf"), veri
   const report = JSON.parse(sub.ai_report_json || "{}");
   if ((req.body.mentor_score || "").trim()) report.mentorScore = req.body.mentor_score.trim();
 
-  db.prepare(
-    "UPDATE essay_submissions SET mentor_name = ?, mentor_notes = ?, ai_report_json = ?, checked_pdf = ?, status = 'Review Completed' WHERE id = ?"
-  ).run(sub.mentor_name || fac.name, notes, JSON.stringify(report), checkedRel, sub.id);
-  db.prepare("INSERT INTO mentor_feedback (submission_id, mentor_id, comments) VALUES (?, ?, ?)").run(sub.id, req.user.id, notes);
+  await db.run(
+    "UPDATE essay_submissions SET mentor_name = ?, mentor_notes = ?, ai_report_json = ?, checked_pdf = ?, status = 'Review Completed' WHERE id = ?",
+    sub.mentor_name || fac.name,
+    notes,
+    JSON.stringify(report),
+    checkedRel,
+    sub.id
+  );
+  await db.run("INSERT INTO mentor_feedback (submission_id, mentor_id, comments) VALUES (?, ?, ?)", sub.id, req.user.id, notes);
   setFlash(req, "success", `Mains review completed for '${sub.topic.slice(0, 35)}'.`);
   return res.redirect("/teacher/mains-review");
 });
 
-router.get("/mains-review/:id/answer-file", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
-  const sub = db.prepare("SELECT * FROM essay_submissions WHERE id = ?").get(Number(req.params.id));
+router.get("/mains-review/:id/answer-file", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
+  const sub = await db.get("SELECT * FROM essay_submissions WHERE id = ?", Number(req.params.id));
   if (!sub) return res.status(404).send("Not found");
-  if (!canTeacherAccessSubmission(fac, req.user.id, sub)) return res.status(403).send("Access denied.");
+  if (!(await canTeacherAccessSubmission(fac, req.user.id, sub))) return res.status(403).send("Access denied.");
   return serveProtectedMedia(res, sub.answer_file, true);
 });
 
-router.get("/mains-review/:id/checked-pdf", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
-  const sub = db.prepare("SELECT * FROM essay_submissions WHERE id = ?").get(Number(req.params.id));
+router.get("/mains-review/:id/checked-pdf", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
+  const sub = await db.get("SELECT * FROM essay_submissions WHERE id = ?", Number(req.params.id));
   if (!sub) return res.status(404).send("Not found");
-  if (!canTeacherAccessSubmission(fac, req.user.id, sub)) return res.status(403).send("Access denied.");
+  if (!(await canTeacherAccessSubmission(fac, req.user.id, sub))) return res.status(403).send("Access denied.");
   return serveProtectedMedia(res, sub.checked_pdf, true);
 });
 
-router.get("/doubts", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
+router.get("/doubts", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
   const doubts = fac
-    ? db
-        .prepare("SELECT d.*, c.title AS course_title, u.username AS student_username FROM doubts d JOIN courses c ON c.id = d.course_id JOIN course_faculty cf ON cf.course_id = c.id JOIN users u ON u.id = d.user_id WHERE cf.faculty_id = ? ORDER BY d.status ASC, d.id DESC LIMIT 20")
-        .all(fac.id)
+    ? await db.all(
+        "SELECT d.*, c.title AS course_title, u.username AS student_username FROM doubts d JOIN courses c ON c.id = d.course_id JOIN course_faculty cf ON cf.course_id = c.id JOIN users u ON u.id = d.user_id WHERE cf.faculty_id = ? ORDER BY d.status ASC, d.id DESC LIMIT 20",
+        fac.id
+      )
     : [];
   res.render("teacher/doubts", { doubts });
 });
 
-router.post("/doubts", teacherRequired, (req, res) => {
-  const fac = getTeacherFaculty(req.user);
-  const doubt = db.prepare("SELECT * FROM doubts WHERE id = ?").get(Number(req.body.doubt_id));
+router.post("/doubts", teacherRequired, async (req, res) => {
+  const fac = await getTeacherFaculty(req.user);
+  const doubt = await db.get("SELECT * FROM doubts WHERE id = ?", Number(req.body.doubt_id));
   if (!doubt) return res.status(404).send("Not found");
-  if (!fac || !db.prepare("SELECT 1 FROM course_faculty WHERE course_id = ? AND faculty_id = ?").get(doubt.course_id, fac.id)) {
+  if (!fac || !(await db.get("SELECT 1 FROM course_faculty WHERE course_id = ? AND faculty_id = ?", doubt.course_id, fac.id))) {
     return res.status(403).send("You can only resolve doubts for your assigned courses.");
   }
   const ans = (req.body.answer_text || "").trim();
-  db.prepare("UPDATE doubts SET answer_text = ?, answered_by = ?, status = 'Resolved' WHERE id = ?").run(ans, req.user.id, doubt.id);
-  db.prepare("INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)").run(doubt.user_id, "Doubt Answered", ans.slice(0, 180));
+  await db.run("UPDATE doubts SET answer_text = ?, answered_by = ?, status = 'Resolved' WHERE id = ?", ans, req.user.id, doubt.id);
+  await db.run("INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)", doubt.user_id, "Doubt Answered", ans.slice(0, 180));
   setFlash(req, "success", "Doubt resolved and student notified!");
   return res.redirect("/teacher/doubts");
 });
@@ -360,13 +381,11 @@ function parsePipeTableQuestions(rawText) {
   return questions;
 }
 
-router.get("/test-builder", teacherRequired, (req, res) => {
-  const courses = db.prepare("SELECT id, title FROM courses ORDER BY id").all();
-  const tests = db
-    .prepare(
-      "SELECT t.*, (SELECT COUNT(*) FROM test_questions tq WHERE tq.test_id = t.id) AS question_count FROM tests t ORDER BY t.id DESC LIMIT 20"
-    )
-    .all();
+router.get("/test-builder", teacherRequired, async (req, res) => {
+  const courses = await db.all("SELECT id, title FROM courses ORDER BY id");
+  const tests = await db.all(
+    "SELECT t.*, (SELECT COUNT(*) FROM test_questions tq WHERE tq.test_id = t.id) AS question_count FROM tests t ORDER BY t.id DESC LIMIT 20"
+  );
   res.render("teacher/test_builder", { courses, tests, sampleFormat: SAMPLE_PIPE_TABLE_FORMAT });
 });
 
@@ -376,12 +395,12 @@ router.get("/test-builder/sample-format", teacherRequired, (_req, res) => {
   return res.send(SAMPLE_PIPE_TABLE_FORMAT);
 });
 
-router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verifyMultipartCsrf, (req, res) => {
+router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verifyMultipartCsrf, async (req, res) => {
   const action = (req.body.action || "create_test").trim();
 
   if (action === "add_question") {
     const testId = /^\d+$/.test(req.body.test_id || "") ? Number(req.body.test_id) : null;
-    const testRow = testId ? db.prepare("SELECT * FROM tests WHERE id = ?").get(testId) : null;
+    const testRow = testId ? await db.get("SELECT * FROM tests WHERE id = ?", testId) : null;
     const questionText = (req.body.question || "").trim();
     const optA = (req.body.option_a || "").trim();
     const optB = (req.body.option_b || "").trim();
@@ -405,12 +424,18 @@ router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verify
       ...(optD ? [{ key: "D", text: optD }] : []),
     ];
     const aiJson = JSON.stringify(explanation ? { coreConcept: explanation, explanation } : {});
-    const qRes = db
-      .prepare("INSERT INTO prelims_questions (subject, question, options_json, correct_answer, ai_analysis_json, is_public) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(subject, questionText, JSON.stringify(opts), correct, aiJson, isPublic);
+    const qRes = await db.run(
+      "INSERT INTO prelims_questions (subject, question, options_json, correct_answer, ai_analysis_json, is_public) VALUES (?, ?, ?, ?, ?, ?)",
+      subject,
+      questionText,
+      JSON.stringify(opts),
+      correct,
+      aiJson,
+      isPublic
+    );
     if (testRow) {
-      const nextOrder = db.prepare("SELECT COALESCE(MAX(q_order), 0) + 1 AS n FROM test_questions WHERE test_id = ?").get(testRow.id).n;
-      db.prepare("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, ?)").run(testRow.id, qRes.lastInsertRowid, nextOrder);
+      const nextOrder = (await db.get("SELECT COALESCE(MAX(q_order), 0) + 1 AS n FROM test_questions WHERE test_id = ?", testRow.id)).n;
+      await db.run("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, ?)", testRow.id, qRes.lastInsertRowid, nextOrder);
     }
     setFlash(req, "success", `Question added${testRow ? ` to '${testRow.title}'` : ""}${isPublic ? " (published to Prelims Practice)" : ""}.`);
     return res.redirect("/teacher/test-builder");
@@ -435,32 +460,35 @@ router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verify
     const isPublic = req.body.is_public === "on" ? 1 : 0;
     let targetTestId = /^\d+$/.test(req.body.test_id || "") ? Number(req.body.test_id) : null;
 
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      if (!targetTestId && (req.body.new_test_title || "").trim()) {
-        const duration = Math.max(5, Number(req.body.duration_minutes || 30) || 30);
-        const courseId = /^\d+$/.test(req.body.course_id || "") ? Number(req.body.course_id) : null;
-        const tRes = db
-          .prepare("INSERT INTO tests (course_id, title, subject, duration_minutes, is_published) VALUES (?, ?, ?, ?, 1)")
-          .run(courseId, req.body.new_test_title.trim(), subject, duration);
-        targetTestId = tRes.lastInsertRowid;
-      }
-      let nextOrder = targetTestId
-        ? db.prepare("SELECT COALESCE(MAX(q_order), 0) + 1 AS n FROM test_questions WHERE test_id = ?").get(targetTestId).n
-        : 1;
-      const insQ = db.prepare(
-        "INSERT INTO prelims_questions (subject, question, options_json, correct_answer, ai_analysis_json, is_public) VALUES (?, ?, ?, ?, ?, ?)"
+    if (!targetTestId && (req.body.new_test_title || "").trim()) {
+      const duration = Math.max(5, Number(req.body.duration_minutes || 30) || 30);
+      const courseId = /^\d+$/.test(req.body.course_id || "") ? Number(req.body.course_id) : null;
+      const tRes = await db.run(
+        "INSERT INTO tests (course_id, title, subject, duration_minutes, is_published) VALUES (?, ?, ?, ?, 1)",
+        courseId,
+        req.body.new_test_title.trim(),
+        subject,
+        duration
       );
-      const insTq = db.prepare("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, ?)");
-      for (const q of parsed) {
-        const aiJson = JSON.stringify(q.explanation ? { coreConcept: q.explanation, explanation: q.explanation } : {});
-        const qr = insQ.run(subject, q.question, JSON.stringify(q.options), q.correctAnswer, aiJson, isPublic);
-        if (targetTestId) insTq.run(targetTestId, qr.lastInsertRowid, nextOrder++);
+      targetTestId = tRes.lastInsertRowid;
+    }
+    let nextOrder = targetTestId
+      ? (await db.get("SELECT COALESCE(MAX(q_order), 0) + 1 AS n FROM test_questions WHERE test_id = ?", targetTestId)).n
+      : 1;
+    for (const q of parsed) {
+      const aiJson = JSON.stringify(q.explanation ? { coreConcept: q.explanation, explanation: q.explanation } : {});
+      const qr = await db.run(
+        "INSERT INTO prelims_questions (subject, question, options_json, correct_answer, ai_analysis_json, is_public) VALUES (?, ?, ?, ?, ?, ?)",
+        subject,
+        q.question,
+        JSON.stringify(q.options),
+        q.correctAnswer,
+        aiJson,
+        isPublic
+      );
+      if (targetTestId) {
+        await db.run("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, ?)", targetTestId, qr.lastInsertRowid, nextOrder++);
       }
-      db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
     }
     setFlash(req, "success", `Uploaded ${parsed.length} question(s) successfully!`);
     return res.redirect("/teacher/test-builder");
@@ -471,35 +499,43 @@ router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verify
   const courseId = /^\d+$/.test(req.body.course_id || "") ? Number(req.body.course_id) : null;
   const duration = Math.max(5, Number(req.body.duration_minutes || 30) || 30);
   if (title) {
-    const tRes = db.prepare("INSERT INTO tests (course_id, title, subject, duration_minutes, is_published) VALUES (?, ?, ?, ?, 1)").run(
+    const tRes = await db.run(
+      "INSERT INTO tests (course_id, title, subject, duration_minutes, is_published) VALUES (?, ?, ?, ?, 1)",
       courseId,
       title,
       subject,
       duration
     );
-    const qs = db.prepare("SELECT id FROM prelims_questions WHERE subject LIKE ? LIMIT 10").all(`%${subject}%`);
-    const ins = db.prepare("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, ?)");
-    qs.forEach((q, idx) => ins.run(tRes.lastInsertRowid, q.id, idx + 1));
+    const qs = await db.all("SELECT id FROM prelims_questions WHERE subject LIKE ? LIMIT 10", `%${subject}%`);
+    for (let idx = 0; idx < qs.length; idx++) {
+      await db.run("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, ?)", tRes.lastInsertRowid, qs[idx].id, idx + 1);
+    }
     setFlash(req, "success", `CBT Test '${title}' published!`);
   }
   return res.redirect("/teacher/test-builder");
 });
 
-router.get("/current-affairs", teacherRequired, (req, res) => {
-  const articles = db.prepare("SELECT * FROM current_affairs_articles ORDER BY published_date DESC, id DESC LIMIT 15").all();
+router.get("/current-affairs", teacherRequired, async (req, res) => {
+  const articles = await db.all("SELECT * FROM current_affairs_articles ORDER BY published_date DESC, id DESC LIMIT 15");
   res.render("teacher/current_affairs", { articles });
 });
 
-router.post("/current-affairs", teacherRequired, (req, res) => {
+router.post("/current-affairs", teacherRequired, async (req, res) => {
   const title = (req.body.title || "").trim();
   const category = (req.body.category || "Polity").trim();
   const summary = (req.body.summary || "").trim();
   const content = (req.body.content || summary).trim();
   if (title && summary) {
     const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50)}-${Date.now().toString(36)}`;
-    db.prepare(
-      "INSERT INTO current_affairs_articles (slug, title, category, summary, content, published_date, is_published) VALUES (?, ?, ?, ?, ?, ?, 1)"
-    ).run(slug, title, category, summary, content, istDateString());
+    await db.run(
+      "INSERT INTO current_affairs_articles (slug, title, category, summary, content, published_date, is_published) VALUES (?, ?, ?, ?, ?, ?, 1)",
+      slug,
+      title,
+      category,
+      summary,
+      content,
+      istDateString()
+    );
     setFlash(req, "success", "Current Affairs article published!");
   }
   return res.redirect("/teacher/current-affairs");

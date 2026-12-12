@@ -1,0 +1,39 @@
+<%- include('../partials/head', { title: 'Admin 2FA Security • Admin Panel' }) %>
+<%- include('../partials/portal_start', { roleLabel: 'Admin Panel' }) %>
+
+<h1 class="gold-title mb-1">Admin Two-Factor Authentication (2FA)</h1>
+<p class="muted-text mb-2">Protect Admin login with a 6-digit TOTP authenticator app (Google Authenticator, Authy, 1Password).</p>
+
+<div class="surface-card" style="max-width: 600px;">
+  <% if (totpEnabled) { %>
+    <p class="mb-2"><strong style="color: #4ade80;">Status: Enabled</strong> — 2FA is active on your Admin account.</p>
+    <form method="POST" action="/manage/2fa" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="action" value="disable" />
+      <div class="form-group">
+        <label>Enter current 6-digit Authenticator Code to disable 2FA</label>
+        <input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required />
+      </div>
+      <button type="submit" class="btn btn-crimson">Disable 2FA</button>
+    </form>
+  <% } else { %>
+    <p class="mb-2"><strong>Status: Not Enabled</strong></p>
+    <div class="mb-2" style="padding: 1rem; border: 1px solid rgba(212,175,55,0.25); border-radius: 10px;">
+      <p class="muted-text mb-1">1. Open Google Authenticator / Authy and add an account manually using this Secret Key:</p>
+      <code style="display: block; font-size: 1rem; color: #f6d365; word-break: break-all; margin-bottom: 0.75rem;"><%= pendingSecret %></code>
+      <p class="muted-text" style="font-size: 0.8rem; word-break: break-all;">OTPAuth URI: <%= otpauthUri %></p>
+    </div>
+    <form method="POST" action="/manage/2fa" class="royal-form">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="action" value="enable" />
+      <div class="form-group">
+        <label>2. Enter the 6-digit code from your Authenticator app</label>
+        <input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+      </div>
+      <button type="submit" class="btn btn-gold">Verify & Enable Admin 2FA</button>
+    </form>
+  <% } %>
+</div>
+
+<%- include('../partials/portal_end') %>
+<%- include('../partials/footer') %>

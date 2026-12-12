@@ -1,8 +1,9 @@
 # Node.js dependencies
 node_modules/
 
-# Runtime SQLite database & user uploads
+# Runtime SQLite database, backups & user uploads
 backend/data/
+backend/backups/
 backend/media/
 data/
 media/

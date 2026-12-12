@@ -2,15 +2,21 @@
 
 const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
+const Sentry = require("./src/instrument");
 const crypto = require("crypto");
 const express = require("express");
 const session = require("express-session");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
+const cors = require("cors");
+const rateLimit = require("express-rate-limit");
+const { logger } = require("./src/logger");
+const { isTurnstileEnabled } = require("./src/validation");
 
+const { initSchema } = require("./src/db");
 const { seedIfEmpty, bootstrapAdmin } = require("./src/seed");
 const { adminRequired, loadUserMiddleware, studentRequired, teacherRequired } = require("./src/auth");
-const { createSqliteSessionStore, csrfMiddleware } = require("./src/security");
+const { createSqliteSessionStore, csrfMiddleware, rateLimitMiddleware, wrapAsyncRouter } = require("./src/security");
 const { makeTranslator } = require("./src/i18n");
 const { getActivePromoCoupon, runClassReminderJob } = require("./src/services");
 
@@ -20,11 +26,77 @@ const teacherRouter = require("./src/routes/teacher");
 const manageRouter = require("./src/routes/manage");
 const apiRouter = require("./src/routes/api");
 
-seedIfEmpty();
-bootstrapAdmin();
-
 const app = express();
+app.ready = (async () => {
+  await initSchema();
+  await seedIfEmpty();
+  await bootstrapAdmin();
+})();
+
+app.disable("x-powered-by");
 app.set("trust proxy", 1);
+
+app.use(async (_req, _res, next) => {
+  try {
+    await app.ready;
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Drop automated scanner/hacker probes early before session or DB work
+app.use((req, res, next) => {
+  const p = req.path.toLowerCase();
+  if (
+    p.startsWith("/.env") ||
+    p.startsWith("/.git") ||
+    p.startsWith("/wp-") ||
+    p.includes("phpmyadmin") ||
+    p.endsWith(".php") ||
+    p.endsWith(".asp") ||
+    p.endsWith(".bak") ||
+    p.endsWith(".sql") ||
+    p === "/.ds_store"
+  ) {
+    logger.warn({ event: "scanner_probe_blocked", path: req.path, ip: req.ip }, "Blocked scanner probe");
+    return res.sendStatus(404);
+  }
+  next();
+});
+
+const allowedOrigins = new Set(
+  [
+    process.env.CANONICAL_SITE_URL,
+    ...(process.env.ALLOWED_ORIGINS || "").split(","),
+  ]
+    .map((v) => String(v || "").trim().replace(/\/+$/, ""))
+    .filter(Boolean)
+);
+app.use(
+  cors({
+    origin(origin, cb) {
+      if (!origin) return cb(null, true);
+      if (!allowedOrigins.size) return cb(null, false);
+      const clean = origin.replace(/\/+$/, "");
+      return cb(null, allowedOrigins.has(clean));
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  })
+);
+
+if (process.env.NODE_ENV !== "test") {
+  app.use(
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: Number(process.env.GLOBAL_RATE_LIMIT_MAX || 400),
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: "Too many requests from this IP. Please try again later.",
+    })
+  );
+}
 if (process.env.NODE_ENV === "production") {
   app.use((req, res, next) => {
     if (req.path !== "/healthz" && String(req.headers["x-forwarded-proto"] || "").toLowerCase() === "http") {
@@ -38,6 +110,7 @@ app.set("views", path.join(__dirname, "..", "frontend", "views"));
 
 app.use(
   helmet({
+    referrerPolicy: { policy: "strict-origin-when-cross-origin" },
     hsts: {
       maxAge: 31536000,
       includeSubDomains: true,
@@ -45,7 +118,7 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "https://checkout.razorpay.com"],
+        scriptSrc: ["'self'", "https://checkout.razorpay.com", "https://challenges.cloudflare.com"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         fontSrc: ["'self'"],
         imgSrc: ["'self'", "data:"],
@@ -53,6 +126,7 @@ app.use(
           "'self'",
           "https://api.razorpay.com",
           "https://checkout.razorpay.com",
+          "https://challenges.cloudflare.com",
           "https://www.youtube.com",
           "https://www.youtube-nocookie.com",
           "https://vimeo.com",
@@ -60,7 +134,7 @@ app.use(
           "https://*.cloudflarestream.com",
           "https://iframe.videodelivery.net",
         ],
-        connectSrc: ["'self'", "https://api.razorpay.com", "https://lumberjack.razorpay.com"],
+        connectSrc: ["'self'", "https://api.razorpay.com", "https://lumberjack.razorpay.com", "https://challenges.cloudflare.com"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
         formAction: ["'self'"],
@@ -70,14 +144,21 @@ app.use(
   })
 );
 
+app.use((_req, res, next) => {
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
+
 app.use(
   express.json({
+    limit: "256kb",
     verify: (req, _res, buf) => {
       req.rawBody = buf;
     },
   })
 );
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: true, limit: "256kb" }));
+app.use("/api/", rateLimitMiddleware("api_global", 120, 60));
 app.use(cookieParser());
 
 const rawSessionSecret = (process.env.SESSION_SECRET || "").trim();
@@ -111,9 +192,20 @@ app.use(
 );
 
 app.use(loadUserMiddleware);
+app.use((req, _res, next) => {
+  if (process.env.SENTRY_DSN) {
+    if (req.user) {
+      Sentry.setUser({ id: String(req.user.id), email: req.user.email || undefined, role: req.user.role });
+    } else {
+      Sentry.setUser(null);
+    }
+  }
+  next();
+});
 app.use(csrfMiddleware);
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
+  try {
   const lang = req.cookies?.nxtias_lang === "hi" ? "hi" : "en";
   const proto = req.headers["x-forwarded-proto"] ? String(req.headers["x-forwarded-proto"]).split(",")[0].trim() : req.protocol;
   const host = req.get("host") || "nxtias.in";
@@ -185,20 +277,27 @@ app.use((req, res, next) => {
       },
     ],
   };
-  res.locals.activePromoCoupon = getActivePromoCoupon();
+  res.locals.activePromoCoupon = await getActivePromoCoupon();
+  res.locals.turnstileSiteKey = isTurnstileEnabled() ? (process.env.TURNSTILE_SITE_KEY || "").trim() : "";
   res.locals.flashes = req.session?.flashes || [];
   if (req.session) req.session.flashes = [];
   res.locals.company = company;
   next();
+  } catch (err) {
+    next(err);
+  }
 });
 
-app.use("/", apiRouter);
-app.use("/", publicRouter);
-app.use("/student", studentRequired, studentRouter);
-app.use("/teacher", teacherRequired, teacherRouter);
-app.use("/manage", adminRequired, manageRouter);
+app.use("/", wrapAsyncRouter(apiRouter));
+app.use("/", wrapAsyncRouter(publicRouter));
+app.use("/student", studentRequired, wrapAsyncRouter(studentRouter));
+app.use("/teacher", teacherRequired, wrapAsyncRouter(teacherRouter));
+app.use("/manage", adminRequired, wrapAsyncRouter(manageRouter));
 
 app.use((_req, res) => res.status(404).render("errors/404"));
+if (process.env.SENTRY_DSN) {
+  Sentry.setupExpressErrorHandler(app);
+}
 app.use((err, _req, res, _next) => {
   console.error(`Unhandled request error (${err?.name || "Error"}).`);
   res.status(500).render("errors/500");
@@ -208,14 +307,19 @@ if (require.main === module) {
   const PORT = Number(process.env.PORT || 3000);
   // 10-minute automated 30-min class reminder scheduler
   setInterval(() => {
-    try {
-      runClassReminderJob();
-    } catch (_) {}
+    Promise.resolve(runClassReminderJob()).catch(() => {});
   }, 10 * 60 * 1000).unref();
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`NXT IAS Node.js LMS running on http://127.0.0.1:${PORT}/`);
-  });
+  app.ready
+    .then(() => {
+      app.listen(PORT, "0.0.0.0", () => {
+        console.log(`NXT IAS Node.js LMS running on http://127.0.0.1:${PORT}/`);
+      });
+    })
+    .catch((err) => {
+      console.error("Failed to initialize NXT IAS database:", err);
+      process.exit(1);
+    });
 }
 
 module.exports = app;

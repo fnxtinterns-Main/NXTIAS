@@ -18,14 +18,14 @@ const {
   validatePasswordStrength,
 } = require("../auth");
 const { getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
-const { finalizePaidEnrollment, sendMailSafe, verifyRazorpayWebhookSignature } = require("../services");
+const { finalizePaidEnrollment, sendMailSafe, sendWelcomeEmail, verifyRazorpayWebhookSignature } = require("../services");
 
 const router = express.Router();
 
-router.get("/healthz", (_req, res) => {
+router.get("/healthz", async (_req, res) => {
   try {
-    db.prepare("SELECT 1").get();
-    return res.json({ status: "ok", db: "connected" });
+    await db.get("SELECT 1");
+    return res.json({ status: "ok", db: "connected", engine: db.isMySQL ? "mysql" : "sqlite" });
   } catch (err) {
     return res.status(503).json({ status: "error", detail: "Database health check failed." });
   }
@@ -40,24 +40,27 @@ router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Pl
   if (!pwCheck.ok || (await isPasswordCompromised(password))) {
     return res.status(400).json({ error: pwCheck.error || "This password has appeared in a known data breach. Please choose a different password." });
   }
-  if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?)").get(username)) {
+  if (await db.get("SELECT 1 FROM users WHERE lower(username) = lower(?)", username)) {
     return res.status(409).json({ error: "Username already exists." });
   }
-  if (db.prepare("SELECT 1 FROM users WHERE lower(email) = lower(?)").get(email)) {
+  if (await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?)", email)) {
     return res.status(409).json({ error: "This email is already registered." });
   }
   const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
   const argonHash = await hashPasswordArgon2(password);
-  const r = db
-    .prepare(
-      "INSERT INTO users (username, email, password_hash, full_name, role, email_verified, dpdpa_consent, dpdpa_consent_at) VALUES (?, ?, ?, ?, 'student', ?, 1, datetime('now'))"
-    )
-    .run(username.trim(), email.trim(), argonHash, (full_name || "").trim(), smtpConfigured ? 0 : 1);
-  const user = db
-    .prepare("SELECT id, username, email, full_name, role, is_staff FROM users WHERE id = ?")
-    .get(r.lastInsertRowid);
+  const r = await db.run(
+    "INSERT INTO users (username, email, password_hash, full_name, role, email_verified, dpdpa_consent, dpdpa_consent_at) VALUES (?, ?, ?, ?, 'student', ?, 1, ?)",
+    username.trim(),
+    email.trim(),
+    argonHash,
+    (full_name || "").trim(),
+    smtpConfigured ? 0 : 1,
+    new Date().toISOString()
+  );
+  const user = await db.get("SELECT id, username, email, full_name, role, is_staff FROM users WHERE id = ?", r.lastInsertRowid);
+  const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+  sendWelcomeEmail({ to: user.email, name: user.full_name || user.username, siteUrl: baseOrigin });
   if (smtpConfigured) {
-    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
     const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
     sendMailSafe({
       to: user.email,
@@ -65,7 +68,7 @@ router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Pl
       text: `Welcome to NXT IAS!\n\nVerify your email address by opening:\n${verifyUrl}\n`,
     });
   }
-  const bundle = issueAuthSession(req, res, user, "api_register");
+  const bundle = await issueAuthSession(req, res, user, "api_register");
   logAudit(req, "JWT_USER_REGISTERED", "User", user.id);
   return res.status(201).json({
     user: { id: user.id, username: user.username, email: user.email, role: bundle.role },
@@ -84,7 +87,7 @@ router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please l
   if (adminLoginPath && getUserRole(user) === "admin") {
     return res.status(401).json({ error: "Invalid credentials or account temporarily locked." });
   }
-  const bundle = issueAuthSession(req, res, user, "api_login");
+  const bundle = await issueAuthSession(req, res, user, "api_login");
   return res.json({
     user: { id: user.id, username: user.username, email: user.email, role: bundle.role },
     ...bundle,
@@ -115,12 +118,12 @@ router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), async (r
         error_description: "Invalid credentials or account temporarily locked.",
       });
     }
-    const bundle = issueAuthSession(req, res, user, "oauth_token");
+    const bundle = await issueAuthSession(req, res, user, "oauth_token");
     return res.json(bundle);
   }
   if (grantType === "refresh_token") {
     const token = String(req.body?.refresh_token || req.cookies?.[REFRESH_COOKIE] || "").trim();
-    const rotated = rotateRefreshSession(token, req, res);
+    const rotated = await rotateRefreshSession(token, req, res);
     if (rotated.error || !rotated.bundle) {
       return res.status(401).json({ error: "invalid_grant", error_description: rotated.error || "Invalid refresh token." });
     }
@@ -132,9 +135,9 @@ router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), async (r
   });
 });
 
-function handleRefresh(req, res) {
+async function handleRefresh(req, res) {
   const token = String((req.body && req.body.refresh_token) || req.cookies?.[REFRESH_COOKIE] || "").trim();
-  const rotated = rotateRefreshSession(token, req, res);
+  const rotated = await rotateRefreshSession(token, req, res);
   if (rotated.error || !rotated.bundle) {
     return res.status(401).json({ error: rotated.error || "Invalid refresh token.", redirect_to: "/login" });
   }
@@ -144,8 +147,8 @@ function handleRefresh(req, res) {
 router.post("/auth/refresh", rateLimitMiddleware("auth_refresh", 20, 60), handleRefresh);
 router.post("/api/auth/refresh", rateLimitMiddleware("auth_refresh", 20, 60), handleRefresh);
 
-function handleRevoke(req, res) {
-  revokeAuthSession(req, res);
+async function handleRevoke(req, res) {
+  await revokeAuthSession(req, res);
   if (req.session) {
     req.session.destroy(() => {});
   }
@@ -184,10 +187,10 @@ router.get("/api/deck/admin", jwtRequired(["admin"]), (req, res) =>
   res.json({ deck: "admin", role: "admin", user: req.jwtUser.username, deck_url: "/manage/dashboard" })
 );
 
-router.get("/api/auth/admin-stats", jwtRequired(["admin"]), (req, res) => {
-  const totalCourses = db.prepare("SELECT COUNT(*) AS c FROM courses").get().c;
-  const totalEnrollments = db.prepare("SELECT COUNT(*) AS c FROM enrollments").get().c;
-  const totalRevenue = db.prepare("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE status = 'Paid'").get().t;
+router.get("/api/auth/admin-stats", jwtRequired(["admin"]), async (req, res) => {
+  const totalCourses = (await db.get("SELECT COUNT(*) AS c FROM courses")).c;
+  const totalEnrollments = (await db.get("SELECT COUNT(*) AS c FROM enrollments")).c;
+  const totalRevenue = (await db.get("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE status = 'Paid'")).t;
   return res.json({
     total_courses: totalCourses,
     total_enrollments: totalEnrollments,
@@ -196,7 +199,7 @@ router.get("/api/auth/admin-stats", jwtRequired(["admin"]), (req, res) => {
   });
 });
 
-router.post("/api/razorpay/webhook", (req, res) => {
+router.post("/api/razorpay/webhook", async (req, res) => {
   const sig = req.headers["x-razorpay-signature"] || "";
   const raw = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
   if (!verifyRazorpayWebhookSignature(raw, sig)) {
@@ -206,8 +209,8 @@ router.post("/api/razorpay/webhook", (req, res) => {
   if (event === "payment.captured" || event === "order.paid") {
     const payEntity = req.body?.payload?.payment?.entity || {};
     const orderId = payEntity.order_id;
-    const pay = db.prepare("SELECT id FROM payments WHERE razorpay_order_id = ?").get(orderId);
-    if (pay) finalizePaidEnrollment(pay.id, payEntity.id || "");
+    const pay = await db.get("SELECT id FROM payments WHERE razorpay_order_id = ?", orderId);
+    if (pay) await finalizePaidEnrollment(pay.id, payEntity.id || "");
   }
   return res.json({ status: "ok" });
 });

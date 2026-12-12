@@ -17,6 +17,8 @@ for (const suffix of ['', '-wal', '-shm']) {
   } catch (_) {}
 }
 
+delete process.env.MYSQL_HOST;
+delete process.env.DATABASE_URL;
 process.env.SQLITE_PATH = TEST_DB_PATH;
 process.env.RAZORPAY_KEY_ID = 'rzp_test_123456';
 process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret_abcdef';
@@ -29,13 +31,10 @@ process.env.ADMIN_LOGIN_PATH = ADMIN_LOGIN_TEST_PATH;
 process.env.PASSWORD_PEPPER = 'test_pepper_secret_key_2026';
 
 const app = require('../server');
-const { db } = require('../src/db');
+const { db, translateSqlForMySQL, MYSQL_TABLES } = require('../src/db');
 const { bootstrapAdmin } = require('../src/seed');
 const { hashPassword, verifyPassword } = require('../src/auth');
 const { cacheDel } = require('../src/security');
-
-db.prepare('UPDATE users SET password_hash = ? WHERE username = ?').run(hashPassword(STUDENT_TEST_PASSWORD), 'aarav_ias');
-db.prepare('UPDATE users SET password_hash = ? WHERE username = ?').run(hashPassword(FACULTY_TEST_PASSWORD), 'faculty_ramanathan');
 
 let server;
 let baseUrl;
@@ -132,6 +131,9 @@ globalThis.fetch = async (url, opts) => {
 };
 
 before(async () => {
+  await app.ready;
+  await db.run('UPDATE users SET password_hash = ? WHERE username = ?', hashPassword(STUDENT_TEST_PASSWORD), 'aarav_ias');
+  await db.run('UPDATE users SET password_hash = ? WHERE username = ?', hashPassword(FACULTY_TEST_PASSWORD), 'faculty_ramanathan');
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', () => {
       const addr = server.address();
@@ -144,7 +146,7 @@ before(async () => {
 after(async () => {
   await new Promise((resolve) => server.close(resolve));
   try {
-    db.close();
+    await db.close();
   } catch (_) {}
   for (const suffix of ['', '-wal', '-shm']) {
     try {
@@ -155,16 +157,16 @@ after(async () => {
 
 describe('NXT IAS Node.js Full-Stack Suite', () => {
   it('creates the first Admin from env configuration, hashes the password, and rejects demo bypasses', async () => {
-    const adminRow = db.prepare("SELECT password_hash FROM users WHERE username = 'admin'").get();
+    const adminRow = (await db.get("SELECT password_hash FROM users WHERE username = 'admin'"));
     assert.ok(adminRow);
     assert.match(adminRow.password_hash, /^(\$2[aby]\$10\$|\$scrypt\$v1\$)/);
     assert.equal(verifyPassword(ADMIN_TEST_PASSWORD, adminRow.password_hash), true);
     assert.equal(process.env.ADMIN_INITIAL_PASSWORD, undefined);
 
     process.env.ADMIN_INITIAL_PASSWORD = crypto.randomBytes(32).toString('hex');
-    assert.equal(bootstrapAdmin(), false);
+    assert.equal(await bootstrapAdmin(), false);
     assert.equal(process.env.ADMIN_INITIAL_PASSWORD, undefined);
-    assert.equal(db.prepare("SELECT password_hash FROM users WHERE username = 'admin'").get().password_hash, adminRow.password_hash);
+    assert.equal((await db.get("SELECT password_hash FROM users WHERE username = 'admin'")).password_hash, adminRow.password_hash);
 
     const client = new Client();
     const csrf = await client.getCsrfToken('/login');
@@ -287,7 +289,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal((await admin.request('/teacher/dashboard')).status, 403);
     assert.equal((await admin.request('/student/dashboard')).status, 403);
 
-    const adminHash = db.prepare("SELECT password_hash FROM users WHERE username = 'admin'").get().password_hash;
+    const adminHash = (await db.get("SELECT password_hash FROM users WHERE username = 'admin'")).password_hash;
     const rolesPage = await admin.getText('/manage/roles/update');
     assert.equal(rolesPage.res.status, 200);
     assert.ok(!rolesPage.text.includes(adminHash));
@@ -302,10 +304,8 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     await student.login('aarav_ias', STUDENT_TEST_PASSWORD);
     const csrf = await student.getCsrfToken('/courses');
 
-    const batch = db.prepare(
-      "SELECT b.id, b.course_id FROM batches b WHERE NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.batch_id = b.id AND e.status = 'Active') LIMIT 1"
-    ).get();
-    const course = db.prepare('SELECT slug, fee FROM courses WHERE id = ?').get(batch.course_id);
+    const batch = (await db.get("SELECT b.id, b.course_id FROM batches b WHERE NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.batch_id = b.id AND e.status = 'Active') LIMIT 1"));
+    const course = (await db.get('SELECT slug, fee FROM courses WHERE id = ?', batch.course_id));
 
     const orderRes = await student.request(`/courses/${course.slug}/enroll/create-order`, {
       method: 'POST',
@@ -355,7 +355,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(invListRes.status, 200);
     assert.ok(invListHtml.includes('NXTIAS-'));
 
-    const payRow = db.prepare('SELECT id FROM payments WHERE razorpay_payment_id = ?').get(rzpPayId);
+    const payRow = (await db.get('SELECT id FROM payments WHERE razorpay_payment_id = ?', rzpPayId));
     const pdfRes = await student.request(`/student/payments/${payRow.id}/invoice`);
     assert.equal(pdfRes.status, 200);
     assert.ok(pdfRes.headers.get('content-type').includes('application/pdf'));
@@ -368,7 +368,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     await student.login('aarav_ias', STUDENT_TEST_PASSWORD);
     const csrf = await student.getCsrfToken('/student/dashboard');
 
-    const rec = db.prepare('SELECT id FROM recordings LIMIT 1').get();
+    const rec = (await db.get('SELECT id FROM recordings LIMIT 1'));
     const progRes = await student.request(`/student/recordings/${rec.id}/progress`, {
       method: 'POST',
       headers: {
@@ -380,13 +380,11 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(progRes.status, 200);
     const progJson = await progRes.json();
     assert.equal(progJson.success, true);
-    const progDb = db.prepare('SELECT watched_seconds FROM recording_progress WHERE recording_id = ?').get(rec.id);
+    const progDb = (await db.get('SELECT watched_seconds FROM recording_progress WHERE recording_id = ?', rec.id));
     assert.equal(progDb.watched_seconds, 120);
 
-    const testRow = db.prepare('SELECT id FROM tests LIMIT 1').get();
-    const tqRows = db.prepare(
-      'SELECT q.id, q.correct_answer FROM test_questions tq JOIN prelims_questions q ON q.id = tq.question_id WHERE tq.test_id = ?'
-    ).all(testRow.id);
+    const testRow = (await db.get('SELECT id FROM tests LIMIT 1'));
+    const tqRows = (await db.all('SELECT q.id, q.correct_answer FROM test_questions tq JOIN prelims_questions q ON q.id = tq.question_id WHERE tq.test_id = ?', testRow.id));
     assert.ok(tqRows.length >= 1);
 
     const wrongOpt = tqRows[0].correct_answer === 'A' ? 'B' : 'A';
@@ -410,7 +408,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(mRes.status, 200);
     assert.ok(mHtml.includes('Pending'));
 
-    const ansRow = db.prepare('SELECT id, question_id FROM test_answers WHERE is_correct = 0 ORDER BY id DESC LIMIT 1').get();
+    const ansRow = (await db.get('SELECT id, question_id FROM test_answers WHERE is_correct = 0 ORDER BY id DESC LIMIT 1'));
     assert.ok(ansRow);
 
     const toggleRes = await student.request('/student/mistakes', {
@@ -422,7 +420,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       }).toString(),
     });
     assert.equal(toggleRes.status, 302);
-    const updatedAns = db.prepare('SELECT revised FROM test_answers WHERE id = ?').get(ansRow.id);
+    const updatedAns = (await db.get('SELECT revised FROM test_answers WHERE id = ?', ansRow.id));
     assert.equal(updatedAns.revised, 1);
   });
 
@@ -431,7 +429,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     await teacher.login('faculty_ramanathan', FACULTY_TEST_PASSWORD);
     const csrf = await teacher.getCsrfToken('/teacher/attendance');
 
-    const sessionRow = db.prepare('SELECT id FROM class_sessions LIMIT 1').get();
+    const sessionRow = (await db.get('SELECT id FROM class_sessions LIMIT 1'));
 
     const attRes = await teacher.request('/teacher/attendance', {
       method: 'POST',
@@ -462,7 +460,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     });
     assert.equal(sEssayRes.status, 302);
 
-    const essay = db.prepare('SELECT id FROM essay_submissions ORDER BY id DESC LIMIT 1').get();
+    const essay = (await db.get('SELECT id FROM essay_submissions ORDER BY id DESC LIMIT 1'));
     const pdfMagic = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF');
     const fd = new FormData();
     fd.append('csrfmiddlewaretoken', csrf);
@@ -518,7 +516,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(leadRes.status, 200);
     assert.ok(leadHtml.includes('https://wa.me/919876543210'));
 
-    const course = db.prepare('SELECT id, fee FROM courses LIMIT 1').get();
+    const course = (await db.get('SELECT id, fee FROM courses LIMIT 1'));
     const fd = new FormData();
     fd.append('csrfmiddlewaretoken', aCsrf);
     fd.append('action', 'edit_course');
@@ -531,7 +529,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       body: fd,
     });
     assert.equal(editRes.status, 302);
-    const updatedCourse = db.prepare('SELECT title FROM courses WHERE id = ?').get(course.id);
+    const updatedCourse = (await db.get('SELECT title FROM courses WHERE id = ?', course.id));
     assert.equal(updatedCourse.title, 'GS Foundation 2027 (Updated)');
   });
 
@@ -553,18 +551,18 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(regRes.status, 201);
     const regJson = await regRes.json();
     assert.ok(regJson.access_token && regJson.refresh_token);
-    const registeredHash = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(regJson.user.id).password_hash;
+    const registeredHash = (await db.get('SELECT password_hash FROM users WHERE id = ?', regJson.user.id)).password_hash;
     assert.match(registeredHash, /^\$argon2id\$/);
     assert.ok(!JSON.stringify(regJson).includes(registeredHash));
     assert.ok(!JSON.stringify(regJson).includes(REGISTRATION_TEST_PASSWORD));
 
     // Force email_verified = 0 (as when SMTP_HOST is active) and verify via signed /verify-email link
-    db.prepare('UPDATE users SET email_verified = 0 WHERE id = ?').run(regJson.user.id);
-    const uRow = db.prepare('SELECT * FROM users WHERE id = ?').get(regJson.user.id);
+    (await db.run('UPDATE users SET email_verified = 0 WHERE id = ?', regJson.user.id));
+    const uRow = (await db.get('SELECT * FROM users WHERE id = ?', regJson.user.id));
     const verifyTok = createEmailVerifyToken(uRow);
     const verRes = await api.request(`/verify-email?token=${encodeURIComponent(verifyTok)}`);
     assert.equal(verRes.status, 302);
-    assert.equal(db.prepare('SELECT email_verified FROM users WHERE id = ?').get(regJson.user.id).email_verified, 1);
+    assert.equal((await db.get('SELECT email_verified FROM users WHERE id = ?', regJson.user.id)).email_verified, 1);
 
     const meRes = await api.request('/api/auth/me', {
       headers: { Authorization: `Bearer ${regJson.access_token}` },
@@ -586,8 +584,8 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(adminLoginRes.status, 401);
 
     const { issueAuthSession } = require('../src/auth');
-    const adminRow = db.prepare("SELECT id, username, role FROM users WHERE username = 'admin'").get();
-    const adminTokens = issueAuthSession(
+    const adminRow = (await db.get("SELECT id, username, role FROM users WHERE username = 'admin'"));
+    const adminTokens = await issueAuthSession(
       { headers: { 'user-agent': 'test' }, socket: { remoteAddress: '127.0.0.1' } },
       { cookie: () => {} },
       adminRow,
@@ -630,7 +628,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       const sk = c.cookies.get('nxtias_session_key');
       assert.ok(sk && c.cookies.get('nxtias_access_token') && c.cookies.get('nxtias_refresh_token'));
 
-      const sessRow = db.prepare('SELECT role, auth_method, revoked FROM auth_sessions WHERE session_key = ?').get(sk);
+      const sessRow = (await db.get('SELECT role, auth_method, revoked FROM auth_sessions WHERE session_key = ?', sk));
       assert.equal(sessRow.role, expected.role);
       assert.equal(sessRow.auth_method, 'oauth_google');
       assert.equal(sessRow.revoked, 0);
@@ -778,7 +776,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       assert.equal((await client.request(tc.ownDeck)).status, 200);
 
       // 4. Revoking the session immediately logs the user out of their respective deck AND blocks /auth/refresh
-      db.prepare('UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?').run(origSessionKey);
+      (await db.run('UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?', origSessionKey));
       const afterRevokeDeck = await client.request(tc.ownDeck);
       assert.equal(afterRevokeDeck.status, 302);
       assert.ok(afterRevokeDeck.headers.get('location').startsWith('/login'));
@@ -835,7 +833,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const aLoginRes = await admin.login('admin', ADMIN_TEST_PASSWORD, ADMIN_LOGIN_TEST_PATH);
     assert.equal(aLoginRes.status, 302);
     const aCsrf = await admin.getCsrfToken('/manage/roles/update');
-    const uRow = db.prepare('SELECT id FROM users WHERE username = ?').get(uname);
+    const uRow = (await db.get('SELECT id FROM users WHERE username = ?', uname));
     const appRes = await admin.request('/manage/roles/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -882,23 +880,23 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
 
     const bulkRes = await tReg.request('/teacher/test-builder', { method: 'POST', body: bulkFd });
     assert.equal(bulkRes.status, 302);
-    const createdTest = db.prepare("SELECT id FROM tests WHERE title = 'Bulk Pipe Table Mock 01'").get();
+    const createdTest = (await db.get("SELECT id FROM tests WHERE title = 'Bulk Pipe Table Mock 01'"));
     assert.ok(createdTest);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM test_questions WHERE test_id = ?').get(createdTest.id).c, 2);
+    assert.equal((await db.get('SELECT COUNT(*) AS c FROM test_questions WHERE test_id = ?', createdTest.id)).c, 2);
   });
 
   it('rotates password hash format on every login and supports Forgot/Reset Password & Admin Change Password', async () => {
     const cryptoNode = require('node:crypto');
     // 1. Dynamic hash rotation on login
     cacheDel('rl:login_u:aarav_ias');
-    const beforeHash = db.prepare("SELECT password_hash FROM users WHERE username = 'aarav_ias'").get().password_hash;
+    const beforeHash = (await db.get("SELECT password_hash FROM users WHERE username = 'aarav_ias'")).password_hash;
     const waitForHashChange = async (prevHash) => {
       for (let i = 0; i < 80; i++) {
-        const h = db.prepare("SELECT password_hash FROM users WHERE username = 'aarav_ias'").get().password_hash;
+        const h = (await db.get("SELECT password_hash FROM users WHERE username = 'aarav_ias'")).password_hash;
         if (h !== prevHash) return h;
         await new Promise((r) => setTimeout(r, 25));
       }
-      return db.prepare("SELECT password_hash FROM users WHERE username = 'aarav_ias'").get().password_hash;
+      return (await db.get("SELECT password_hash FROM users WHERE username = 'aarav_ias'")).password_hash;
     };
     const sClient = new Client();
     const l1 = await sClient.login('aarav_ias', STUDENT_TEST_PASSWORD);
@@ -925,11 +923,9 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     // Inject known one-time reset token hash to simulate clicking email link
     const rawResetTok = 'reset_tok_' + Date.now();
     const tokHash = cryptoNode.createHash('sha256').update(rawResetTok).digest('hex');
-    const stuRow = db.prepare("SELECT id FROM users WHERE username = 'aarav_ias'").get();
-    db.prepare("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '+15 minutes'), 0)").run(
-      stuRow.id,
-      tokHash
-    );
+    const stuRow = (await db.get("SELECT id FROM users WHERE username = 'aarav_ias'"));
+    (await db.run("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, ?, 0)", stuRow.id,
+      tokHash, new Date(Date.now() + 15 * 60 * 1000).toISOString()));
 
     const rpCsrf = await fpClient.getCsrfToken(`/reset-password?token=${rawResetTok}`);
     const rpRes = await fpClient.request('/reset-password', {
@@ -990,7 +986,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     });
     assert.equal(wrongCpRes.status, 302);
     const { verifyPasswordAsync } = require('../src/auth');
-    const adminAfterWrongCp = db.prepare("SELECT password_hash FROM users WHERE username = 'admin'").get().password_hash;
+    const adminAfterWrongCp = (await db.get("SELECT password_hash FROM users WHERE username = 'admin'")).password_hash;
     assert.ok(adminAfterWrongCp.startsWith('$argon2id$'));
     assert.ok(await verifyPasswordAsync('NewAdminStrong!2026', adminAfterWrongCp));
     assert.ok(!(await verifyPasswordAsync('ShouldNotChange!2026', adminAfterWrongCp)));
@@ -998,20 +994,16 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     // 5. Expired password_resets token and mismatched confirm_password are rejected
     const expTok = 'expired_tok_' + Date.now();
     const expHash = cryptoNode.createHash('sha256').update(expTok).digest('hex');
-    db.prepare("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '-5 minutes'), 0)").run(
-      stuRow.id,
-      expHash
-    );
+    (await db.run("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '-5 minutes'), 0)", stuRow.id,
+      expHash));
     const expPage = await fpClient.request(`/reset-password?token=${expTok}`);
     assert.equal(expPage.status, 200);
     assert.match(await expPage.text(), /expired|invalid/i);
 
     const mismatchTok = 'mismatch_tok_' + Date.now();
     const mismatchHash = cryptoNode.createHash('sha256').update(mismatchTok).digest('hex');
-    db.prepare("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '+15 minutes'), 0)").run(
-      stuRow.id,
-      mismatchHash
-    );
+    (await db.run("INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, datetime('now', '+15 minutes'), 0)", stuRow.id,
+      mismatchHash));
     const mmCsrf = await fpClient.getCsrfToken(`/reset-password?token=${mismatchTok}`);
     const mmRes = await fpClient.request('/reset-password', {
       method: 'POST',
@@ -1024,7 +1016,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       }).toString(),
     });
     assert.equal(mmRes.status, 302);
-    const stuAfterMm = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(stuRow.id).password_hash;
+    const stuAfterMm = (await db.get('SELECT password_hash FROM users WHERE id = ?', stuRow.id)).password_hash;
     assert.equal(verifyPassword('ValidNewPass!2026', stuAfterMm), false);
   });
 
@@ -1033,12 +1025,10 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
 
     // 1. Pending teacher blocked on /api/auth/login, /oauth/token, and checkLoginEligibility
     const pendName = 'pend_api_t_' + Date.now();
-    db.prepare(
-      `INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, is_active)
-       VALUES (?, ?, ?, 'Pending Api Teacher', 'student', 'teacher', 'Pending', 1)`
-    ).run(pendName, `${pendName}@nxtias.in`, hashPassword('PendTeacher!2026'));
+    (await db.run(`INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, is_active)
+       VALUES (?, ?, ?, 'Pending Api Teacher', 'student', 'teacher', 'Pending', 1)`, pendName, `${pendName}@nxtias.in`, hashPassword('PendTeacher!2026')));
 
-    const pendRow = db.prepare('SELECT id, role, requested_role, approval_status, is_active FROM users WHERE username = ?').get(pendName);
+    const pendRow = (await db.get('SELECT id, role, requested_role, approval_status, is_active FROM users WHERE username = ?', pendName));
     assert.ok(checkLoginEligibility(pendRow).error);
 
     const apiPend = await new Client().request('/api/auth/login', {
@@ -1108,21 +1098,22 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.ok((await aiPilotPage.text()).includes(explText));
 
     // 4. Multi-student CBT attempt ranking (Rank 1 / 2 and Rank 2 / 2)
-    const rankTestId = db
-      .prepare("INSERT INTO tests (title, subject, duration_minutes, is_published) VALUES ('Rank Test 2026', 'GS', 30, 1)")
-      .run().lastInsertRowid;
-    const stu1 = db.prepare("SELECT id FROM users WHERE username = 'aarav_ias'").get();
+    const rankTestId = (await db.run("INSERT INTO tests (title, subject, duration_minutes, is_published) VALUES ('Rank Test 2026', 'GS', 30, 1)")).lastInsertRowid;
+    const stu1 = (await db.get("SELECT id FROM users WHERE username = 'aarav_ias'"));
     const stu2Name = 'rank_stu_' + Date.now();
-    const stu2Id = db
-      .prepare("INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Rank Student 2', 'student', 'Approved', 1)")
-      .run(stu2Name, `${stu2Name}@nxtias.in`, hashPassword('RankStu!2026')).lastInsertRowid;
+    const stu2Id = (await db.run(
+      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Rank Student 2', 'student', 'Approved', 1)",
+      stu2Name, `${stu2Name}@nxtias.in`, hashPassword('RankStu!2026')
+    )).lastInsertRowid;
 
-    const att1Id = db
-      .prepare("INSERT INTO test_attempts (test_id, user_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, 92, 46, 0, 4, datetime('now'))")
-      .run(rankTestId, stu1.id).lastInsertRowid;
-    const att2Id = db
-      .prepare("INSERT INTO test_attempts (test_id, user_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, 70, 35, 0, 15, datetime('now'))")
-      .run(rankTestId, stu2Id).lastInsertRowid;
+    const att1Id = (await db.run(
+      "INSERT INTO test_attempts (test_id, user_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, 92, 46, 0, 4, datetime('now'))",
+      rankTestId, stu1.id
+    )).lastInsertRowid;
+    const att2Id = (await db.run(
+      "INSERT INTO test_attempts (test_id, user_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, 70, 35, 0, 15, datetime('now'))",
+      rankTestId, stu2Id
+    )).lastInsertRowid;
 
     const stu1Client = new Client();
     await stu1Client.login('aarav_ias', 'NewStudentPass!2026');
@@ -1141,25 +1132,20 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const { hashPassword } = require('../src/auth');
     // Ensure >= 3 published Current Affairs articles, >= 3 public Prelims questions, and >= 3 published CBT tests
     for (let i = 1; i <= 3; i++) {
-      db.prepare(
-        `INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published)
-         VALUES (?, ?, 'Polity', ?, ?, '2099-12-31', 1)`
-      ).run(`Lock CA Title ${i}`, `lock-ca-${i}-${Date.now()}`, `Summary CA ${i}`, `Secret Full Content CA ${i}`);
-      db.prepare(
-        `INSERT INTO prelims_questions (subject, topic, question, options_json, correct_answer, ai_analysis_json, is_public)
-         VALUES ('Polity', 'LockTopic', ?, '[{"key":"A","text":"Opt A"},{"key":"B","text":"Opt B"}]', 'A', '{"explanation":"LockExpl"}', 1)`
-      ).run(`Lock MCQ Question ${i}?`);
-      db.prepare(
-        `INSERT INTO tests (title, subject, duration_minutes, is_published)
-         VALUES (?, 'GS', 30, 1)`
-      ).run(`Lock CBT Test ${i}`);
+      (await db.run(`INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published)
+         VALUES (?, ?, 'Polity', ?, ?, '2099-12-31', 1)`, `Lock CA Title ${i}`, `lock-ca-${i}-${Date.now()}`, `Summary CA ${i}`, `Secret Full Content CA ${i}`));
+      (await db.run(`INSERT INTO prelims_questions (subject, topic, question, options_json, correct_answer, ai_analysis_json, is_public)
+         VALUES ('Polity', 'LockTopic', ?, '[{"key":"A","text":"Opt A"},{"key":"B","text":"Opt B"}]', 'A', '{"explanation":"LockExpl"}', 1)`, `Lock MCQ Question ${i}?`));
+      (await db.run(`INSERT INTO tests (title, subject, duration_minutes, is_published)
+         VALUES (?, 'GS', 30, 1)`, `Lock CBT Test ${i}`));
     }
 
     // 1. Unpaid student (stu2 from above has no active enrollment)
     const unpaidName = 'unpaid_stu_' + Date.now();
-    const unpaidId = db
-      .prepare("INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Unpaid Student', 'student', 'Approved', 1)")
-      .run(unpaidName, `${unpaidName}@nxtias.in`, hashPassword('UnpaidStu!2026')).lastInsertRowid;
+    const unpaidId = (await db.run(
+      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Unpaid Student', 'student', 'Approved', 1)",
+      unpaidName, `${unpaidName}@nxtias.in`, hashPassword('UnpaidStu!2026')
+    )).lastInsertRowid;
 
     const unpaidClient = new Client();
     await unpaidClient.login(unpaidName, 'UnpaidStu!2026');
@@ -1180,18 +1166,16 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.ok(aiUnpaid.text.includes('Prelims Practice Locked'));
     assert.ok(!aiUnpaid.text.includes('Lock MCQ Question 3?'));
 
-    const testsOrdered = db.prepare('SELECT id FROM tests WHERE is_published = 1 ORDER BY id DESC').all();
+    const testsOrdered = (await db.all('SELECT id FROM tests WHERE is_published = 1 ORDER BY id DESC'));
     assert.ok(testsOrdered.length >= 3);
     assert.equal((await unpaidClient.request(`/student/tests/${testsOrdered[0].id}/take`)).status, 200);
     assert.equal((await unpaidClient.request(`/student/tests/${testsOrdered[2].id}/take`)).status, 403);
 
     // 2. After paying/enrolling in a batch, everything unlocks
-    const batchRow = db.prepare('SELECT id, course_id FROM batches LIMIT 1').get();
-    db.prepare("INSERT INTO enrollments (user_id, course_id, batch_id, status) VALUES (?, ?, ?, 'Active')").run(
-      unpaidId,
+    const batchRow = (await db.get('SELECT id, course_id FROM batches LIMIT 1'));
+    (await db.run("INSERT INTO enrollments (user_id, course_id, batch_id, status) VALUES (?, ?, ?, 'Active')", unpaidId,
       batchRow.course_id,
-      batchRow.id
-    );
+      batchRow.id));
 
     const clsPaid = await unpaidClient.getText('/classes');
     assert.equal(clsPaid.res.status, 200);
@@ -1281,27 +1265,25 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     fd.append('bulk_text', mixed);
     const upRes = await tClient.request('/teacher/test-builder', { method: 'POST', body: fd });
     assert.equal(upRes.status, 302);
-    const createdT = db.prepare("SELECT id FROM tests WHERE title = 'Malformed Filter Test'").get();
+    const createdT = (await db.get("SELECT id FROM tests WHERE title = 'Malformed Filter Test'"));
     assert.ok(createdT);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM test_questions WHERE test_id = ?').get(createdT.id).c, 1);
+    assert.equal((await db.get('SELECT COUNT(*) AS c FROM test_questions WHERE test_id = ?', createdT.id)).c, 1);
 
     // Unpaid student cannot bookmark locked article (idx >= 2), while paid student sees older bookmarks beyond LIMIT 25
     const unpaid2Name = 'unpaid_bm_' + Date.now();
-    const unpaid2Id = db
-      .prepare("INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Unpaid BM', 'student', 'Approved', 1)")
-      .run(unpaid2Name, `${unpaid2Name}@nxtias.in`, hashPassword('UnpaidBm!2026')).lastInsertRowid;
+    const unpaid2Id = (await db.run(
+      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Unpaid BM', 'student', 'Approved', 1)",
+      unpaid2Name, `${unpaid2Name}@nxtias.in`, hashPassword('UnpaidBm!2026')
+    )).lastInsertRowid;
     const unpaidBmClient = new Client();
     await unpaidBmClient.login(unpaid2Name, 'UnpaidBm!2026');
 
-    const oldArtId = db
-      .prepare(
-        "INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published) VALUES ('Very Old Bookmarked CA', ?, 'Economy', 'Old sum', 'Old full', '2020-01-01', 1)"
-      )
-      .run('old-bm-' + Date.now()).lastInsertRowid;
+    const oldArtId = (await db.run(
+      "INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published) VALUES ('Very Old Bookmarked CA', ?, 'Economy', 'Old sum', 'Old full', '2020-01-01', 1)",
+      'old-bm-' + Date.now()
+    )).lastInsertRowid;
     for (let i = 0; i < 26; i++) {
-      db.prepare(
-        "INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published) VALUES (?, ?, 'Polity', 'S', 'C', '2099-12-31', 1)"
-      ).run(`Filler CA ${i}`, `filler-ca-${i}-${Date.now()}`);
+      (await db.run("INSERT INTO current_affairs_articles (title, slug, category, summary, content, published_date, is_published) VALUES (?, ?, 'Polity', 'S', 'C', '2099-12-31', 1)", `Filler CA ${i}`, `filler-ca-${i}-${Date.now()}`));
     }
     const bmCsrf = await unpaidBmClient.getCsrfToken('/current-affairs');
     const lockedBmRes = await unpaidBmClient.request(`/current-affairs/${oldArtId}/bookmark`, {
@@ -1311,13 +1293,11 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     });
     assert.equal(lockedBmRes.status, 403);
 
-    const batchRow = db.prepare('SELECT id, course_id FROM batches LIMIT 1').get();
-    db.prepare("INSERT INTO enrollments (user_id, course_id, batch_id, status) VALUES (?, ?, ?, 'Active')").run(
-      unpaid2Id,
+    const batchRow = (await db.get('SELECT id, course_id FROM batches LIMIT 1'));
+    (await db.run("INSERT INTO enrollments (user_id, course_id, batch_id, status) VALUES (?, ?, ?, 'Active')", unpaid2Id,
       batchRow.course_id,
-      batchRow.id
-    );
-    db.prepare('INSERT OR IGNORE INTO article_bookmarks (user_id, article_id) VALUES (?, ?)').run(unpaid2Id, oldArtId);
+      batchRow.id));
+    (await db.run('INSERT OR IGNORE INTO article_bookmarks (user_id, article_id) VALUES (?, ?)', unpaid2Id, oldArtId));
     const bmPage = await unpaidBmClient.getText('/current-affairs?bookmarked=1');
     assert.equal(bmPage.res.status, 200);
     assert.ok(bmPage.text.includes('Very Old Bookmarked CA'));
@@ -1352,7 +1332,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       }).toString(),
     });
     assert.equal(regBadEmail.status, 302);
-    assert.equal(db.prepare("SELECT 1 FROM users WHERE email = 'not-a-valid-email'").get(), undefined);
+    assert.equal((await db.get("SELECT 1 FROM users WHERE email = 'not-a-valid-email'")), undefined);
 
     const rCsrf2 = await regClient.getCsrfToken('/login');
     await regClient.request('/login', {
@@ -1420,7 +1400,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       assert.ok((await blockedLogin.text()).includes('verify your email'));
 
       // Verify email via signed token, then login succeeds
-      const evRow = db.prepare('SELECT * FROM users WHERE username = ?').get(evName);
+      const evRow = (await db.get('SELECT * FROM users WHERE username = ?', evName));
       assert.equal(evRow.email_verified, 0);
       const vRes = await evClient.request(`/verify-email?token=${encodeURIComponent(createEmailVerifyToken(evRow))}`);
       assert.equal(vRes.status, 302);
@@ -1454,7 +1434,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
 
       const { cacheSet } = require('../src/security');
       const cryptoNode = require('node:crypto');
-      const otpRow = db.prepare('SELECT id FROM users WHERE username = ?').get(otpName);
+      const otpRow = (await db.get('SELECT id FROM users WHERE username = ?', otpName));
       cacheSet(`reg_otp:${otpEmail}`, { hash: cryptoNode.createHash('sha256').update('654321').digest('hex'), userId: otpRow.id }, 600);
 
       const vCsrf = await otpClient.getCsrfToken(`/verify-otp?email=${encodeURIComponent(otpEmail)}`);
@@ -1471,7 +1451,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
         body: new URLSearchParams({ csrfmiddlewaretoken: vCsrf, email: otpEmail, otp: '654321' }).toString(),
       });
       assert.equal(goodOtp.status, 302);
-      assert.equal(db.prepare('SELECT email_verified FROM users WHERE id = ?').get(otpRow.id).email_verified, 1);
+      assert.equal((await db.get('SELECT email_verified FROM users WHERE id = ?', otpRow.id)).email_verified, 1);
     } finally {
       if (prevSmtp === undefined) delete process.env.SMTP_HOST;
       else process.env.SMTP_HOST = prevSmtp;
@@ -1503,9 +1483,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const legPass = 'LegacyStrong!2026';
     const legHash = hashPassword(legPass, 'scrypt');
     assert.ok(legHash.startsWith('$scrypt$v1$'));
-    db.prepare(
-      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, email_verified, is_active) VALUES (?, ?, ?, 'Legacy User', 'student', 'Approved', 1, 1)"
-    ).run(legName, `${legName}@nxtias.in`, legHash);
+    (await db.run("INSERT INTO users (username, email, password_hash, full_name, role, approval_status, email_verified, is_active) VALUES (?, ?, ?, 'Legacy User', 'student', 'Approved', 1, 1)", legName, `${legName}@nxtias.in`, legHash));
 
     const legClient = new Client();
     const legLogin = await legClient.login(legName, legPass);
@@ -1514,7 +1492,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
 
     let migratedHash = legHash;
     for (let i = 0; i < 80; i++) {
-      const h = db.prepare('SELECT password_hash FROM users WHERE username = ?').get(legName).password_hash;
+      const h = (await db.get('SELECT password_hash FROM users WHERE username = ?', legName)).password_hash;
       if (h !== legHash) {
         migratedHash = h;
         break;
@@ -1556,7 +1534,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       }).toString(),
     });
     assert.equal(dupWebRes.status, 302);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM users WHERE lower(email) = lower(?)').get(dupEmail).c, 1);
+    assert.equal((await db.get('SELECT COUNT(*) AS c FROM users WHERE lower(email) = lower(?)', dupEmail)).c, 1);
 
     // 4. Helmet security headers present on response
     const homeRes = await new Client().request('/');
@@ -1564,5 +1542,138 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(homeRes.headers.get('x-content-type-options'), 'nosniff');
     assert.ok((homeRes.headers.get('strict-transport-security') || '').includes('max-age=31536000'));
     assert.ok((homeRes.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'"));
+
+    // 5. Sentry instrumentation module loads cleanly and /manage/sentry-test is admin-only
+    const Sentry = require('../src/instrument');
+    assert.equal(typeof Sentry.setUser, 'function');
+    assert.equal((await new Client().request('/manage/sentry-test')).status, 302);
+    assert.equal((await legClient.request('/manage/sentry-test')).status, 403);
+
+    // 6. Resend sendEmail helper and Welcome email template
+    const { buildWelcomeEmailHtml, sendEmail } = require('../src/services');
+    assert.equal(typeof sendEmail, 'function');
+    const welcomeHtml = buildWelcomeEmailHtml({ name: 'Aarav', siteUrl: 'https://nxtias.in' });
+    assert.ok(welcomeHtml.includes('NXT IAS Academy'));
+    assert.ok(welcomeHtml.includes('Your first step:'));
+    assert.ok(welcomeHtml.includes('href="https://nxtias.in"'));
+
+    // 7. Scanner probes blocked with 404, bot honeypot rejected with 400, and Referrer/Permissions headers present
+    assert.equal((await new Client().request('/.env')).status, 404);
+    assert.equal((await new Client().request('/.git/config')).status, 404);
+    assert.equal((await new Client().request('/wp-login.php')).status, 404);
+    assert.equal(homeRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.ok((homeRes.headers.get('permissions-policy') || '').includes('camera=()'));
+
+    const botClient = new Client();
+    const botCsrf = await botClient.getCsrfToken('/login');
+    const botRes = await botClient.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: botCsrf,
+        action: 'register',
+        website: 'http://spam-bot.example',
+        full_name: 'Bot',
+        username: 'bot_u_' + Date.now(),
+        email: 'bot@nxtias.in',
+        password: 'StrongPassword!2026',
+        requested_role: 'student',
+        dpdpa_consent: 'on',
+      }).toString(),
+    });
+    assert.equal(botRes.status, 400);
+  });
+
+  it('translates SQLite queries to MySQL/MariaDB syntax and defines complete InnoDB schema', async () => {
+    assert.equal(
+      translateSqlForMySQL("INSERT OR IGNORE INTO article_bookmarks (user_id, article_id) VALUES (?, ?)"),
+      "INSERT IGNORE INTO article_bookmarks (user_id, article_id) VALUES (?, ?)"
+    );
+    assert.equal(
+      translateSqlForMySQL(
+        "INSERT INTO http_sessions (sid, sess_json, expires_at) VALUES (?, ?, ?) ON CONFLICT(sid) DO UPDATE SET sess_json = excluded.sess_json, expires_at = excluded.expires_at"
+      ),
+      "INSERT INTO http_sessions (sid, sess_json, expires_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE sess_json = VALUES(sess_json), expires_at = VALUES(expires_at)"
+    );
+    assert.equal(
+      translateSqlForMySQL("UPDATE batches SET seats_filled = MAX(0, seats_filled - 1) WHERE id = ?"),
+      "UPDATE batches SET seats_filled = GREATEST(0, seats_filled - 1) WHERE id = ?"
+    );
+    assert.ok(translateSqlForMySQL("SELECT datetime('now')").includes("UTC_TIMESTAMP()"));
+    assert.equal(MYSQL_TABLES.length, 30);
+    for (const ddl of MYSQL_TABLES) {
+      assert.ok(ddl.includes("ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"));
+    }
+  });
+
+  it('supports Admin TOTP 2FA (otplib), DOMPurify XSS sanitization, Zod validation, and strict CORS', async () => {
+    const { generateSync } = require('otplib');
+    const { sanitizeHtml, sanitizePlainText } = require('../src/validation');
+
+    assert.equal(sanitizeHtml('<script>alert(1)</script><b>Safe</b>'), '<b>Safe</b>');
+    assert.equal(sanitizePlainText('<img src=x onerror=alert(1)>Hello'), 'Hello');
+
+    const adm = new Client();
+    await adm.login('admin', 'NewAdminStrong!2026', ADMIN_LOGIN_TEST_PATH);
+    const twoFaPage = await adm.getText('/manage/2fa');
+    assert.equal(twoFaPage.res.status, 200);
+    assert.ok(twoFaPage.text.includes('2FA Security'));
+    const secMatch = twoFaPage.text.match(/<code[^>]*>([A-Z2-7]+)<\/code>/);
+    assert.ok(secMatch && secMatch[1], 'Expected TOTP secret on /manage/2fa');
+    const totpSecret = secMatch[1].trim();
+
+    const csrf2fa = await adm.getCsrfToken('/manage/2fa');
+    const validCode = generateSync({ secret: totpSecret });
+    const enRes = await adm.request('/manage/2fa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: csrf2fa, action: 'enable', totp_code: validCode }).toString(),
+    });
+    assert.equal(enRes.status, 302);
+
+    // New Admin login now requires 2FA step
+    const adm2 = new Client();
+    const lRes = await adm2.login('admin', 'NewAdminStrong!2026', ADMIN_LOGIN_TEST_PATH);
+    assert.equal(lRes.status, 302);
+    assert.equal(lRes.headers.get('location'), '/admin-2fa');
+
+    const csrfStep = await adm2.getCsrfToken('/admin-2fa');
+    const bad2fa = await adm2.request('/admin-2fa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: csrfStep, totp_code: '000000' }).toString(),
+    });
+    assert.equal(bad2fa.status, 401);
+
+    const ok2fa = await adm2.request('/admin-2fa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: csrfStep, totp_code: generateSync({ secret: totpSecret }) }).toString(),
+    });
+    assert.equal(ok2fa.status, 302);
+    assert.equal(ok2fa.headers.get('location'), '/manage/dashboard');
+
+    // Disable 2FA cleanly
+    const disCsrf = await adm2.getCsrfToken('/manage/2fa');
+    const disRes = await adm2.request('/manage/2fa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: disCsrf, action: 'disable', totp_code: generateSync({ secret: totpSecret }) }).toString(),
+    });
+    assert.equal(disRes.status, 302);
+
+    // Strict CORS blocks untrusted origins
+    const corsRes = await new Client().request('/healthz', { headers: { Origin: 'https://evil-attacker.example' } });
+    assert.equal(corsRes.headers.get('access-control-allow-origin'), null);
+
+    // wrapAsyncRouter forwards rejected promises to Express error handler
+    const { wrapAsyncRouter } = require('../src/security');
+    const express = require('express');
+    const testR = express.Router();
+    testR.get('/boom', async () => { throw new Error('boom'); });
+    wrapAsyncRouter(testR);
+    let caughtErr = null;
+    await testR.stack[0].route.stack[0].handle({}, {}, (err) => { caughtErr = err; });
+    assert.equal(caughtErr?.message, 'boom');
   });
 });

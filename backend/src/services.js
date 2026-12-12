@@ -23,11 +23,11 @@ function formatIstDateTime(isoStr) {
   }) + " IST";
 }
 
-function calculateCouponDiscount(baseFee, couponCode, userId = null) {
+async function calculateCouponDiscount(baseFee, couponCode, userId = null) {
   const code = (couponCode || "").trim().toUpperCase();
   if (!code) return { discount: 0, code: "", msg: "" };
 
-  const coupon = db.prepare("SELECT * FROM coupons WHERE upper(code) = ? AND is_active = 1").get(code);
+  const coupon = await db.get("SELECT * FROM coupons WHERE upper(code) = ? AND is_active = 1", code);
   if (!coupon) return { discount: 0, code: "", msg: "Invalid or expired coupon code." };
   if (coupon.expires_at && new Date(coupon.expires_at) < new Date()) {
     return { discount: 0, code: "", msg: "This coupon has expired." };
@@ -36,11 +36,11 @@ function calculateCouponDiscount(baseFee, couponCode, userId = null) {
     return { discount: 0, code: "", msg: "Coupon usage limit reached." };
   }
   if (userId) {
-    const row = db
-      .prepare(
-        "SELECT COUNT(*) AS cnt FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE e.user_id = ? AND p.coupon_code = ? AND p.status = 'Paid'"
-      )
-      .get(userId, coupon.code);
+    const row = await db.get(
+      "SELECT COUNT(*) AS cnt FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE e.user_id = ? AND p.coupon_code = ? AND p.status = 'Paid'",
+      userId,
+      coupon.code
+    );
     if ((row?.cnt || 0) >= coupon.per_user_limit) {
       return { discount: 0, code: "", msg: "You have already used this coupon." };
     }
@@ -74,43 +74,38 @@ function verifyRazorpayWebhookSignature(rawBody, signature) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function finalizePaidEnrollment(paymentId, rzpPaymentId) {
-  const pay = db.prepare("SELECT * FROM payments WHERE id = ?").get(paymentId);
+async function finalizePaidEnrollment(paymentId, rzpPaymentId) {
+  const pay = await db.get("SELECT * FROM payments WHERE id = ?", paymentId);
   if (!pay || pay.status === "Paid") return;
 
-  const enr = db.prepare("SELECT * FROM enrollments WHERE id = ?").get(pay.enrollment_id);
-  const batch = db.prepare("SELECT * FROM batches WHERE id = ?").get(enr.batch_id);
-  const course = db.prepare("SELECT * FROM courses WHERE id = ?").get(enr.course_id);
+  const upd = await db.run(
+    "UPDATE payments SET status = 'Paid', razorpay_payment_id = ? WHERE id = ? AND status <> 'Paid'",
+    rzpPaymentId,
+    pay.id
+  );
+  if (!upd.changes) return;
+
+  const enr = await db.get("SELECT * FROM enrollments WHERE id = ?", pay.enrollment_id);
+  const batch = await db.get("SELECT * FROM batches WHERE id = ?", enr.batch_id);
+  const course = await db.get("SELECT * FROM courses WHERE id = ?", enr.course_id);
   const waitlisted = batch.seats_filled >= batch.seats_total;
 
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const fresh = db.prepare("SELECT status FROM payments WHERE id = ?").get(paymentId);
-    if (fresh.status === "Paid") {
-      db.exec("COMMIT");
-      return;
-    }
-    const newEnrStatus = waitlisted ? "Waitlist" : "Active";
-    if (!waitlisted) {
-      db.prepare("UPDATE batches SET seats_filled = seats_filled + 1 WHERE id = ?").run(batch.id);
-    }
-    db.prepare("UPDATE enrollments SET status = ? WHERE id = ?").run(newEnrStatus, enr.id);
-    db.prepare("UPDATE payments SET status = 'Paid', razorpay_payment_id = ? WHERE id = ?").run(rzpPaymentId, pay.id);
-    if (pay.coupon_code) {
-      db.prepare("UPDATE coupons SET times_used = times_used + 1 WHERE code = ?").run(pay.coupon_code);
-    }
-    db.prepare("INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)").run(
-      enr.user_id,
-      waitlisted ? `Waitlisted: ${course.title}` : `Enrollment Confirmed: ${course.title}`,
-      waitlisted
-        ? `Batch ${batch.name} is full; payment received (${pay.invoice_number}).`
-        : `Welcome to ${batch.name}! Invoice ${pay.invoice_number} is ready.`
-    );
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
+  const newEnrStatus = waitlisted ? "Waitlist" : "Active";
+  if (!waitlisted) {
+    await db.run("UPDATE batches SET seats_filled = seats_filled + 1 WHERE id = ?", batch.id);
   }
+  await db.run("UPDATE enrollments SET status = ? WHERE id = ?", newEnrStatus, enr.id);
+  if (pay.coupon_code) {
+    await db.run("UPDATE coupons SET times_used = times_used + 1 WHERE code = ?", pay.coupon_code);
+  }
+  await db.run(
+    "INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)",
+    enr.user_id,
+    waitlisted ? `Waitlisted: ${course.title}` : `Enrollment Confirmed: ${course.title}`,
+    waitlisted
+      ? `Batch ${batch.name} is full; payment received (${pay.invoice_number}).`
+      : `Welcome to ${batch.name}! Invoice ${pay.invoice_number} is ready.`
+  );
 }
 
 function generateInvoicePdfBuffer(paymentRow) {
@@ -174,9 +169,54 @@ function generateInvoicePdfBuffer(paymentRow) {
   });
 }
 
-async function sendMailSafe({ to, bcc, subject, text }) {
+function escHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildWelcomeEmailHtml({ name, siteUrl }) {
+  const cleanUrl = String(siteUrl || "https://nxtias.in").replace(/\/+$/, "");
+  const displayName = escHtml(name || "Aspirant");
+  return `
+    <div style="font-family: Arial, sans-serif; background:#121212; color:#F5F2EB; padding:32px; border-radius:12px; max-width:560px; margin:0 auto; border:1px solid #D4AF37;">
+      <h1 style="color:#D4AF37; margin:0 0 12px; font-size:24px;">Welcome to NXT IAS Academy</h1>
+      <p style="margin:0 0 14px; font-size:15px; line-height:1.5;">Hi ${displayName},</p>
+      <p style="margin:0 0 22px; font-size:14px; line-height:1.6; color:#F5F2EB;">
+        Your first step: Explore our UPSC CSE batches, unlock Live &amp; Recorded classes, and attempt your first Prelims CBT Mock Test.
+      </p>
+      <a href="${escHtml(cleanUrl)}" style="display:inline-block; background:#8B1E1E; color:#F5F2EB; text-decoration:none; font-weight:bold; padding:12px 22px; border-radius:8px; font-size:14px;">
+        Visit NXT IAS Academy →
+      </a>
+      <p style="margin:24px 0 0; font-size:12px; color:#A8A298;">Futurenxt Edutech Pvt. Ltd. • Patna &amp; Ranchi + Online</p>
+    </div>
+  `.trim();
+}
+
+async function sendEmail({ to, bcc, subject, html, text }) {
+  const from = process.env.DEFAULT_FROM_EMAIL || "NXT IAS <noreply@nxtias.in>";
+  const resendKey = (process.env.RESEND_API_KEY || "").trim();
+  if (resendKey) {
+    try {
+      const { Resend } = require("resend");
+      const resend = new Resend(resendKey);
+      await resend.emails.send({
+        from,
+        to,
+        ...(bcc ? { bcc } : {}),
+        subject,
+        ...(html ? { html } : {}),
+        ...(text ? { text } : {}),
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
   const host = (process.env.SMTP_HOST || "").trim();
-  if (!host) return;
+  if (!host) return false;
   try {
     const transporter = nodemailer.createTransport({
       host,
@@ -184,14 +224,27 @@ async function sendMailSafe({ to, bcc, subject, text }) {
       secure: process.env.SMTP_PORT === "465",
       auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
     });
-    await transporter.sendMail({
-      from: process.env.DEFAULT_FROM_EMAIL || "NXT IAS <noreply@nxtias.in>",
-      to,
-      bcc,
-      subject,
-      text,
-    });
-  } catch (_) {}
+    await transporter.sendMail({ from, to, bcc, subject, html, text });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function sendMailSafe(opts) {
+  return sendEmail(opts);
+}
+
+async function sendWelcomeEmail({ to, name, siteUrl }) {
+  if (!to) return false;
+  const html = buildWelcomeEmailHtml({ name, siteUrl });
+  const cleanUrl = String(siteUrl || "https://nxtias.in").replace(/\/+$/, "");
+  return sendEmail({
+    to,
+    subject: "Welcome to NXT IAS Academy — Your First Step",
+    html,
+    text: `Welcome to NXT IAS Academy!\n\nYour first step: Explore our UPSC CSE batches, unlock Live & Recorded classes, and attempt your first Prelims CBT Mock Test.\n\nVisit: ${cleanUrl}\n`,
+  });
 }
 
 async function evaluateWithGemini(topic, paperType, essayText) {
@@ -278,39 +331,47 @@ function buildLiveEmbedUrl(rawUrl) {
   return { embedUrl: null, provider: "external" };
 }
 
-function getActivePromoCoupon() {
+async function getActivePromoCoupon() {
   const cached = cacheGet("active_promo_coupon");
   if (cached !== undefined) return cached;
+  const nowIso = new Date().toISOString().slice(0, 19);
   const coupon =
-    db
-      .prepare(
-        "SELECT * FROM coupons WHERE is_active = 1 AND (expires_at IS NULL OR expires_at >= datetime('now')) ORDER BY discount_percent DESC LIMIT 1"
-      )
-      .get() || null;
+    (await db.get(
+      "SELECT * FROM coupons WHERE is_active = 1 AND (expires_at IS NULL OR REPLACE(expires_at, ' ', 'T') >= ?) ORDER BY discount_percent DESC LIMIT 1",
+      nowIso
+    )) || null;
   cacheSet("active_promo_coupon", coupon, 60);
   return coupon;
 }
 
-function runClassReminderJob() {
+async function runClassReminderJob() {
   const today = istDateString();
   const now = new Date();
-  const sessions = db.prepare("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.session_date = ? AND s.reminder_sent = 0").all(today);
+  const sessions = await db.all(
+    "SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.session_date = ? AND s.reminder_sent = 0",
+    today
+  );
   let sent = 0;
   for (const s of sessions) {
     const startDt = new Date(`${s.session_date}T${s.start_time}+05:30`);
     const diffMins = (startDt - now) / 60000;
     if (diffMins < 0 || diffMins > 30) continue;
-    const enrolled = db
-      .prepare("SELECT u.id, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id = ? AND e.status = 'Active'")
-      .all(s.batch_id);
-    const ins = db.prepare("INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)");
+    const enrolled = await db.all(
+      "SELECT u.id, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id = ? AND e.status = 'Active'",
+      s.batch_id
+    );
     const emails = [];
     for (const stu of enrolled) {
-      ins.run(stu.id, `Class Starting Soon: ${s.title}`, `Starts at ${s.start_time} (${s.batch_name}).`);
+      await db.run(
+        "INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)",
+        stu.id,
+        `Class Starting Soon: ${s.title}`,
+        `Starts at ${s.start_time} (${s.batch_name}).`
+      );
       if (stu.email) emails.push(stu.email);
       sent++;
     }
-    db.prepare("UPDATE class_sessions SET reminder_sent = 1 WHERE id = ?").run(s.id);
+    await db.run("UPDATE class_sessions SET reminder_sent = 1 WHERE id = ?", s.id);
     if (emails.length) {
       sendMailSafe({
         to: process.env.DEFAULT_FROM_EMAIL || "NXT IAS <noreply@nxtias.in>",
@@ -323,15 +384,16 @@ function runClassReminderJob() {
   return sent;
 }
 
-function hasPaidBatchAccess(user) {
+async function hasPaidBatchAccess(user) {
   if (!user) return false;
   const role = String(user.role || "").toLowerCase();
   if (role === "admin" || role === "teacher" || role === "faculty") return true;
-  if (db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND status = 'Active' LIMIT 1").get(user.id)) return true;
+  if (await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND status = 'Active' LIMIT 1", user.id)) return true;
   if (
-    db
-      .prepare("SELECT 1 FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE e.user_id = ? AND p.status = 'Paid' LIMIT 1")
-      .get(user.id)
+    await db.get(
+      "SELECT 1 FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE e.user_id = ? AND p.status = 'Paid' LIMIT 1",
+      user.id
+    )
   ) {
     return true;
   }
@@ -347,7 +409,10 @@ module.exports = {
   verifyRazorpayWebhookSignature,
   finalizePaidEnrollment,
   generateInvoicePdfBuffer,
+  buildWelcomeEmailHtml,
+  sendEmail,
   sendMailSafe,
+  sendWelcomeEmail,
   evaluateWithGemini,
   buildLiveEmbedUrl,
   getActivePromoCoupon,
