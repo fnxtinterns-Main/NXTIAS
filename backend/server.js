@@ -9,7 +9,7 @@ const session = require("express-session");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
 const cors = require("cors");
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 const { logger } = require("./src/logger");
 const { isTurnstileEnabled } = require("./src/validation");
 
@@ -93,6 +93,7 @@ if (process.env.NODE_ENV !== "test") {
       max: Number(process.env.GLOBAL_RATE_LIMIT_MAX || 400),
       standardHeaders: true,
       legacyHeaders: false,
+      validate: { xForwardedForHeader: false, trustProxy: false },
       message: "Too many requests from this IP. Please try again later.",
     })
   );
@@ -299,8 +300,26 @@ if (process.env.SENTRY_DSN) {
   Sentry.setupExpressErrorHandler(app);
 }
 app.use((err, _req, res, _next) => {
-  console.error(`Unhandled request error (${err?.name || "Error"}).`);
-  res.status(500).render("errors/500");
+  logger.error({ errName: err?.name, errCode: err?.code, errMsg: err?.message }, "Unhandled request error");
+  console.error(`Unhandled request error (${err?.name || "Error"}): ${err?.code || ""} ${err?.message || ""}`);
+  if (!res.locals.lang) res.locals.lang = "en";
+  if (!res.locals.t) res.locals.t = makeTranslator("en");
+  if (!res.locals.flashes) res.locals.flashes = [];
+  if (!res.locals.company) {
+    res.locals.company = {
+      gstin: "",
+      cin: "",
+      address: "Ranchi & Patna",
+      phone: "+91 9801506511",
+      whatsapp: "919801506511",
+      email: "info@nxtias.in",
+    };
+  }
+  try {
+    return res.status(500).render("errors/500");
+  } catch {
+    return res.status(500).send("Server error. Please try again shortly.");
+  }
 });
 
 if (require.main === module) {
