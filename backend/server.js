@@ -305,6 +305,8 @@ app.use((err, _req, res, _next) => {
   if (!res.locals.lang) res.locals.lang = "en";
   if (!res.locals.t) res.locals.t = makeTranslator("en");
   if (!res.locals.flashes) res.locals.flashes = [];
+  if (!res.locals.metaDescriptionDefault) res.locals.metaDescriptionDefault = "NXT IAS Academy — UPSC CSE Coaching";
+  if (!res.locals.canonicalUrl) res.locals.canonicalUrl = "/";
   if (!res.locals.company) {
     res.locals.company = {
       gstin: "",
