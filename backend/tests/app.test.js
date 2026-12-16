@@ -550,29 +550,50 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     });
     assert.equal(regRes.status, 201);
     const regJson = await regRes.json();
-    assert.ok(regJson.access_token && regJson.refresh_token);
+    assert.equal(regJson.verification_required, true);
+    assert.equal(regJson.email_verified, false);
+    assert.equal(regJson.access_token, undefined);
+    assert.equal(regJson.refresh_token, undefined);
     const registeredHash = (await db.get('SELECT password_hash FROM users WHERE id = ?', regJson.user.id)).password_hash;
     assert.match(registeredHash, /^\$argon2id\$/);
     assert.ok(!JSON.stringify(regJson).includes(registeredHash));
     assert.ok(!JSON.stringify(regJson).includes(REGISTRATION_TEST_PASSWORD));
 
-    // Force email_verified = 0 (as when SMTP_HOST is active) and verify via signed /verify-email link
-    (await db.run('UPDATE users SET email_verified = 0 WHERE id = ?', regJson.user.id));
+    // Unverified user cannot log in via /api/auth/login
+    const unverifiedLoginRes = await api.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: uname, password: REGISTRATION_TEST_PASSWORD }),
+    });
+    assert.equal(unverifiedLoginRes.status, 403);
+
+    // Verify via signed /verify-email link, then log in to obtain JWT tokens
     const uRow = (await db.get('SELECT * FROM users WHERE id = ?', regJson.user.id));
+    assert.equal(uRow.email_verified, 0);
     const verifyTok = createEmailVerifyToken(uRow);
     const verRes = await api.request(`/verify-email?token=${encodeURIComponent(verifyTok)}`);
     assert.equal(verRes.status, 302);
     assert.equal((await db.get('SELECT email_verified FROM users WHERE id = ?', regJson.user.id)).email_verified, 1);
 
+    cacheDel(`rl:login_u:${uname}`);
+    const loginApiRes = await new Client().request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: uname, password: REGISTRATION_TEST_PASSWORD }),
+    });
+    assert.equal(loginApiRes.status, 200);
+    const loginJson = await loginApiRes.json();
+    assert.ok(loginJson.access_token && loginJson.refresh_token);
+
     const meRes = await api.request('/api/auth/me', {
-      headers: { Authorization: `Bearer ${regJson.access_token}` },
+      headers: { Authorization: `Bearer ${loginJson.access_token}` },
     });
     assert.equal(meRes.status, 200);
     const meJson = await meRes.json();
     assert.equal(meJson.user.username, uname);
 
     const statsDenied = await api.request('/api/auth/admin-stats', {
-      headers: { Authorization: `Bearer ${regJson.access_token}` },
+      headers: { Authorization: `Bearer ${loginJson.access_token}` },
     });
     assert.equal(statsDenied.status, 403);
 
@@ -809,8 +830,14 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       }).toString(),
     });
     assert.equal(regRes.status, 302);
-    assert.equal(regRes.headers.get('location'), '/login');
+    assert.ok((regRes.headers.get('location') || '').startsWith('/verify-otp?email='));
     assert.equal(tReg.cookies.get('nxtias_session_key'), undefined);
+
+    // Verify teacher email first; then signing in before Admin approval must still return 403
+    const { createEmailVerifyToken: makeTeacherVerifyTok } = require('../src/auth');
+    const teacherRow = await db.get('SELECT * FROM users WHERE username = ?', uname);
+    assert.equal(teacherRow.email_verified, 0);
+    await tReg.request(`/verify-email?token=${encodeURIComponent(makeTeacherVerifyTok(teacherRow))}`);
 
     // Signing in before Admin approval must return 403 and NOT open Student Deck
     const pendingLoginCsrf = await tReg.getCsrfToken('/login');
@@ -1102,7 +1129,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const stu1 = (await db.get("SELECT id FROM users WHERE username = 'aarav_ias'"));
     const stu2Name = 'rank_stu_' + Date.now();
     const stu2Id = (await db.run(
-      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Rank Student 2', 'student', 'Approved', 1)",
+      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, email_verified, is_active) VALUES (?, ?, ?, 'Rank Student 2', 'student', 'Approved', 1, 1)",
       stu2Name, `${stu2Name}@nxtias.in`, hashPassword('RankStu!2026')
     )).lastInsertRowid;
 
@@ -1143,7 +1170,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     // 1. Unpaid student (stu2 from above has no active enrollment)
     const unpaidName = 'unpaid_stu_' + Date.now();
     const unpaidId = (await db.run(
-      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Unpaid Student', 'student', 'Approved', 1)",
+      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, email_verified, is_active) VALUES (?, ?, ?, 'Unpaid Student', 'student', 'Approved', 1, 1)",
       unpaidName, `${unpaidName}@nxtias.in`, hashPassword('UnpaidStu!2026')
     )).lastInsertRowid;
 
@@ -1272,7 +1299,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     // Unpaid student cannot bookmark locked article (idx >= 2), while paid student sees older bookmarks beyond LIMIT 25
     const unpaid2Name = 'unpaid_bm_' + Date.now();
     const unpaid2Id = (await db.run(
-      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, is_active) VALUES (?, ?, ?, 'Unpaid BM', 'student', 'Approved', 1)",
+      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, email_verified, is_active) VALUES (?, ?, ?, 'Unpaid BM', 'student', 'Approved', 1, 1)",
       unpaid2Name, `${unpaid2Name}@nxtias.in`, hashPassword('UnpaidBm!2026')
     )).lastInsertRowid;
     const unpaidBmClient = new Client();
@@ -1432,10 +1459,16 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       assert.equal(oReg.status, 302);
       assert.ok((oReg.headers.get('location') || '').startsWith('/verify-otp?email='));
 
-      const { cacheSet } = require('../src/security');
-      const cryptoNode = require('node:crypto');
+      const { hashEmailOtp } = require('../src/auth');
       const otpRow = (await db.get('SELECT id FROM users WHERE username = ?', otpName));
-      cacheSet(`reg_otp:${otpEmail}`, { hash: cryptoNode.createHash('sha256').update('654321').digest('hex'), userId: otpRow.id }, 600);
+      await db.run(
+        "INSERT INTO email_otps (user_id, email, otp_hash, expires_at, last_sent_at, attempts, consumed) VALUES (?, ?, ?, ?, ?, 0, 0)",
+        otpRow.id,
+        otpEmail,
+        hashEmailOtp('654321', otpEmail),
+        new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+        new Date().toISOString()
+      );
 
       const vCsrf = await otpClient.getCsrfToken(`/verify-otp?email=${encodeURIComponent(otpEmail)}`);
       const badOtp = await otpClient.request('/verify-otp', {
@@ -1600,7 +1633,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       "UPDATE batches SET seats_filled = GREATEST(0, seats_filled - 1) WHERE id = ?"
     );
     assert.ok(translateSqlForMySQL("SELECT datetime('now')").includes("UTC_TIMESTAMP()"));
-    assert.equal(MYSQL_TABLES.length, 30);
+    assert.equal(MYSQL_TABLES.length, 31);
     for (const ddl of MYSQL_TABLES) {
       assert.ok(ddl.includes("ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"));
     }
@@ -1675,5 +1708,163 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     let caughtErr = null;
     await testR.stack[0].route.stack[0].handle({}, {}, (err) => { caughtErr = err; });
     assert.equal(caughtErr?.message, 'boom');
+  });
+
+  it('enforces email validation, disposable domain blocking, 5-min OTP, 60s cooldown, attempt lockout, and anti-bypass across Student & Faculty', async () => {
+    const { hashEmailOtp, verifyEmailOtp } = require('../src/auth');
+    const { buildOtpEmailHtml, isDisposableEmail } = require('../src/services').buildOtpEmailHtml
+      ? { buildOtpEmailHtml: require('../src/services').buildOtpEmailHtml, isDisposableEmail: require('../src/email_validation').isDisposableEmail }
+      : { buildOtpEmailHtml: null, isDisposableEmail: require('../src/email_validation').isDisposableEmail };
+
+    assert.equal(isDisposableEmail('fake@mailinator.com'), true);
+    assert.equal(isDisposableEmail('sub.user@sub.yopmail.com'), true);
+    assert.equal(isDisposableEmail('aspirant@gmail.com'), false);
+
+    // Branded OTP email template check
+    assert.ok(buildOtpEmailHtml);
+    const otpHtml = buildOtpEmailHtml({ name: 'Aarav', otpCode: '482910', verifyUrl: 'https://nxtias.in/verify-email?token=abc' });
+    assert.ok(otpHtml.includes('NXT IAS ACADEMY'));
+    assert.ok(otpHtml.includes('482910'));
+    assert.ok(otpHtml.includes('5 minutes'));
+
+    // 1. Invalid email format rejected on API & Web
+    const badFormatApi = await new Client().request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'badfmt_' + Date.now(),
+        email: 'not..an..email@bad',
+        full_name: 'Bad Format',
+        password: 'ValidStrong!2026',
+        dpdpa_consent: true,
+      }),
+    });
+    assert.equal(badFormatApi.status, 400);
+
+    // 2. Temporary/disposable email blocked on both Student & Faculty API + Web
+    for (const role of ['student', 'faculty']) {
+      const dispApi = await new Client().request('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: `disp_${role}_` + Date.now(),
+          email: `throwaway_${role}@tempmail.com`,
+          full_name: 'Disposable Tester',
+          password: 'ValidStrong!2026',
+          requested_role: role,
+          dpdpa_consent: true,
+        }),
+      });
+      assert.equal(dispApi.status, 400);
+      const dispJson = await dispApi.json();
+      assert.ok((dispJson.error || '').toLowerCase().includes('disposable'));
+    }
+
+    // 3. Valid Gmail registration (Faculty) -> unverified, no tokens, 5-min OTP, 60s cooldown, attempt lockout
+    const facClient = new Client();
+    const facUser = 'fac_gmail_' + Date.now();
+    const facEmailMixed = `  ${facUser.toUpperCase()}@Gmail.COM  `;
+    const facEmailNorm = `${facUser}@gmail.com`;
+    const facReg = await facClient.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: facUser,
+        email: facEmailMixed,
+        full_name: 'Dr. Gmail Faculty',
+        password: 'FacultyGmail!2026',
+        requested_role: 'faculty',
+        dpdpa_consent: true,
+      }),
+    });
+    assert.equal(facReg.status, 201);
+    const facRegJson = await facReg.json();
+    assert.equal(facRegJson.verification_required, true);
+    assert.equal(facRegJson.email_verified, false);
+    assert.equal(facRegJson.access_token, undefined);
+    assert.equal(facRegJson.user.email, facEmailNorm);
+
+    // Duplicate email rejected (case-insensitive)
+    const dupGmail = await new Client().request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: facUser + '_2',
+        email: facEmailNorm.toUpperCase(),
+        full_name: 'Duplicate Gmail',
+        password: 'FacultyGmail!2026',
+        dpdpa_consent: true,
+      }),
+    });
+    assert.equal(dupGmail.status, 409);
+
+    // Unverified user login blocked on both /login and /oauth/token
+    const unvOauth = await new Client().request('/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ grant_type: 'password', username: facEmailNorm, password: 'FacultyGmail!2026' }),
+    });
+    assert.equal(unvOauth.status, 403);
+
+    // 60-second OTP resend cooldown enforced
+    const resendTooSoon = await new Client().request('/api/auth/resend-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: facEmailNorm }),
+    });
+    assert.equal(resendTooSoon.status, 429);
+
+    // Expired OTP rejected
+    const facRow = await db.get('SELECT id FROM users WHERE username = ?', facUser);
+    await db.run("UPDATE email_otps SET expires_at = ? WHERE user_id = ? AND consumed = 0", new Date(Date.now() - 1000).toISOString(), facRow.id);
+    const expRes = await verifyEmailOtp(facEmailNorm, '123456');
+    assert.equal(expRes.ok, false);
+    assert.ok(expRes.error.toLowerCase().includes('expired'));
+
+    // Incorrect OTP & 5-attempt lockout
+    await db.run(
+      "INSERT INTO email_otps (user_id, email, otp_hash, expires_at, last_sent_at, attempts, consumed) VALUES (?, ?, ?, ?, ?, 0, 0)",
+      facRow.id,
+      facEmailNorm,
+      hashEmailOtp('778899', facEmailNorm),
+      new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      new Date(Date.now() - 65 * 1000).toISOString()
+    );
+    for (let i = 1; i <= 4; i += 1) {
+      const bad = await verifyEmailOtp(facEmailNorm, '111111');
+      assert.equal(bad.ok, false);
+      assert.equal(bad.status, 400);
+    }
+    const fifth = await verifyEmailOtp(facEmailNorm, '111111');
+    assert.equal(fifth.ok, false);
+    assert.equal(fifth.status, 429);
+    // Even the real OTP cannot be used once locked out after 5 wrong attempts
+    const lockedOut = await verifyEmailOtp(facEmailNorm, '778899');
+    assert.equal(lockedOut.ok, false);
+
+    // Resend succeeds after 60s cooldown elapsed, then change-email + verify succeeds
+    const resendOk = await new Client().request('/api/auth/resend-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: facEmailNorm }),
+    });
+    assert.equal(resendOk.status, 200);
+
+    // Web change-email on /verify-otp/change-email works with password confirmation and rejects disposable domains
+    const chClient = new Client();
+    const chCsrf = await chClient.getCsrfToken(`/verify-otp?email=${encodeURIComponent(facEmailNorm)}`);
+    const correctedEmail = `${facUser}_fixed@gmail.com`;
+    const chRes = await chClient.request('/verify-otp/change-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: chCsrf,
+        current_email: facEmailNorm,
+        new_email: correctedEmail,
+        password: 'FacultyGmail!2026',
+      }).toString(),
+    });
+    assert.equal(chRes.status, 302);
+    assert.equal((await db.get('SELECT email FROM users WHERE id = ?', facRow.id)).email, correctedEmail);
   });
 });

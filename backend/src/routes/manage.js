@@ -5,16 +5,11 @@ const express = require("express");
 const multer = require("multer");
 const { db } = require("../db");
 const { adminRequired, generateTotpSecret, generateTotpUri, hashPasswordArgon2, isPasswordCompromised, issueAuthSession, revokeAllUserSessions, validatePasswordStrength, verifyPasswordAsync, verifyTotpCode } = require("../auth");
-const { ALLOWED_IMAGE_EXT, cacheDel, logAudit, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
+const { ALLOWED_IMAGE_EXT, cacheDel, logAudit, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
 const { istDateString } = require("../services");
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
-
-function setFlash(req, type, text) {
-  req.session.flashes = req.session.flashes || [];
-  req.session.flashes.push({ type, text });
-}
 
 router.get("/dashboard", adminRequired, async (req, res) => {
   const totalRevenue = (await db.get("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE status = 'Paid'")).t;

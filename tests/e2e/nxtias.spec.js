@@ -1,7 +1,10 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
 const { generateSync } = require("otplib");
+const path = require("path");
+const { DatabaseSync } = require("node:sqlite");
 
+const E2E_DB_PATH = path.resolve(__dirname, "..", "..", "backend", "data", "pw_e2e.sqlite3");
 const ADMIN_PATH = "/pw-admin-login";
 const ADMIN_PASS = "PwAdminStrong!2026";
 
@@ -24,6 +27,11 @@ async function registerStudentBrowser(page, uname, ip) {
   await regForm.locator('input[name="password"]').fill("PwStudent!2026");
   await regForm.locator('input[name="dpdpa_consent"]').check();
   await regForm.locator('button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/verify-otp/);
+  const db = new DatabaseSync(E2E_DB_PATH);
+  db.prepare("UPDATE users SET email_verified = 1 WHERE username = ?").run(uname);
+  db.close();
+  await browserLogin(page, uname, "PwStudent!2026", "/login", ip);
 }
 
 test.describe("NXT IAS 19-Test Playwright Suite", () => {
@@ -122,7 +130,12 @@ test.describe("NXT IAS 19-Test Playwright Suite", () => {
     await regForm.locator('select[name="requested_role"]').selectOption("faculty");
     await regForm.locator('input[name="dpdpa_consent"]').check();
     await regForm.locator('button[type="submit"]').click();
-    await expect(page).toHaveURL(/\/login/);
+    await expect(page).toHaveURL(/\/verify-otp/);
+    const db = new DatabaseSync(E2E_DB_PATH);
+    db.prepare("UPDATE users SET email_verified = 1 WHERE username = ?").run(facUser);
+    db.close();
+    await browserLogin(page, facUser, "PwFaculty!2026", "/login", "198.51.100.18");
+    await expect(page.locator("body")).toContainText(/pending Admin approval/i);
   });
 
   test("TC-09: Teacher Deck routes redirect unauthenticated users cleanly", async ({ page }) => {

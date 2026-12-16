@@ -5,7 +5,9 @@ const { db } = require("../db");
 const {
   REFRESH_COOKIE,
   authenticateIdentifierAsync,
+  canResendEmailOtp,
   checkLoginEligibility,
+  createEmailOtp,
   createEmailVerifyToken,
   getUserRole,
   hashPasswordArgon2,
@@ -13,12 +15,21 @@ const {
   issueAuthSession,
   isValidEmail,
   jwtRequired,
+  normalizeEmail,
   revokeAuthSession,
   rotateRefreshSession,
   validatePasswordStrength,
+  validateRegistrationEmail,
+  verifyEmailOtp,
 } = require("../auth");
 const { getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
-const { finalizePaidEnrollment, sendMailSafe, sendWelcomeEmail, verifyRazorpayWebhookSignature } = require("../services");
+const {
+  finalizePaidEnrollment,
+  sendMailSafe,
+  sendOtpEmail,
+  sendWelcomeEmail,
+  verifyRazorpayWebhookSignature,
+} = require("../services");
 
 const router = express.Router();
 
@@ -32,47 +43,119 @@ router.get("/healthz", async (_req, res) => {
 });
 
 router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Please login after some time."), async (req, res) => {
-  const { username, email, password, full_name, dpdpa_consent } = req.body || {};
-  if (!username || !email || !isValidEmail(email) || !String(full_name || "").trim() || !password || !dpdpa_consent) {
+  const { username, email: rawEmail, password, full_name, dpdpa_consent, requested_role } = req.body || {};
+  const emailCheck = validateRegistrationEmail(rawEmail);
+  const email = emailCheck.email;
+  if (!username || !email || !String(full_name || "").trim() || !password || !dpdpa_consent) {
     return res.status(400).json({ error: "All fields, a valid email, 8+ char password, and DPDPA consent are required." });
+  }
+  if (!emailCheck.ok) {
+    return res.status(400).json({ error: emailCheck.error });
   }
   const pwCheck = validatePasswordStrength(password, 8);
   if (!pwCheck.ok || (await isPasswordCompromised(password))) {
     return res.status(400).json({ error: pwCheck.error || "This password has appeared in a known data breach. Please choose a different password." });
   }
-  if (await db.get("SELECT 1 FROM users WHERE lower(username) = lower(?)", username)) {
+  if (await db.get("SELECT 1 FROM users WHERE lower(username) = lower(?)", String(username).trim())) {
     return res.status(409).json({ error: "Username already exists." });
   }
   if (await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?)", email)) {
     return res.status(409).json({ error: "This email is already registered." });
   }
-  const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
+  const rawRole = String(requested_role || "student").trim().toLowerCase();
+  const reqRole = ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student";
   const argonHash = await hashPasswordArgon2(password);
-  const r = await db.run(
-    "INSERT INTO users (username, email, password_hash, full_name, role, email_verified, dpdpa_consent, dpdpa_consent_at) VALUES (?, ?, ?, ?, 'student', ?, 1, ?)",
-    username.trim(),
-    email.trim(),
-    argonHash,
-    (full_name || "").trim(),
-    smtpConfigured ? 0 : 1,
-    new Date().toISOString()
-  );
-  const user = await db.get("SELECT id, username, email, full_name, role, is_staff FROM users WHERE id = ?", r.lastInsertRowid);
-  const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-  sendWelcomeEmail({ to: user.email, name: user.full_name || user.username, siteUrl: baseOrigin });
-  if (smtpConfigured) {
-    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
-    sendMailSafe({
-      to: user.email,
-      subject: "Verify your NXT IAS account email",
-      text: `Welcome to NXT IAS!\n\nVerify your email address by opening:\n${verifyUrl}\n`,
-    });
+  let r;
+  try {
+    r = await db.run(
+      "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, dpdpa_consent, dpdpa_consent_at) VALUES (?, ?, ?, ?, 'student', ?, ?, 0, 1, ?)",
+      String(username).trim(),
+      email,
+      argonHash,
+      String(full_name || "").trim(),
+      reqRole,
+      reqRole === "student" ? "Approved" : "Pending",
+      new Date().toISOString()
+    );
+  } catch (_) {
+    return res.status(409).json({ error: "Username or email is already registered." });
   }
-  const bundle = await issueAuthSession(req, res, user, "api_register");
-  logAudit(req, "JWT_USER_REGISTERED", "User", user.id);
+  const user = await db.get(
+    "SELECT id, username, email, full_name, role, requested_role, approval_status, email_verified, is_staff FROM users WHERE id = ?",
+    r.lastInsertRowid
+  );
+  const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+  const { otpCode } = await createEmailOtp(user.id, user.email);
+  const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
+  const otpSent = await sendOtpEmail({ to: user.email, name: user.full_name || user.username, otpCode, verifyUrl });
+  if (!otpSent && (process.env.SMTP_HOST || process.env.RESEND_API_KEY)) {
+    logAudit(req, "API_EMAIL_OTP_DELIVERY_FAILED", "User", user.id);
+  }
+  logAudit(req, "API_USER_REGISTERED_UNVERIFIED", "User", user.id, { requested_role: reqRole });
   return res.status(201).json({
-    user: { id: user.id, username: user.username, email: user.email, role: bundle.role },
-    ...bundle,
+    ok: true,
+    verification_required: true,
+    email_verified: false,
+    email_sent: Boolean(otpSent),
+    message:
+      !otpSent && (process.env.SMTP_HOST || process.env.RESEND_API_KEY)
+        ? "Account created, but OTP email delivery failed. Please use Resend OTP shortly."
+        : "Verification OTP sent to your email. Please verify your email before logging in.",
+    user: {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: getUserRole(user),
+      requested_role: user.requested_role,
+      approval_status: user.approval_status,
+    },
+  });
+});
+
+router.post("/api/auth/verify-otp", rateLimitMiddleware("api_otp", 10, 60), async (req, res) => {
+  const email = normalizeEmail(req.body?.email || "");
+  const otp = String(req.body?.otp || "").trim();
+  const result = await verifyEmailOtp(email, otp);
+  if (!result.ok) {
+    logAudit(req, "API_EMAIL_OTP_FAILED", "User", "", { email, status: result.status });
+    return res.status(result.status).json({ error: result.error });
+  }
+  const uRow = await db.get("SELECT id, username, email, full_name, requested_role FROM users WHERE id = ?", result.userId);
+  if (uRow) {
+    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    sendWelcomeEmail({ to: uRow.email, name: uRow.full_name || uRow.username, siteUrl: baseOrigin });
+  }
+  logAudit(req, "API_EMAIL_OTP_VERIFIED", "User", result.userId);
+  return res.json({
+    ok: true,
+    email_verified: true,
+    message:
+      uRow && uRow.requested_role && uRow.requested_role !== "student"
+        ? "Email verified. Your role request is pending Admin approval."
+        : "Email verified successfully. You can now log in.",
+  });
+});
+
+router.post("/api/auth/resend-otp", rateLimitMiddleware("api_resend_otp", 5, 60), async (req, res) => {
+  const email = normalizeEmail(req.body?.email || "");
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: "Please enter a valid email address." });
+  }
+  const cooldown = await canResendEmailOtp(email);
+  if (!cooldown.ok) {
+    return res.status(429).json({ error: `Please wait ${cooldown.waitSeconds} seconds before requesting a new OTP.`, wait_seconds: cooldown.waitSeconds });
+  }
+  const uRow = await db.get("SELECT id, username, email, full_name, email_verified FROM users WHERE lower(email) = lower(?)", email);
+  if (uRow && !uRow.email_verified) {
+    const { otpCode } = await createEmailOtp(uRow.id, uRow.email);
+    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(uRow))}`;
+    sendOtpEmail({ to: uRow.email, name: uRow.full_name || uRow.username, otpCode, verifyUrl });
+    logAudit(req, "API_EMAIL_OTP_RESENT", "User", uRow.id);
+  }
+  return res.json({
+    ok: true,
+    message: "If this email is registered and unverified, a new 6-digit OTP has been sent (valid for 5 minutes).",
   });
 });
 

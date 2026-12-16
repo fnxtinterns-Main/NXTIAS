@@ -3,17 +3,43 @@
   <div class="bg-background rounded-2xl border border-line p-6 sm:p-8 shadow-lg space-y-5">
     <h1 class="text-2xl font-extrabold text-highlight text-center">Verify Your Email</h1>
     <p class="text-xs text-muted text-center">
-      We sent a <strong>6-digit OTP</strong> and a verification link to <strong class="text-highlight"><%= email %></strong>. Enter the OTP below or click the link in your email to complete registration.
+      We sent a <strong>6-digit OTP</strong> (valid for <strong>5 minutes</strong>) and a verification link to <strong class="text-highlight"><%= email || 'your email' %></strong>. Enter the OTP below or click the link in your email to activate your account.
     </p>
     <form method="post" action="/verify-otp" class="space-y-4 text-xs">
       <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
       <input type="hidden" name="email" value="<%= email %>" />
       <div>
         <label for="reg-otp" class="block font-bold text-highlight mb-1">6-Digit Email OTP</label>
-        <input id="reg-otp" type="text" name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="Enter 6-digit OTP" class="w-full px-3 py-2.5 rounded-lg border border-line tracking-widest text-center font-bold text-base" />
+        <input id="reg-otp" type="text" name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="Enter 6-digit OTP" class="w-full px-3 py-2.5 rounded-lg border border-line tracking-widest text-center font-bold text-base" />
       </div>
       <button type="submit" class="btn btn-primary w-full">Verify &amp; Complete Registration</button>
     </form>
+
+    <form method="post" action="/resend-otp" class="text-center">
+      <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+      <input type="hidden" name="email" value="<%= email %>" />
+      <button type="submit" data-otp-resend-btn data-cooldown="<%= typeof cooldownSeconds !== 'undefined' ? cooldownSeconds : 0 %>" class="btn btn-outline w-full text-xs">
+        Resend OTP
+      </button>
+    </form>
+
+    <details class="border-t border-line pt-4 text-xs">
+      <summary class="cursor-pointer font-semibold text-accent hover:underline text-center">Entered the wrong email? Update Email &amp; Resend OTP</summary>
+      <form method="post" action="/verify-otp/change-email" class="mt-3 space-y-3">
+        <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
+        <input type="hidden" name="current_email" value="<%= email %>" />
+        <div>
+          <label for="new-reg-email" class="block font-bold text-highlight mb-1">Correct Email Address</label>
+          <input id="new-reg-email" type="email" name="new_email" data-reg-email-input required placeholder="you@gmail.com" class="w-full px-3 py-2 rounded-lg border border-line" />
+        </div>
+        <div>
+          <label for="confirm-reg-pass" class="block font-bold text-highlight mb-1">Account Password (to confirm)</label>
+          <input id="confirm-reg-pass" type="password" name="password" required placeholder="Enter your password" class="w-full px-3 py-2 rounded-lg border border-line" />
+        </div>
+        <button type="submit" class="btn btn-secondary w-full">Update Email &amp; Send New OTP</button>
+      </form>
+    </details>
+
     <div class="text-center text-xs">
       <a href="/login" class="text-accent hover:underline font-semibold">← Back to Login</a>
     </div>

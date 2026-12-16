@@ -13,6 +13,12 @@ const { generateSecret, generateURI, verifySync } = require("otplib");
 const { db } = require("./db");
 const { cacheGet, cacheSet, cacheDel, getClientIp, getDeckUrl, logAudit } = require("./security");
 const { logger } = require("./logger");
+const {
+  normalizeEmail,
+  isValidEmailFormat,
+  isDisposableEmail,
+  validateRegistrationEmail,
+} = require("./email_validation");
 
 const _EPHEMERAL_DEV_JWT = crypto.randomBytes(32).toString("hex");
 const ACCESS_MINS = Number(process.env.JWT_ACCESS_MINUTES || 30);
@@ -201,23 +207,24 @@ function rotatePasswordHashOnLogin(user, plain) {
 }
 
 function isValidEmail(email) {
-  const s = String(email || "").trim();
-  if (!s || s.length > 254 || s.includes("..")) return false;
-  return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(s);
+  return isValidEmailFormat(email);
 }
 
 function checkLoginEligibility(user) {
   if (!user) return { ok: false, status: 401, error: "Invalid credentials or account temporarily locked." };
+  if (!user.email_verified && getUserRole(user) !== "admin") {
+    return {
+      ok: false,
+      status: 403,
+      error: "Please verify your email address using the 6-digit OTP or verification link sent to your email before logging in.",
+    };
+  }
   if (user.approval_status === "Pending" && user.requested_role && user.requested_role !== "student") {
     const label = user.requested_role === "faculty" ? "Teacher" : "Admin";
     return { ok: false, status: 403, error: `Your ${label} account is still pending Admin approval.` };
   }
   if (user.approval_status === "Rejected") {
     return { ok: false, status: 403, error: "Your role request was not approved. Please contact support." };
-  }
-  const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
-  if (smtpConfigured && !user.email_verified && getUserRole(user) !== "admin") {
-    return { ok: false, status: 403, error: "Please verify your email address using the link sent to your email before logging in." };
   }
   return { ok: true, status: 200, error: null };
 }
@@ -740,6 +747,88 @@ function verifyTotpCode(token, secret) {
   }
 }
 
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
+function hashEmailOtp(otp, email) {
+  const cleanEmail = normalizeEmail(email);
+  const cleanOtp = String(otp || "").trim();
+  return crypto.createHmac("sha256", getJwtSecret()).update(`${cleanEmail}:${cleanOtp}`).digest("hex");
+}
+
+async function createEmailOtp(userId, rawEmail) {
+  const email = normalizeEmail(rawEmail);
+  const otpCode = String(crypto.randomInt(100000, 1000000));
+  const otpHash = hashEmailOtp(otpCode, email);
+  const nowIso = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
+  await db.run("UPDATE email_otps SET consumed = 1 WHERE user_id = ? AND consumed = 0", userId);
+  await db.run(
+    "INSERT INTO email_otps (user_id, email, otp_hash, expires_at, last_sent_at, attempts, consumed) VALUES (?, ?, ?, ?, ?, 0, 0)",
+    userId,
+    email,
+    otpHash,
+    expiresAt,
+    nowIso
+  );
+  return { otpCode, expiresAt };
+}
+
+async function canResendEmailOtp(rawEmail) {
+  const email = normalizeEmail(rawEmail);
+  const last = await db.get(
+    "SELECT last_sent_at FROM email_otps WHERE lower(email) = lower(?) ORDER BY id DESC LIMIT 1",
+    email
+  );
+  if (!last || !last.last_sent_at) return { ok: true, waitSeconds: 0 };
+  const elapsed = Date.now() - new Date(last.last_sent_at).getTime();
+  if (elapsed < OTP_RESEND_COOLDOWN_MS) {
+    return { ok: false, waitSeconds: Math.max(1, Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsed) / 1000)) };
+  }
+  return { ok: true, waitSeconds: 0 };
+}
+
+async function verifyEmailOtp(rawEmail, rawOtp) {
+  const email = normalizeEmail(rawEmail);
+  const otp = String(rawOtp || "").trim();
+  if (!email || !/^\d{6}$/.test(otp)) {
+    return { ok: false, status: 400, error: "Please enter a valid 6-digit OTP." };
+  }
+  const row = await db.get(
+    "SELECT id, user_id, otp_hash, expires_at, attempts FROM email_otps WHERE lower(email) = lower(?) AND consumed = 0 ORDER BY id DESC LIMIT 1",
+    email
+  );
+  if (!row) {
+    return { ok: false, status: 400, error: "Invalid or expired 6-digit OTP. Please request a new OTP." };
+  }
+  if (new Date(row.expires_at).getTime() <= Date.now()) {
+    await db.run("UPDATE email_otps SET consumed = 1 WHERE id = ?", row.id);
+    return { ok: false, status: 400, error: "Verification OTP has expired (5-minute limit). Please request a new OTP." };
+  }
+  if (Number(row.attempts || 0) >= OTP_MAX_ATTEMPTS) {
+    await db.run("UPDATE email_otps SET consumed = 1 WHERE id = ?", row.id);
+    return { ok: false, status: 429, error: "Too many incorrect OTP attempts. Please request a new OTP." };
+  }
+  const candidateHash = hashEmailOtp(otp, email);
+  const a = Buffer.from(candidateHash, "hex");
+  const b = Buffer.from(String(row.otp_hash || ""), "hex");
+  const matched = a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+  if (!matched) {
+    const nextAttempts = Number(row.attempts || 0) + 1;
+    if (nextAttempts >= OTP_MAX_ATTEMPTS) {
+      await db.run("UPDATE email_otps SET attempts = ?, consumed = 1 WHERE id = ?", nextAttempts, row.id);
+      return { ok: false, status: 429, error: "Too many incorrect OTP attempts. Please request a new OTP." };
+    }
+    await db.run("UPDATE email_otps SET attempts = ? WHERE id = ?", nextAttempts, row.id);
+    const remaining = OTP_MAX_ATTEMPTS - nextAttempts;
+    return { ok: false, status: 400, error: `Invalid 6-digit OTP. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.` };
+  }
+  await db.run("UPDATE email_otps SET consumed = 1 WHERE id = ?", row.id);
+  await db.run("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)", row.user_id, email);
+  return { ok: true, status: 200, userId: row.user_id };
+}
+
 module.exports = {
   SESSION_COOKIE,
   ACCESS_COOKIE,
@@ -772,6 +861,16 @@ module.exports = {
   authenticateIdentifierAsync,
   checkLoginEligibility,
   isValidEmail,
+  normalizeEmail,
+  isDisposableEmail,
+  validateRegistrationEmail,
+  OTP_TTL_MS,
+  OTP_RESEND_COOLDOWN_MS,
+  OTP_MAX_ATTEMPTS,
+  hashEmailOtp,
+  createEmailOtp,
+  canResendEmailOtp,
+  verifyEmailOtp,
   getTeacherFaculty,
   generateTotpSecret,
   generateTotpUri,

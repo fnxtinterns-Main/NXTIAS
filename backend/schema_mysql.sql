@@ -378,3 +378,20 @@ CREATE TABLE IF NOT EXISTS password_resets (
     INDEX idx_password_resets_user (user_id),
     CONSTRAINT fk_pr_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS email_otps (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    otp_hash VARCHAR(191) NOT NULL,
+    expires_at VARCHAR(64) NOT NULL,
+    last_sent_at VARCHAR(64) NOT NULL,
+    attempts INT DEFAULT 0,
+    consumed TINYINT DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_email_otps_email (email),
+    INDEX idx_email_otps_user (user_id),
+    CONSTRAINT fk_eo_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE UNIQUE INDEX idx_users_email_unique ON users(email);

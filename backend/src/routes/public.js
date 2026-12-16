@@ -16,12 +16,15 @@ const {
   logAudit,
   safeRedirectTarget,
   serveProtectedMedia,
+  setFlash,
   validateAndSaveUpload,
   verifyMultipartCsrf,
 } = require("../security");
 const {
   authenticateIdentifierAsync,
+  canResendEmailOtp,
   checkLoginEligibility,
+  createEmailOtp,
   createEmailVerifyToken,
   getUserRole,
   hashPassword,
@@ -30,10 +33,14 @@ const {
   issueAuthSession,
   isValidEmail,
   loginRequired,
+  normalizeEmail,
   revokeAllUserSessions,
   revokeAuthSession,
   validatePasswordStrength,
+  validateRegistrationEmail,
+  verifyEmailOtp,
   verifyEmailToken,
+  verifyPasswordAsync,
   verifyTotpCode,
 } = require("../auth");
 const { contactSchema, parseWithSchema, registerSchema, sanitizePlainText, verifyTurnstile } = require("../validation");
@@ -45,6 +52,7 @@ const {
   hasPaidBatchAccess,
   istDateString,
   sendMailSafe,
+  sendOtpEmail,
   sendWelcomeEmail,
   verifyRazorpaySignature,
 } = require("../services");
@@ -58,11 +66,6 @@ const ADMIN_LOGIN_PATH = _rawAdminLoginPath
 
 if (ADMIN_LOGIN_PATH && (!/^\/[A-Za-z0-9][A-Za-z0-9_-]{0,100}$/.test(ADMIN_LOGIN_PATH) || ADMIN_LOGIN_PATH === "/login")) {
   throw new Error("ADMIN_LOGIN_PATH must be a single path segment distinct from /login.");
-}
-
-function setFlash(req, type, text) {
-  req.session.flashes = req.session.flashes || [];
-  req.session.flashes.push({ type, text });
 }
 
 router.get("/lang/toggle", (req, res) => {
@@ -707,44 +710,61 @@ router.get("/verify-email", async (req, res) => {
     setFlash(req, "error", "Invalid or expired email verification link.");
     return res.redirect(req.user ? "/deck" : "/login");
   }
-  const info = await db.run(
-    "UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)",
+  const existing = await db.get(
+    "SELECT id, username, email, full_name, requested_role, email_verified FROM users WHERE id = ? AND lower(email) = lower(?)",
     verified.userId,
     verified.email
   );
-  if (!info.changes) {
+  if (!existing) {
     setFlash(req, "error", "Verification link no longer matches account email.");
     return res.redirect(req.user ? "/deck" : "/login");
   }
+  const wasUnverified = !existing.email_verified;
+  await db.run("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)", verified.userId, verified.email);
+  await db.run("UPDATE email_otps SET consumed = 1 WHERE user_id = ? AND consumed = 0", verified.userId);
   cacheDel(`reg_otp:${verified.email.toLowerCase()}`);
+  if (wasUnverified) {
+    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    sendWelcomeEmail({ to: existing.email, name: existing.full_name || existing.username, siteUrl: baseOrigin });
+  }
   logAudit(req, "EMAIL_VERIFIED", "User", verified.userId);
-  setFlash(req, "success", "Email verified! Registration successful — you can now sign in.");
+  if (existing.requested_role && existing.requested_role !== "student") {
+    const label = existing.requested_role === "faculty" ? "Teacher" : "Admin";
+    setFlash(req, "success", `Email verified! Your ${label} account is pending Admin approval.`);
+  } else {
+    setFlash(req, "success", "Email verified! Registration successful — you can now sign in.");
+  }
   return res.redirect(req.user ? "/deck" : "/login");
 });
 
-router.get("/verify-otp", (req, res) => {
-  const email = (req.query.email || "").trim().toLowerCase();
-  return res.render("public/verify_otp", { email });
+router.get("/verify-otp", async (req, res) => {
+  const email = normalizeEmail(req.query.email || "");
+  const cooldown = email ? await canResendEmailOtp(email) : { ok: true, waitSeconds: 0 };
+  return res.render("public/verify_otp", { email, cooldownSeconds: cooldown.waitSeconds || 0 });
 });
 
 router.post("/verify-otp", async (req, res) => {
-  const email = (req.body.email || "").trim().toLowerCase();
-  const otp = (req.body.otp || "").trim();
+  const email = normalizeEmail(req.body.email || "");
+  const otp = String(req.body.otp || "").trim();
   const ip = getClientIp(req);
-  if (isRateLimited(`rl:otp:${ip}`, 5, 60)) {
-    res.locals.flashes = [{ type: "error", text: "Please try again after some time." }];
-    return res.status(429).render("public/verify_otp", { email });
+  const cooldown = email ? await canResendEmailOtp(email) : { ok: true, waitSeconds: 0 };
+  if (isRateLimited(`rl:otp:${ip}`, 10, 60)) {
+    res.locals.flashes = [{ type: "error", text: "Too many verification attempts. Please try again after some time." }];
+    return res.status(429).render("public/verify_otp", { email, cooldownSeconds: cooldown.waitSeconds || 0 });
   }
-  const entry = cacheGet(`reg_otp:${email}`);
-  const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
-  if (!entry || !otp || otpHash !== entry.hash) {
-    res.locals.flashes = [{ type: "error", text: "Invalid or expired 6-digit OTP." }];
-    return res.status(400).render("public/verify_otp", { email });
+  const result = await verifyEmailOtp(email, otp);
+  if (!result.ok) {
+    logAudit(req, "EMAIL_OTP_FAILED", "User", "", { email, status: result.status });
+    res.locals.flashes = [{ type: "error", text: result.error }];
+    return res.status(result.status).render("public/verify_otp", { email, cooldownSeconds: cooldown.waitSeconds || 0 });
   }
   cacheDel(`reg_otp:${email}`);
-  await db.run("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)", entry.userId, email);
-  const uRow = await db.get("SELECT id, requested_role FROM users WHERE id = ?", entry.userId);
-  logAudit(req, "EMAIL_OTP_VERIFIED", "User", entry.userId);
+  const uRow = await db.get("SELECT id, username, email, full_name, requested_role FROM users WHERE id = ?", result.userId);
+  if (uRow) {
+    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    sendWelcomeEmail({ to: uRow.email, name: uRow.full_name || uRow.username, siteUrl: baseOrigin });
+  }
+  logAudit(req, "EMAIL_OTP_VERIFIED", "User", result.userId);
   if (uRow && uRow.requested_role && uRow.requested_role !== "student") {
     const label = uRow.requested_role === "faculty" ? "Teacher" : "Admin";
     setFlash(req, "success", `Email verified! Your ${label} account is pending Admin approval.`);
@@ -752,6 +772,77 @@ router.post("/verify-otp", async (req, res) => {
     setFlash(req, "success", "Email verified! Registration successful — you can now sign in.");
   }
   return res.redirect("/login");
+});
+
+router.post("/resend-otp", async (req, res) => {
+  const email = normalizeEmail(req.body.email || "");
+  const ip = getClientIp(req);
+  if (isRateLimited(`rl:resend_otp:${ip}`, 5, 60)) {
+    setFlash(req, "error", "Too many resend requests. Please wait a minute before trying again.");
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(email)}`);
+  }
+  if (!isValidEmail(email)) {
+    setFlash(req, "error", "Please enter a valid email address.");
+    return res.redirect("/verify-otp");
+  }
+  const cooldown = await canResendEmailOtp(email);
+  if (!cooldown.ok) {
+    setFlash(req, "error", `Please wait ${cooldown.waitSeconds} seconds before requesting a new OTP.`);
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(email)}`);
+  }
+  const uRow = await db.get(
+    "SELECT id, username, email, full_name, email_verified FROM users WHERE lower(email) = lower(?)",
+    email
+  );
+  if (uRow && !uRow.email_verified) {
+    const { otpCode } = await createEmailOtp(uRow.id, uRow.email);
+    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(uRow))}`;
+    sendOtpEmail({ to: uRow.email, name: uRow.full_name || uRow.username, otpCode, verifyUrl });
+    logAudit(req, "EMAIL_OTP_RESENT", "User", uRow.id);
+  }
+  setFlash(req, "info", "If this email is registered and unverified, a new 6-digit OTP has been sent (valid for 5 minutes).");
+  return res.redirect(`/verify-otp?email=${encodeURIComponent(email)}`);
+});
+
+router.post("/verify-otp/change-email", async (req, res) => {
+  const currentEmail = normalizeEmail(req.body.current_email || "");
+  const password = String(req.body.password || "");
+  const ip = getClientIp(req);
+  if (isRateLimited(`rl:change_email:${ip}`, 5, 60)) {
+    setFlash(req, "error", "Too many requests. Please try again after some time.");
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
+  }
+  const emailCheck = validateRegistrationEmail(req.body.new_email || "");
+  if (!emailCheck.ok) {
+    setFlash(req, "error", emailCheck.error);
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
+  }
+  const newEmail = emailCheck.email;
+  const uRow = await db.get(
+    "SELECT id, username, email, full_name, password_hash, email_verified FROM users WHERE lower(email) = lower(?)",
+    currentEmail
+  );
+  if (!uRow || uRow.email_verified || !(await verifyPasswordAsync(password, uRow.password_hash))) {
+    setFlash(req, "error", "Invalid current email, password, or account is already verified.");
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
+  }
+  if (newEmail !== normalizeEmail(uRow.email)) {
+    const dup = await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?) AND id <> ?", newEmail, uRow.id);
+    if (dup) {
+      setFlash(req, "error", "This email address is already registered with another account.");
+      return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
+    }
+    await db.run("UPDATE users SET email = ? WHERE id = ? AND email_verified = 0", newEmail, uRow.id);
+  }
+  const updatedUser = { ...uRow, email: newEmail };
+  const { otpCode } = await createEmailOtp(uRow.id, newEmail);
+  const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+  const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(updatedUser))}`;
+  sendOtpEmail({ to: newEmail, name: uRow.full_name || uRow.username, otpCode, verifyUrl });
+  logAudit(req, "REGISTRATION_EMAIL_UPDATED", "User", uRow.id);
+  setFlash(req, "success", `Email updated to ${newEmail}. A fresh 6-digit OTP has been sent.`);
+  return res.redirect(`/verify-otp?email=${encodeURIComponent(newEmail)}`);
 });
 
 router.get("/deck", (req, res) => {
@@ -806,7 +897,8 @@ async function handleLogin(req, res, adminLoginOnly = false) {
       });
     }
     const username = (req.body.username || "").trim();
-    const email = (req.body.email || "").trim();
+    const emailCheck = validateRegistrationEmail(req.body.email || "");
+    const email = emailCheck.email;
     const password = (req.body.password || "").trim();
     const fullName = sanitizePlainText(req.body.full_name || "", 120);
     const rawRole = (req.body.requested_role || "").trim().toLowerCase();
@@ -814,8 +906,8 @@ async function handleLogin(req, res, adminLoginOnly = false) {
       setFlash(req, "error", "All fields, 8+ char password, and DPDPA consent are required.");
       return res.redirect("/login");
     }
-    if (!isValidEmail(email)) {
-      setFlash(req, "error", "Please enter a valid email address.");
+    if (!emailCheck.ok) {
+      setFlash(req, "error", emailCheck.error);
       return res.redirect("/login");
     }
     const regCheck = parseWithSchema(registerSchema, { full_name: fullName, username, email, password, requested_role: ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student" });
@@ -837,47 +929,39 @@ async function handleLogin(req, res, adminLoginOnly = false) {
       return res.redirect("/login");
     }
     const reqRole = ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student";
-    const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
     const argonHash = await hashPasswordArgon2(password);
-    const r = await db.run(
-      "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, dpdpa_consent, dpdpa_consent_at, email_verified) VALUES (?, ?, ?, ?, 'student', ?, ?, 1, ?, ?)",
-      username,
-      email,
-      argonHash,
-      fullName,
-      reqRole,
-      reqRole === "student" ? "Approved" : "Pending",
-      new Date().toISOString(),
-      smtpConfigured ? 0 : 1
-    );
+    let r;
+    try {
+      r = await db.run(
+        "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, dpdpa_consent, dpdpa_consent_at, email_verified) VALUES (?, ?, ?, ?, 'student', ?, ?, 1, ?, 0)",
+        username,
+        email,
+        argonHash,
+        fullName,
+        reqRole,
+        reqRole === "student" ? "Approved" : "Pending",
+        new Date().toISOString()
+      );
+    } catch (_) {
+      setFlash(req, "error", "This username or email address is already registered.");
+      return res.redirect("/login");
+    }
     user = await db.get(
-      "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?",
+      "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE id = ?",
       r.lastInsertRowid
     );
     const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-    sendWelcomeEmail({ to: user.email, name: user.full_name || user.username, siteUrl: baseOrigin });
-    if (smtpConfigured) {
-      const otpCode = String(crypto.randomInt(100000, 1000000));
-      const otpHash = crypto.createHash("sha256").update(otpCode).digest("hex");
-      cacheSet(`reg_otp:${user.email.toLowerCase()}`, { hash: otpHash, userId: user.id }, 600);
-      const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
-      sendMailSafe({
-        to: user.email,
-        subject: "NXT IAS Verification OTP & Email Link",
-        text: `Dear ${user.full_name || user.username},\n\nYour 6-digit verification OTP is: ${otpCode} (valid for 10 minutes).\n\nOr click the link below to verify your email:\n${verifyUrl}\n`,
-      });
-      setFlash(req, "info", "Verification OTP & link sent to your email. Enter the 6-digit OTP below to complete registration.");
-      return res.redirect(`/verify-otp?email=${encodeURIComponent(user.email)}`);
+    const { otpCode } = await createEmailOtp(user.id, user.email);
+    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
+    const otpSent = await sendOtpEmail({ to: user.email, name: user.full_name || user.username, otpCode, verifyUrl });
+    if (!otpSent && (process.env.SMTP_HOST || process.env.RESEND_API_KEY)) {
+      logAudit(req, "EMAIL_OTP_DELIVERY_FAILED", "User", user.id);
+      setFlash(req, "warning", "Account created, but we could not deliver the OTP email right now. Please click Resend OTP in 60 seconds.");
+    } else {
+      setFlash(req, "info", "Verification OTP & link sent to your email. Enter the 6-digit OTP below (valid for 5 minutes) to activate your account.");
     }
-    if (reqRole !== "student") {
-      setFlash(
-        req,
-        "info",
-        `Account created! Your ${reqRole === "faculty" ? "Teacher" : "Admin"} role request is pending Admin approval. You can sign in once approved.`
-      );
-      return res.redirect("/login");
-    }
-    authMethod = "register";
+    logAudit(req, "USER_REGISTERED_UNVERIFIED", "User", user.id, { requested_role: reqRole });
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(user.email)}`);
     setFlash(req, "info", "Account created! Welcome to NXT IAS.");
   } else {
     const ip = getClientIp(req);
@@ -1050,23 +1134,18 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
 
     let user =
       (await db.get(
-        "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE oauth_provider = 'google' AND oauth_sub = ?",
+        "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE oauth_provider = 'google' AND oauth_sub = ?",
         String(profile.sub)
       )) ||
       (await db.get(
-        "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE lower(email) = lower(?)",
-        String(profile.email).trim()
+        "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE lower(email) = lower(?)",
+        normalizeEmail(profile.email)
       ));
 
     if (user) {
       if (!user.is_active) {
         setFlash(req, "error", "This account is deactivated.");
         return res.redirect("/login");
-      }
-      const elig = checkLoginEligibility(user);
-      if (!elig.ok) {
-        setFlash(req, "error", elig.error);
-        return res.status(403).redirect("/login");
       }
       await db.run(
         "UPDATE users SET oauth_provider = 'google', oauth_sub = ?, email_verified = 1 WHERE id = ?",
@@ -1077,13 +1156,18 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
         "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE id = ?",
         user.id
       );
+      const elig = checkLoginEligibility(user);
+      if (!elig.ok) {
+        setFlash(req, "error", elig.error);
+        return res.status(403).redirect("/login");
+      }
     } else {
       const baseUname = String(profile.email).split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").slice(0, 20) || "aspirant";
       const uname = `${baseUname}_${crypto.randomBytes(2).toString("hex")}`;
       const r = await db.run(
         "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, dpdpa_consent, dpdpa_consent_at, oauth_provider, oauth_sub) VALUES (?, ?, ?, ?, 'student', 'student', 'Approved', 1, 1, ?, 'google', ?)",
         uname,
-        String(profile.email).trim(),
+        normalizeEmail(profile.email),
         hashPassword(crypto.randomBytes(24).toString("hex")),
         String(profile.name || uname).trim(),
         new Date().toISOString(),

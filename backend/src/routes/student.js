@@ -4,17 +4,12 @@ const express = require("express");
 const multer = require("multer");
 const { db } = require("../db");
 const { createEmailVerifyToken, studentRequired } = require("../auth");
-const { logAudit, serveProtectedMedia, verifyMultipartCsrf } = require("../security");
+const { logAudit, serveProtectedMedia, setFlash, verifyMultipartCsrf } = require("../security");
 const { buildLiveEmbedUrl, generateInvoicePdfBuffer, hasPaidBatchAccess, istDateString, sendMailSafe } = require("../services");
 const { handleEssaySubmit } = require("./public");
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
-
-function setFlash(req, type, text) {
-  req.session.flashes = req.session.flashes || [];
-  req.session.flashes.push({ type, text });
-}
 
 router.get("/dashboard", studentRequired, async (req, res) => {
   const enrollments = await db.all(
@@ -276,13 +271,15 @@ router.post("/tests/:id/take", studentRequired, async (req, res) => {
     new Date().toISOString()
   );
   const attemptId = attRes.lastInsertRowid;
-  for (const [qid, sel, isCorr] of rows) {
+  if (rows.length > 0) {
+    const placeholders = rows.map(() => "(?, ?, ?, ?)").join(", ");
+    const flatParams = [];
+    for (const [qid, sel, isCorr] of rows) {
+      flatParams.push(attemptId, qid, sel, isCorr);
+    }
     await db.run(
-      "INSERT INTO test_answers (attempt_id, question_id, selected_option, is_correct) VALUES (?, ?, ?, ?)",
-      attemptId,
-      qid,
-      sel,
-      isCorr
+      `INSERT INTO test_answers (attempt_id, question_id, selected_option, is_correct) VALUES ${placeholders}`,
+      ...flatParams
     );
   }
   logAudit(req, "CBT_TEST_SUBMITTED", "TestAttempt", attemptId, { score });

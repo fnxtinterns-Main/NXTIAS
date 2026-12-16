@@ -88,12 +88,13 @@ async function finalizePaidEnrollment(paymentId, rzpPaymentId) {
   const enr = await db.get("SELECT * FROM enrollments WHERE id = ?", pay.enrollment_id);
   const batch = await db.get("SELECT * FROM batches WHERE id = ?", enr.batch_id);
   const course = await db.get("SELECT * FROM courses WHERE id = ?", enr.course_id);
-  const waitlisted = batch.seats_filled >= batch.seats_total;
+  const seatUpd = await db.run(
+    "UPDATE batches SET seats_filled = seats_filled + 1 WHERE id = ? AND seats_filled < seats_total",
+    batch.id
+  );
+  const waitlisted = !seatUpd.changes;
 
   const newEnrStatus = waitlisted ? "Waitlist" : "Active";
-  if (!waitlisted) {
-    await db.run("UPDATE batches SET seats_filled = seats_filled + 1 WHERE id = ?", batch.id);
-  }
   await db.run("UPDATE enrollments SET status = ? WHERE id = ?", newEnrStatus, enr.id);
   if (pay.coupon_code) {
     await db.run("UPDATE coupons SET times_used = times_used + 1 WHERE code = ?", pay.coupon_code);
@@ -244,6 +245,46 @@ async function sendWelcomeEmail({ to, name, siteUrl }) {
     subject: "Welcome to NXT IAS Academy — Your First Step",
     html,
     text: `Welcome to NXT IAS Academy!\n\nYour first step: Explore our UPSC CSE batches, unlock Live & Recorded classes, and attempt your first Prelims CBT Mock Test.\n\nVisit: ${cleanUrl}\n`,
+  });
+}
+
+function buildOtpEmailHtml({ name, otpCode, verifyUrl }) {
+  const displayName = escHtml(name || "Aspirant");
+  const safeOtp = escHtml(otpCode);
+  const safeUrl = escHtml(verifyUrl || "");
+  return `
+    <div style="font-family: Arial, sans-serif; background:#121212; color:#F5F2EB; padding:32px; border-radius:12px; max-width:560px; margin:0 auto; border:1px solid #D4AF37;">
+      <p style="color:#D4AF37; font-size:11px; letter-spacing:2px; text-transform:uppercase; margin:0 0 8px; font-weight:bold;">NXT IAS ACADEMY • EMAIL VERIFICATION</p>
+      <h1 style="color:#F5F2EB; margin:0 0 14px; font-size:22px;">Verify Your Email Address</h1>
+      <p style="margin:0 0 16px; font-size:14px; line-height:1.6; color:#E5E0D5;">Hi ${displayName},</p>
+      <p style="margin:0 0 18px; font-size:14px; line-height:1.6; color:#E5E0D5;">
+        Use the 6-digit One-Time Password (OTP) below to verify your email address and activate your NXT IAS Academy account. This OTP expires in <strong style="color:#D4AF37;">5 minutes</strong>.
+      </p>
+      <div style="background:#1C1C1C; border:1px solid #D4AF37; border-radius:10px; padding:18px; text-align:center; margin:0 0 20px;">
+        <span style="font-size:30px; font-weight:bold; letter-spacing:8px; color:#D4AF37;">${safeOtp}</span>
+      </div>
+      ${
+        safeUrl
+          ? `<p style="margin:0 0 18px; font-size:13px; color:#A8A298;">Or verify directly with one click:</p>
+             <a href="${safeUrl}" style="display:inline-block; background:#8B1E1E; color:#F5F2EB; text-decoration:none; font-weight:bold; padding:11px 22px; border-radius:8px; font-size:14px; margin-bottom:18px;">Verify Email Now →</a>`
+          : ""
+      }
+      <p style="margin:18px 0 0; font-size:12px; color:#A8A298; line-height:1.5;">
+        If you did not create an account on NXT IAS Academy, please ignore this email. Never share your OTP with anyone.
+      </p>
+      <p style="margin:14px 0 0; font-size:11px; color:#78716C;">Futurenxt Edutech Pvt. Ltd. • Patna &amp; Ranchi + Online</p>
+    </div>
+  `.trim();
+}
+
+async function sendOtpEmail({ to, name, otpCode, verifyUrl }) {
+  if (!to || !otpCode) return false;
+  const html = buildOtpEmailHtml({ name, otpCode, verifyUrl });
+  return sendEmail({
+    to,
+    subject: "NXT IAS Academy — Email Verification OTP (Valid 5 Minutes)",
+    html,
+    text: `Dear ${name || "Aspirant"},\n\nYour NXT IAS Academy 6-digit email verification OTP is: ${otpCode}\nThis OTP is valid for 5 minutes.\n${verifyUrl ? `\nOr verify using this link:\n${verifyUrl}\n` : ""}\nIf you did not request this, please ignore this email.\n`,
   });
 }
 
@@ -410,9 +451,11 @@ module.exports = {
   finalizePaidEnrollment,
   generateInvoicePdfBuffer,
   buildWelcomeEmailHtml,
+  buildOtpEmailHtml,
   sendEmail,
   sendMailSafe,
   sendWelcomeEmail,
+  sendOtpEmail,
   evaluateWithGemini,
   buildLiveEmbedUrl,
   getActivePromoCoupon,

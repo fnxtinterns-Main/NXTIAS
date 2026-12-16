@@ -4,16 +4,11 @@ const express = require("express");
 const multer = require("multer");
 const { db } = require("../db");
 const { getTeacherFaculty, teacherRequired } = require("../auth");
-const { ALLOWED_DOC_EXT, ALLOWED_VIDEO_EXT, serveProtectedMedia, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
+const { ALLOWED_DOC_EXT, ALLOWED_VIDEO_EXT, serveProtectedMedia, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
 const { istDateString, sendMailSafe } = require("../services");
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
-
-function setFlash(req, type, text) {
-  req.session.flashes = req.session.flashes || [];
-  req.session.flashes.push({ type, text });
-}
 
 router.get("/dashboard", teacherRequired, async (req, res) => {
   const fac = await getTeacherFaculty(req.user);

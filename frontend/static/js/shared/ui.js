@@ -249,6 +249,64 @@
     startAuto();
   });
 
+  // Registration email validation & OTP resend cooldown
+  document.addEventListener("DOMContentLoaded", function () {
+    const disposableHints = new Set([
+      "mailinator.com", "tempmail.com", "temp-mail.org", "temp-mail.io",
+      "10minutemail.com", "guerrillamail.com", "yopmail.com", "trashmail.com",
+      "maildrop.cc", "getnada.com", "mohmal.com", "fakeinbox.com", "dispostable.com",
+      "throwawaymail.com", "throwaway.email", "burnermail.io", "sharklasers.com",
+    ]);
+    document.querySelectorAll("[data-reg-email-input]").forEach(function (input) {
+      const form = input.closest("form");
+      const errEl = form ? form.querySelector("[data-reg-email-error]") : null;
+      function checkEmail() {
+        const val = String(input.value || "").trim().toLowerCase();
+        let msg = "";
+        if (val) {
+          const atIdx = val.lastIndexOf("@");
+          const domain = atIdx > 0 ? val.slice(atIdx + 1) : "";
+          if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(val) || val.includes("..")) {
+            msg = "Please enter a valid email address.";
+          } else if (disposableHints.has(domain)) {
+            msg = "Temporary or disposable email addresses are not allowed.";
+          }
+        }
+        input.setCustomValidity(msg);
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.classList.toggle("hidden", !msg);
+        }
+      }
+      input.addEventListener("input", checkEmail);
+      input.addEventListener("blur", checkEmail);
+    });
+
+    const resendBtn = document.querySelector("[data-otp-resend-btn]");
+    if (resendBtn) {
+      let remaining = Number(resendBtn.getAttribute("data-cooldown") || 0);
+      function renderCooldown() {
+        if (remaining > 0) {
+          resendBtn.disabled = true;
+          resendBtn.classList.add("opacity-60", "cursor-not-allowed");
+          resendBtn.textContent = "Resend OTP (" + remaining + "s)";
+        } else {
+          resendBtn.disabled = false;
+          resendBtn.classList.remove("opacity-60", "cursor-not-allowed");
+          resendBtn.textContent = "Resend OTP";
+        }
+      }
+      renderCooldown();
+      if (remaining > 0) {
+        const cdTimer = window.setInterval(function () {
+          remaining -= 1;
+          renderCooldown();
+          if (remaining <= 0) window.clearInterval(cdTimer);
+        }, 1000);
+      }
+    }
+  });
+
   // Register WebMCP tools for in-browser AI agents (immediately and on DOMContentLoaded)
   function registerWebMcpTools() {
     if (window.__nxtiasWebMcpRegistered) return;

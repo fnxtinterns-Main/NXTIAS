@@ -267,6 +267,12 @@ function wrapAsyncRouter(router) {
   return router;
 }
 
+function setFlash(req, type, text) {
+  if (!req || !req.session) return;
+  req.session.flashes = req.session.flashes || [];
+  req.session.flashes.push({ type, text });
+}
+
 module.exports = {
   MEDIA_ROOT,
   ALLOWED_IMAGE_EXT,
@@ -287,5 +293,6 @@ module.exports = {
   verifyMultipartCsrf,
   createSqliteSessionStore,
   safeRedirectTarget,
+  setFlash,
   wrapAsyncRouter,
 };

@@ -486,6 +486,21 @@ const MYSQL_TABLES = [
     INDEX idx_password_resets_user (user_id),
     CONSTRAINT fk_pr_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS email_otps (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    otp_hash VARCHAR(191) NOT NULL,
+    expires_at VARCHAR(64) NOT NULL,
+    last_sent_at VARCHAR(64) NOT NULL,
+    attempts INT DEFAULT 0,
+    consumed TINYINT DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_email_otps_email (email),
+    INDEX idx_email_otps_user (user_id),
+    CONSTRAINT fk_eo_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 async function initSchema() {
@@ -501,6 +516,9 @@ async function initSchema() {
         await mysqlPool.query(`ALTER TABLE users ADD COLUMN ${colDef}`);
       } catch (_) {}
     }
+    try {
+      await mysqlPool.query("CREATE UNIQUE INDEX idx_users_email_unique ON users(email)");
+    } catch (_) {}
     return;
   }
 
@@ -842,6 +860,20 @@ async function initSchema() {
       created_at TEXT DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id);
+
+    CREATE TABLE IF NOT EXISTS email_otps (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      otp_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      last_sent_at TEXT NOT NULL,
+      attempts INTEGER DEFAULT 0,
+      consumed INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_email_otps_email ON email_otps(lower(email));
+    CREATE INDEX IF NOT EXISTS idx_email_otps_user ON email_otps(user_id);
   `);
 
   for (const colDef of [
