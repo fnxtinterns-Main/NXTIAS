@@ -25,7 +25,6 @@ const {
 const { getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
 const {
   finalizePaidEnrollment,
-  sendMailSafe,
   sendOtpEmail,
   sendWelcomeEmail,
   verifyRazorpayWebhookSignature,
@@ -167,7 +166,7 @@ router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please l
   const elig = checkLoginEligibility(user);
   if (!elig.ok) return res.status(elig.status).json({ error: elig.error });
   const adminLoginPath = (process.env.ADMIN_LOGIN_PATH || "").trim();
-  if (adminLoginPath && getUserRole(user) === "admin") {
+  if ((adminLoginPath && getUserRole(user) === "admin") || (getUserRole(user) === "admin" && user.totp_enabled)) {
     return res.status(401).json({ error: "Invalid credentials or account temporarily locked." });
   }
   const bundle = await issueAuthSession(req, res, user, "api_login");
@@ -195,7 +194,7 @@ router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), async (r
       return res.status(elig.status).json({ error: "access_denied", error_description: elig.error });
     }
     const adminLoginPath = (process.env.ADMIN_LOGIN_PATH || "").trim();
-    if (adminLoginPath && getUserRole(user) === "admin") {
+    if ((adminLoginPath && getUserRole(user) === "admin") || (getUserRole(user) === "admin" && user.totp_enabled)) {
       return res.status(401).json({
         error: "invalid_grant",
         error_description: "Invalid credentials or account temporarily locked.",
@@ -291,9 +290,10 @@ router.post("/api/razorpay/webhook", async (req, res) => {
   const event = req.body?.event || "";
   if (event === "payment.captured" || event === "order.paid") {
     const payEntity = req.body?.payload?.payment?.entity || {};
-    const orderId = payEntity.order_id;
+    const orderId = String(payEntity.order_id || "").trim();
+    if (!orderId) return res.json({ status: "ignored" });
     const pay = await db.get("SELECT id FROM payments WHERE razorpay_order_id = ?", orderId);
-    if (pay) await finalizePaidEnrollment(pay.id, payEntity.id || "");
+    if (pay) await finalizePaidEnrollment(pay.id, String(payEntity.id || ""));
   }
   return res.json({ status: "ok" });
 });

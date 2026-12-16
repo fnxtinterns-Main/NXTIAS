@@ -42,6 +42,9 @@
       remaining -= 1;
       if (remaining <= 0) {
         clearInterval(interval);
+        try {
+          localStorage.removeItem(storageKey);
+        } catch (_) {}
         cbtForm.submit();
         return;
       }

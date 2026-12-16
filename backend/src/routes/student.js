@@ -3,9 +3,9 @@
 const express = require("express");
 const multer = require("multer");
 const { db } = require("../db");
-const { createEmailVerifyToken, studentRequired } = require("../auth");
+const { createEmailOtp, createEmailVerifyToken, studentRequired, validateRegistrationEmail } = require("../auth");
 const { logAudit, serveProtectedMedia, setFlash, verifyMultipartCsrf } = require("../security");
-const { buildLiveEmbedUrl, generateInvoicePdfBuffer, hasPaidBatchAccess, istDateString, sendMailSafe } = require("../services");
+const { buildLiveEmbedUrl, generateInvoicePdfBuffer, hasPaidBatchAccess, istDateString, sendOtpEmail } = require("../services");
 const { handleEssaySubmit } = require("./public");
 
 const router = express.Router();
@@ -86,19 +86,25 @@ router.get("/profile", studentRequired, (req, res) => res.render("student/profil
 
 router.post("/profile", studentRequired, async (req, res) => {
   if (req.body.action === "send_verification") {
-    if ((process.env.SMTP_HOST || "").trim() && req.user.email) {
-      const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(req.user))}`;
-      sendMailSafe({
-        to: req.user.email,
-        subject: "Verify your NXT IAS account email",
-        text: `Dear ${req.user.full_name || req.user.username},\n\nVerify your email address by opening:\n${verifyUrl}\n`,
-      });
-      setFlash(req, "info", "Verification link sent to your email address.");
-    } else {
-      await db.run("UPDATE users SET email_verified = 1 WHERE id = ?", req.user.id);
-      setFlash(req, "success", "Email address verified!");
+    if (!req.user.email) {
+      setFlash(req, "error", "Please add a valid email address first.");
+      return res.redirect("/student/profile");
     }
-    return res.redirect("/student/profile");
+    if (req.user.email_verified) {
+      setFlash(req, "info", "Your email address is already verified.");
+      return res.redirect("/student/profile");
+    }
+    const { otpCode } = await createEmailOtp(req.user.id, req.user.email);
+    const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(req.user))}`;
+    const sent = await sendOtpEmail({ to: req.user.email, name: req.user.full_name || req.user.username, otpCode, verifyUrl });
+    setFlash(
+      req,
+      sent ? "info" : "warning",
+      sent
+        ? "Verification OTP & link sent to your email address."
+        : "Could not deliver the verification email right now. Please try again later."
+    );
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(req.user.email)}`);
   }
   if (req.body.action === "request_erasure") {
     await db.run("UPDATE users SET erasure_requested_at = ? WHERE id = ?", new Date().toISOString(), req.user.id);
@@ -106,23 +112,23 @@ router.post("/profile", studentRequired, async (req, res) => {
     setFlash(req, "success", "DPDPA Section 12 data erasure request logged (72-hour SLA).");
     return res.redirect("/student/profile");
   }
-  const newEmail = (req.body.email || req.user.email || "").trim();
-  if (newEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
-    setFlash(req, "error", "Please enter a valid email address.");
+  const emailCheck = validateRegistrationEmail(req.body.email !== undefined ? req.body.email : req.user.email || "");
+  if (!emailCheck.ok) {
+    setFlash(req, "error", emailCheck.error);
     return res.redirect("/student/profile");
   }
-  if (newEmail && (await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?) AND id != ?", newEmail, req.user.id))) {
+  const newEmail = emailCheck.email;
+  if (await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?) AND id != ?", newEmail, req.user.id)) {
     setFlash(req, "error", "This email address is already registered to another account.");
     return res.redirect("/student/profile");
   }
-  const emailChanged = Boolean(newEmail) && newEmail.toLowerCase() !== (req.user.email || "").toLowerCase();
+  const emailChanged = newEmail !== String(req.user.email || "").trim().toLowerCase();
   const fullName = (req.body.full_name || req.user.full_name || "").trim();
   const phone = (req.body.phone || "").trim();
   const medium = (req.body.medium || "English").trim();
   const targetYear = Number(req.body.target_year || 2026) || 2026;
   const opt = (req.body.optional_subject || "").trim();
 
-  const smtpConfigured = Boolean((process.env.SMTP_HOST || "").trim());
   await db.run(
     "UPDATE users SET full_name = ?, email = ?, phone = ?, medium = ?, target_year = ?, optional_subject = ?, email_verified = ? WHERE id = ?",
     fullName,
@@ -131,21 +137,21 @@ router.post("/profile", studentRequired, async (req, res) => {
     medium,
     targetYear,
     opt,
-    emailChanged ? (smtpConfigured ? 0 : 1) : req.user.email_verified,
+    emailChanged ? 0 : req.user.email_verified,
     req.user.id
   );
 
-  if (emailChanged && smtpConfigured) {
-    const updatedUser = await db.get("SELECT id, email FROM users WHERE id = ?", req.user.id);
+  if (emailChanged) {
+    const updatedUser = await db.get("SELECT id, username, full_name, email FROM users WHERE id = ?", req.user.id);
+    const { otpCode } = await createEmailOtp(updatedUser.id, newEmail);
     const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(updatedUser))}`;
-    sendMailSafe({
-      to: newEmail,
-      subject: "Verify your updated NXT IAS email",
-      text: `Verify your updated email address by opening:\n${verifyUrl}\n`,
-    });
+    await sendOtpEmail({ to: newEmail, name: updatedUser.full_name || updatedUser.username, otpCode, verifyUrl });
+    logAudit(req, "STUDENT_EMAIL_CHANGED_UNVERIFIED", "User", req.user.id);
+    setFlash(req, "info", "Profile updated. Please verify your new email with the 6-digit OTP sent to it.");
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(newEmail)}`);
   }
 
-  setFlash(req, emailChanged && smtpConfigured ? "info" : "success", emailChanged && smtpConfigured ? "Profile updated. Please verify your new email." : "Profile updated successfully.");
+  setFlash(req, "success", "Profile updated successfully.");
   return res.redirect("/student/profile");
 });
 
@@ -396,7 +402,7 @@ router.get("/classes/:id/join", studentRequired, async (req, res) => {
   );
   const { embedUrl, provider } = buildLiveEmbedUrl(session.live_url);
   if (embedUrl) return res.render("student/live_class", { session, embedUrl, provider });
-  return res.redirect(session.live_url || "/student/dashboard");
+  return res.redirect(session.live_url && /^https?:\/\/.+/i.test(session.live_url) ? session.live_url : "/student/dashboard");
 });
 
 router.get("/classes/:id/notes", studentRequired, async (req, res) => {
@@ -406,7 +412,7 @@ router.get("/classes/:id/notes", studentRequired, async (req, res) => {
     return res.status(403).send("Active batch enrollment required.");
   }
   if (session.notes_file) return serveProtectedMedia(res, session.notes_file, true);
-  if (session.notes_url) return res.redirect(session.notes_url);
+  if (session.notes_url && /^https?:\/\/.+/i.test(session.notes_url)) return res.redirect(session.notes_url);
   return res.redirect("/classes");
 });
 
@@ -434,7 +440,7 @@ router.get("/recordings/:id/stream", studentRequired, async (req, res) => {
     return res.status(403).send("Active batch enrollment required.");
   }
   if (rec.video_file) return serveProtectedMedia(res, rec.video_file, false);
-  if (rec.video_url) return res.redirect(rec.video_url);
+  if (rec.video_url && /^https?:\/\/.+/i.test(rec.video_url)) return res.redirect(rec.video_url);
   return res.status(404).send("Media not found");
 });
 

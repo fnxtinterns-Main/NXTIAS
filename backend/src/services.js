@@ -232,10 +232,6 @@ async function sendEmail({ to, bcc, subject, html, text }) {
   }
 }
 
-async function sendMailSafe(opts) {
-  return sendEmail(opts);
-}
-
 async function sendWelcomeEmail({ to, name, siteUrl }) {
   if (!to) return false;
   const html = buildWelcomeEmailHtml({ name, siteUrl });
@@ -366,7 +362,7 @@ function buildLiveEmbedUrl(rawUrl) {
       if (host === "youtu.be") vid = parts[0] || "";
       else if (parsed.pathname.startsWith("/watch")) vid = parsed.searchParams.get("v") || "";
       else if (parts[0] === "live" || parts[0] === "embed") vid = parts[1] || "";
-      if (vid) return { embedUrl: `https://www.youtube-nocookie.com/embed/${vid}?rel=0&modestbranding=1`, provider: "YouTube Live" };
+      if (vid && /^[A-Za-z0-9_-]{6,20}$/.test(vid)) return { embedUrl: `https://www.youtube-nocookie.com/embed/${vid}?rel=0&modestbranding=1`, provider: "YouTube Live" };
     }
   } catch {}
   return { embedUrl: null, provider: "external" };
@@ -397,24 +393,30 @@ async function runClassReminderJob() {
     const startDt = new Date(`${s.session_date}T${s.start_time}+05:30`);
     const diffMins = (startDt - now) / 60000;
     if (diffMins < 0 || diffMins > 30) continue;
+    const claim = await db.run("UPDATE class_sessions SET reminder_sent = 1 WHERE id = ? AND reminder_sent = 0", s.id);
+    if (!claim.changes) continue;
     const enrolled = await db.all(
       "SELECT u.id, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id = ? AND e.status = 'Active'",
       s.batch_id
     );
     const emails = [];
-    for (const stu of enrolled) {
-      await db.run(
-        "INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)",
-        stu.id,
-        `Class Starting Soon: ${s.title}`,
-        `Starts at ${s.start_time} (${s.batch_name}).`
-      );
-      if (stu.email) emails.push(stu.email);
-      sent++;
+    if (enrolled.length) {
+      const notifTitle = `Class Starting Soon: ${s.title}`;
+      const notifMsg = `Starts at ${s.start_time} (${s.batch_name}).`;
+      for (let i = 0; i < enrolled.length; i += 200) {
+        const chunk = enrolled.slice(i, i + 200);
+        const placeholders = chunk.map(() => "(?, ?, ?)").join(", ");
+        const params = [];
+        for (const stu of chunk) {
+          params.push(stu.id, notifTitle, notifMsg);
+          if (stu.email) emails.push(stu.email);
+          sent++;
+        }
+        await db.run(`INSERT INTO notifications (user_id, title, message) VALUES ${placeholders}`, ...params);
+      }
     }
-    await db.run("UPDATE class_sessions SET reminder_sent = 1 WHERE id = ?", s.id);
     if (emails.length) {
-      sendMailSafe({
+      sendEmail({
         to: process.env.DEFAULT_FROM_EMAIL || "NXT IAS <noreply@nxtias.in>",
         bcc: emails,
         subject: `Reminder: ${s.title} starts in 30 mins — NXT IAS`,
@@ -453,7 +455,6 @@ module.exports = {
   buildWelcomeEmailHtml,
   buildOtpEmailHtml,
   sendEmail,
-  sendMailSafe,
   sendWelcomeEmail,
   sendOtpEmail,
   evaluateWithGemini,

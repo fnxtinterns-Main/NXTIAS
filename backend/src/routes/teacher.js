@@ -5,7 +5,7 @@ const multer = require("multer");
 const { db } = require("../db");
 const { getTeacherFaculty, teacherRequired } = require("../auth");
 const { ALLOWED_DOC_EXT, ALLOWED_VIDEO_EXT, serveProtectedMedia, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
-const { istDateString, sendMailSafe } = require("../services");
+const { istDateString, sendEmail } = require("../services");
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
@@ -62,17 +62,22 @@ router.post("/go-live", teacherRequired, async (req, res) => {
     session.batch_id
   );
   const emails = [];
-  for (const stu of enrolled) {
-    await db.run(
-      "INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)",
-      stu.id,
-      `Live Class Started: ${session.title}`,
-      "Join now from your Student Dashboard."
-    );
-    if (stu.email) emails.push(stu.email);
+  if (enrolled.length) {
+    const notifTitle = `Live Class Started: ${session.title}`;
+    const notifMsg = "Join now from your Student Dashboard.";
+    for (let i = 0; i < enrolled.length; i += 200) {
+      const chunk = enrolled.slice(i, i + 200);
+      const placeholders = chunk.map(() => "(?, ?, ?)").join(", ");
+      const params = [];
+      for (const stu of chunk) {
+        params.push(stu.id, notifTitle, notifMsg);
+        if (stu.email) emails.push(stu.email);
+      }
+      await db.run(`INSERT INTO notifications (user_id, title, message) VALUES ${placeholders}`, ...params);
+    }
   }
   if (emails.length) {
-    sendMailSafe({
+    sendEmail({
       to: process.env.DEFAULT_FROM_EMAIL || "NXT IAS <noreply@nxtias.in>",
       bcc: emails,
       subject: `Live Now: ${session.title} — NXT IAS`,
@@ -107,6 +112,10 @@ router.post("/recordings", teacherRequired, upload.single("video_file"), verifyM
   if (!session) return res.status(404).send("Not found");
   if (!fac || session.faculty_id !== fac.id) return res.status(403).send("Forbidden");
   const videoUrl = (req.body.video_url || "").trim();
+  if (videoUrl && !/^https?:\/\/.+/i.test(videoUrl)) {
+    setFlash(req, "error", "Recording URL must start with https:// or http://.");
+    return res.redirect("/teacher/recordings");
+  }
   const duration = Math.max(1, Number(req.body.duration_minutes || 120) || 120);
   let videoRel = "";
   if (req.file) {
@@ -151,6 +160,10 @@ router.post("/notes", teacherRequired, upload.single("notes_file"), verifyMultip
     notesRel = up.relPath;
   }
   const notesUrl = (req.body.notes_url || session.notes_url || "").trim();
+  if (notesUrl && !/^https?:\/\/.+/i.test(notesUrl)) {
+    setFlash(req, "error", "Notes URL must start with https:// or http://.");
+    return res.redirect("/teacher/notes");
+  }
   await db.run("UPDATE class_sessions SET notes_file = ?, notes_url = ? WHERE id = ?", notesRel, notesUrl, session.id);
   setFlash(req, "success", `Notes updated for '${session.title}'.`);
   return res.redirect("/teacher/notes");
@@ -189,23 +202,37 @@ router.post("/attendance", teacherRequired, async (req, res) => {
 
   const upsertSql =
     "INSERT INTO attendance (user_id, session_id, status) VALUES (?, ?, ?) ON CONFLICT(user_id, session_id) DO UPDATE SET status = excluded.status";
+  async function batchUpsertAttendance(entries) {
+    for (let i = 0; i < entries.length; i += 200) {
+      const chunk = entries.slice(i, i + 200);
+      const placeholders = chunk.map(() => "(?, ?, ?)").join(", ");
+      const params = [];
+      for (const [uid, stVal] of chunk) {
+        params.push(uid, session.id, stVal);
+      }
+      await db.run(
+        `INSERT INTO attendance (user_id, session_id, status) VALUES ${placeholders} ON CONFLICT(user_id, session_id) DO UPDATE SET status = excluded.status`,
+        ...params
+      );
+    }
+  }
   if (action === "mark_all_present") {
     const uids = await db.all("SELECT DISTINCT user_id FROM enrollments WHERE batch_id = ? AND status = 'Active'", session.batch_id);
-    for (const row of uids) await db.run(upsertSql, row.user_id, session.id, "Present");
+    await batchUpsertAttendance(uids.map((r) => [r.user_id, "Present"]));
     setFlash(req, "success", `Marked Present for ${uids.length} active student(s).`);
     return res.redirect(`/teacher/attendance?session_id=${session.id}`);
   }
   if (action === "bulk_save") {
     const uids = await db.all("SELECT DISTINCT user_id FROM enrollments WHERE batch_id = ? AND status = 'Active'", session.batch_id);
-    let saved = 0;
+    const toSave = [];
     for (const row of uids) {
       const st = (req.body[`status_${row.user_id}`] || "").trim();
       if (st === "Present" || st === "Absent") {
-        await db.run(upsertSql, row.user_id, session.id, st);
-        saved++;
+        toSave.push([row.user_id, st]);
       }
     }
-    setFlash(req, "success", `Saved bulk attendance for ${saved} student(s).`);
+    await batchUpsertAttendance(toSave);
+    setFlash(req, "success", `Saved bulk attendance for ${toSave.length} student(s).`);
     return res.redirect(`/teacher/attendance?session_id=${session.id}`);
   }
 
@@ -470,6 +497,7 @@ router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verify
     let nextOrder = targetTestId
       ? (await db.get("SELECT COALESCE(MAX(q_order), 0) + 1 AS n FROM test_questions WHERE test_id = ?", targetTestId)).n
       : 1;
+    const linkRows = [];
     for (const q of parsed) {
       const aiJson = JSON.stringify(q.explanation ? { coreConcept: q.explanation, explanation: q.explanation } : {});
       const qr = await db.run(
@@ -482,8 +510,15 @@ router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verify
         isPublic
       );
       if (targetTestId) {
-        await db.run("INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, ?)", targetTestId, qr.lastInsertRowid, nextOrder++);
+        linkRows.push([targetTestId, qr.lastInsertRowid, nextOrder++]);
       }
+    }
+    if (linkRows.length) {
+      const placeholders = linkRows.map(() => "(?, ?, ?)").join(", ");
+      await db.run(
+        `INSERT INTO test_questions (test_id, question_id, q_order) VALUES ${placeholders}`,
+        ...linkRows.flat()
+      );
     }
     setFlash(req, "success", `Uploaded ${parsed.length} question(s) successfully!`);
     return res.redirect("/teacher/test-builder");

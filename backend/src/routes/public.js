@@ -51,7 +51,7 @@ const {
   finalizePaidEnrollment,
   hasPaidBatchAccess,
   istDateString,
-  sendMailSafe,
+  sendEmail,
   sendOtpEmail,
   sendWelcomeEmail,
   verifyRazorpaySignature,
@@ -521,8 +521,18 @@ router.get("/current-affairs", async (req, res) => {
   if (q) { sql += " AND (a.title LIKE ? OR a.summary LIKE ?)"; params.push(`%${q}%`, `%${q}%`); }
   sql += " ORDER BY a.published_date DESC, a.id DESC LIMIT 25";
   let articles = await db.all(sql, ...params);
-  articles = articles.map((a, idx) => {
-    const isLocked = !hasAccess && idx >= FREE_PREVIEW_COUNT;
+  const freeIds = !hasAccess
+    ? new Set(
+        (
+          await db.all(
+            "SELECT id FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT ?",
+            FREE_PREVIEW_COUNT
+          )
+        ).map((r) => r.id)
+      )
+    : null;
+  articles = articles.map((a) => {
+    const isLocked = !hasAccess && !freeIds.has(a.id);
     if (!isLocked) return { ...a, isLocked: false };
     return {
       ...a,
@@ -586,12 +596,16 @@ router.get("/ai-pilot", async (req, res) => {
 });
 
 async function handleEssaySubmit(req, res, redirectTarget) {
-  const today = istDateString();
+  const istDay = istDateString();
+  const istStart = new Date(`${istDay}T00:00:00+05:30`);
+  const istEnd = new Date(istStart.getTime() + 86400000);
+  const toSqlUtc = (d) => d.toISOString().slice(0, 19).replace("T", " ");
   const used = (
     await db.get(
-      "SELECT COUNT(*) AS cnt FROM essay_submissions WHERE user_id = ? AND substr(created_at, 1, 10) = ? AND status != 'Failed'",
+      "SELECT COUNT(*) AS cnt FROM essay_submissions WHERE user_id = ? AND created_at >= ? AND created_at < ? AND status != 'Failed'",
       req.user.id,
-      today
+      toSqlUtc(istStart),
+      toSqlUtc(istEnd)
     )
   ).cnt;
   if (used >= 3) {
@@ -694,7 +708,7 @@ router.post("/contact", async (req, res) => {
     mode.slice(0, 30)
   );
   if (email) {
-    sendMailSafe({
+    sendEmail({
       to: email,
       subject: "NXT IAS Demo & Counselling Booking Confirmed",
       text: `Dear ${fullName},\n\nThank you for booking a UPSC CSE demo & counselling session with NXT IAS.\nPreferred Mode: ${mode}\n`,
@@ -899,7 +913,7 @@ async function handleLogin(req, res, adminLoginOnly = false) {
     const username = (req.body.username || "").trim();
     const emailCheck = validateRegistrationEmail(req.body.email || "");
     const email = emailCheck.email;
-    const password = (req.body.password || "").trim();
+    const password = String(req.body.password || "");
     const fullName = sanitizePlainText(req.body.full_name || "", 120);
     const rawRole = (req.body.requested_role || "").trim().toLowerCase();
     if (!fullName || !username || !email || !rawRole || password.length < 8 || req.body.dpdpa_consent !== "on") {
@@ -971,7 +985,7 @@ async function handleLogin(req, res, adminLoginOnly = false) {
       return res.redirect(adminLoginOnly ? ADMIN_LOGIN_PATH : "/login");
     }
     const identifier = (req.body.username || "").trim();
-    const password = (req.body.password || "").trim();
+    const password = String(req.body.password || "");
     const renderLoginErr = (status, msg) => {
       res.locals.flashes = [{ type: "error", text: msg }];
       return res.status(status).render("public/login", {
@@ -1134,11 +1148,11 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
 
     let user =
       (await db.get(
-        "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE oauth_provider = 'google' AND oauth_sub = ?",
+        "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified, totp_enabled FROM users WHERE oauth_provider = 'google' AND oauth_sub = ?",
         String(profile.sub)
       )) ||
       (await db.get(
-        "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE lower(email) = lower(?)",
+        "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified, totp_enabled FROM users WHERE lower(email) = lower(?)",
         normalizeEmail(profile.email)
       ));
 
@@ -1153,13 +1167,21 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
         user.id
       );
       user = await db.get(
-        "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE id = ?",
+        "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified, totp_enabled FROM users WHERE id = ?",
         user.id
       );
       const elig = checkLoginEligibility(user);
       if (!elig.ok) {
         setFlash(req, "error", elig.error);
         return res.status(403).redirect("/login");
+      }
+      if (getUserRole(user) === "admin" && user.totp_enabled) {
+        if (req.session) {
+          req.session.pending2faUserId = user.id;
+          req.session.pending2faNext = nextUrl;
+          return req.session.save(() => res.redirect("/admin-2fa"));
+        }
+        return res.redirect("/admin-2fa");
       }
     } else {
       const baseUname = String(profile.email).split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").slice(0, 20) || "aspirant";
@@ -1213,7 +1235,7 @@ router.post("/forgot-password", async (req, res) => {
       );
       const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
       const resetUrl = `${baseOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
-      sendMailSafe({
+      sendEmail({
         to: user.email,
         subject: "NXT IAS Password Reset (15-Minute Expiry)",
         text: `Dear ${user.full_name || user.username},\n\nUse this one-time link within 15 minutes to set a new password:\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
@@ -1266,7 +1288,8 @@ router.post("/reset-password", async (req, res) => {
   const nextArgonHash = await hashPasswordArgon2(password);
   const usedUpd = await db.run("UPDATE password_resets SET used = 1 WHERE id = ? AND used = 0", rec.id);
   if (usedUpd.changes) {
-    await db.run("UPDATE users SET password_hash = ? WHERE id = ?", nextArgonHash, rec.user_id);
+    await db.run("UPDATE users SET password_hash = ?, email_verified = 1 WHERE id = ?", nextArgonHash, rec.user_id);
+    await db.run("UPDATE email_otps SET consumed = 1 WHERE user_id = ? AND consumed = 0", rec.user_id);
   }
   await revokeAllUserSessions(rec.user_id);
   logAudit(req, "PASSWORD_RESET_COMPLETED", "User", rec.user_id);

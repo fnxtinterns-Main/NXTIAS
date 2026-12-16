@@ -69,10 +69,12 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
         }
         posterRel = up.relPath;
       }
+      const rawEditFee = req.body.fee !== undefined ? String(req.body.fee).trim() : "";
+      const nextFee = rawEditFee !== "" && !Number.isNaN(Number(rawEditFee)) ? Math.max(0, Math.round(Number(rawEditFee))) : course.fee;
       await db.run(
         "UPDATE courses SET title = ?, fee = ?, duration = ?, stage = ?, mode = ?, medium = ?, description = ?, is_featured = ?, poster = ? WHERE id = ?",
         (req.body.title || course.title).trim(),
-        Math.max(0, Number(req.body.fee ?? course.fee) || 0),
+        nextFee,
         (req.body.duration || course.duration).trim(),
         req.body.stage || course.stage,
         req.body.mode || course.mode,
@@ -100,7 +102,8 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
       posterRel = up.relPath;
     }
     const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50)}-${crypto.randomBytes(2).toString("hex")}`;
-    const fee = Math.max(0, Number(req.body.fee || 15000) || 15000);
+    const rawCreateFee = req.body.fee !== undefined ? String(req.body.fee).trim() : "";
+    const fee = rawCreateFee !== "" && !Number.isNaN(Number(rawCreateFee)) ? Math.max(0, Math.round(Number(rawCreateFee))) : 15000;
     const mode = req.body.mode || "Online";
     const cRes = await db.run(
       "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, poster, is_featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -211,7 +214,7 @@ router.post("/coupons/create", adminRequired, async (req, res) => {
   const code = (req.body.code || "").trim().toUpperCase();
   if (code) {
     const pct = Math.max(1, Math.min(100, Number(req.body.discount_percent || 15) || 15));
-    const maxD = Math.max(0, Number(req.body.max_discount || 5000) || 0);
+    const maxD = Math.max(1, Number(req.body.max_discount || 5000) || 5000);
     await db.run(
       "INSERT INTO coupons (code, discount_percent, max_discount, is_active) VALUES (?, ?, ?, 1) ON CONFLICT(code) DO UPDATE SET discount_percent = excluded.discount_percent, max_discount = excluded.max_discount, is_active = 1",
       code,

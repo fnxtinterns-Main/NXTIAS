@@ -400,12 +400,17 @@ async function rotateRefreshSession(refreshToken, req = null, res = null, explic
 
   const newAccessJti = crypto.randomUUID();
   const newRefreshJti = crypto.randomUUID();
-  await db.run(
-    "UPDATE auth_sessions SET access_jti = ?, refresh_jti = ? WHERE session_key = ?",
+  const upd = await db.run(
+    "UPDATE auth_sessions SET access_jti = ?, refresh_jti = ? WHERE session_key = ? AND refresh_jti = ? AND revoked = 0",
     newAccessJti,
     newRefreshJti,
-    sess.session_key
+    sess.session_key,
+    payload.jti
   );
+  if (!upd.changes) {
+    await db.run("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?", sess.session_key);
+    return { bundle: null, user: null, session: null, error: "Refresh token already rotated or revoked." };
+  }
 
   const accessToken = createAccessToken(user, sess.session_key, newAccessJti);
   const refreshTokenNew = createRefreshToken(user, sess.session_key, newRefreshJti);

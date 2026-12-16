@@ -173,8 +173,9 @@ function validateAndSaveUpload(file, subdir, allowedExts, maxMb = 15) {
 
 function serveProtectedMedia(res, relPath, asAttachment = false) {
   if (!relPath) return res.status(404).send("Not found");
-  const abs = path.resolve(MEDIA_ROOT, relPath);
-  if (!abs.startsWith(path.resolve(MEDIA_ROOT)) || !fs.existsSync(abs)) {
+  const root = path.resolve(MEDIA_ROOT);
+  const abs = path.resolve(root, relPath);
+  if ((abs !== root && !abs.startsWith(root + path.sep)) || !fs.existsSync(abs)) {
     return res.status(404).send("File not found");
   }
   if (asAttachment) {

@@ -1,4 +1,4 @@
-/* Student CBT Performance Trend Canvas Chart (CSP-safe, zero CDN) */
+/* Shared local Canvas bar charts for Student & Admin dashboards (CSP-safe, zero CDN) */
 (function () {
   "use strict";
 
@@ -8,7 +8,7 @@
   const highlight = styles.getPropertyValue("--color-highlight").trim() || "#D4AF37";
   const text = styles.getPropertyValue("--color-text").trim() || "#F5F2EB";
 
-  document.querySelectorAll("[data-student-chart]").forEach(function (canvas) {
+  document.querySelectorAll("[data-student-chart], [data-chart-canvas]").forEach(function (canvas) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     let labels = [];
@@ -19,26 +19,37 @@
     } catch (_) {
       return;
     }
-    if (!labels.length) return;
+    if (!labels.length) {
+      if (canvas.hasAttribute("data-chart-canvas")) {
+        ctx.fillStyle = text;
+        ctx.font = "13px Inter, sans-serif";
+        ctx.fillText("No chart data yet", 20, 40);
+      }
+      return;
+    }
 
     const unit = canvas.getAttribute("data-unit") || "";
+    const isAdmin = canvas.hasAttribute("data-chart-canvas");
     const w = canvas.width;
     const h = canvas.height;
     const pad = 32;
     const maxVal = Math.max.apply(null, values.concat([1]));
-    const barW = Math.max(20, (w - pad * 2) / labels.length - 16);
+    const gap = isAdmin ? 14 : 16;
+    const barW = Math.max(isAdmin ? 18 : 20, (w - pad * 2) / labels.length - gap);
+    const offset = isAdmin ? 7 : 8;
 
     ctx.clearRect(0, 0, w, h);
     ctx.font = "11px Inter, sans-serif";
     labels.forEach(function (lbl, i) {
-      const x = pad + i * ((w - pad * 2) / labels.length) + 8;
-      const val = Math.max(0, values[i] || 0);
+      const raw = Number(values[i] || 0);
+      const val = isAdmin ? raw : Math.max(0, raw);
+      const x = pad + i * ((w - pad * 2) / labels.length) + offset;
       const barH = Math.round((val / maxVal) * (h - pad * 2));
       const y = h - pad - barH;
       ctx.fillStyle = i % 2 === 0 ? secondary : accent;
       ctx.fillRect(x, y, barW, barH);
       ctx.fillStyle = highlight;
-      ctx.fillText(String(values[i] || 0) + unit, x + 2, Math.max(12, y - 4));
+      ctx.fillText(String(raw) + unit, x + 2, Math.max(12, y - 4));
       ctx.fillStyle = text;
       ctx.fillText(String(lbl).slice(0, 10), x, h - 10);
     });

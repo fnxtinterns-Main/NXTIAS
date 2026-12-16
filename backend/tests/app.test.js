@@ -1866,5 +1866,105 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     });
     assert.equal(chRes.status, 302);
     assert.equal((await db.get('SELECT email FROM users WHERE id = ?', facRow.id)).email, correctedEmail);
+
+    // Web POST /resend-otp enforces 60s cooldown right after OTP send, and succeeds after cooldown elapses
+    const webResendCool = await chClient.request('/resend-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: chCsrf, email: correctedEmail }).toString(),
+    });
+    assert.equal(webResendCool.status, 302);
+    const coolOtpPage = await chClient.getText(`/verify-otp?email=${encodeURIComponent(correctedEmail)}`);
+    assert.ok(coolOtpPage.text.includes('Please wait'));
+
+    await db.run("UPDATE email_otps SET last_sent_at = ? WHERE user_id = ?", new Date(Date.now() - 65 * 1000).toISOString(), facRow.id);
+    const webResendOk = await chClient.request('/resend-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: chCsrf, email: correctedEmail }).toString(),
+    });
+    assert.equal(webResendOk.status, 302);
+    const okOtpPage = await chClient.getText(`/verify-otp?email=${encodeURIComponent(correctedEmail)}`);
+    assert.ok(okOtpPage.text.includes('new 6-digit OTP'));
+
+    // Razorpay webhook without order_id returns 200 ignored cleanly
+    const cryptoNode = require('node:crypto');
+    const whBody = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_no_ord' } } } });
+    const whSig = cryptoNode.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(whBody).digest('hex');
+    const whRes = await new Client().request('/api/razorpay/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': whSig },
+      body: whBody,
+    });
+    assert.equal(whRes.status, 200);
+    assert.equal((await whRes.json()).status, 'ignored');
+
+    // Admin creating free course (fee=0) and editing with blank fee keeps expected fee
+    cacheDel('rl:login_u:admin');
+    const admFee = new Client();
+    const admFeeLogin = await admFee.login('admin', 'NewAdminStrong!2026', ADMIN_LOGIN_TEST_PATH);
+    assert.equal(admFeeLogin.status, 302);
+    const admFeeCsrf = await admFee.getCsrfToken('/manage/courses/create');
+    const freeTitle = 'Free Scholarship Course ' + Date.now();
+    const createCourseRes = await admFee.request('/manage/courses/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: admFeeCsrf, title: freeTitle, fee: '0', stage: 'Prelims', mode: 'Online' }).toString(),
+    });
+    assert.equal(createCourseRes.status, 302);
+    const freeCourse = await db.get('SELECT id, fee FROM courses WHERE title = ?', freeTitle);
+    assert.ok(freeCourse);
+    assert.equal(freeCourse.fee, 0);
+
+    await admFee.request('/manage/courses/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: admFeeCsrf, action: 'edit_course', course_id: String(freeCourse.id), title: freeTitle, fee: '5000' }).toString(),
+    });
+    await admFee.request('/manage/courses/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: admFeeCsrf, action: 'edit_course', course_id: String(freeCourse.id), title: freeTitle, fee: '' }).toString(),
+    });
+    assert.equal((await db.get('SELECT fee FROM courses WHERE id = ?', freeCourse.id)).fee, 5000);
+
+    // Concurrent rotateRefreshSession replay allows exactly one rotation and blocks the second
+    const { issueAuthSession, rotateRefreshSession } = require('../src/auth');
+    const replayUser = await db.get('SELECT id, username, email, role, is_staff, is_active FROM users WHERE id = ?', facRow.id);
+    const issued = await issueAuthSession(null, null, replayUser, 'password');
+    const [r1, r2] = await Promise.all([
+      rotateRefreshSession(issued.refresh_token),
+      rotateRefreshSession(issued.refresh_token),
+    ]);
+    assert.equal([r1.bundle, r2.bundle].filter(Boolean).length, 1);
+
+    // YouTube embed rejects crafted query strings inside ?v=
+    const { buildLiveEmbedUrl } = require('../src/services');
+    assert.equal(buildLiveEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ').embedUrl, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&modestbranding=1');
+    assert.equal(buildLiveEmbedUrl('https://www.youtube.com/watch?v=abc%3Fautoplay%3D1').embedUrl, null);
+    assert.equal(buildLiveEmbedUrl('https://www.youtube.com/watch?v=../evil').embedUrl, null);
+
+    // Logged-in student cannot swap email to a disposable address or self-verify without OTP via /student/profile
+    const stuP = new Client();
+    await stuP.login('aarav_ias', 'NewStudentPass!2026');
+    const pCsrf = await stuP.getCsrfToken('/student/profile');
+    await stuP.request('/student/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: pCsrf, email: 'burner@mailinator.com', full_name: 'Aarav' }).toString(),
+    });
+    assert.equal((await db.get("SELECT email FROM users WHERE username = 'aarav_ias'")).email, 'aarav@nxtias.in');
+
+    // serveProtectedMedia rejects sibling directory prefix bypass
+    const { serveProtectedMedia } = require('../src/security');
+    let deniedStatus = 0;
+    serveProtectedMedia({ status(c) { deniedStatus = c; return this; }, send() { return this; }, sendFile() { throw new Error('Should not send'); } }, '../media_secret/x.txt');
+    assert.equal(deniedStatus, 404);
+
+    // Unpaid user cannot bypass /current-affairs 2-article preview limit via ?q= search filter
+    const caBypass = await new Client().getText('/current-affairs?q=Very+Old+Bookmarked+CA');
+    assert.equal(caBypass.res.status, 200);
+    assert.ok(caBypass.text.includes('Very Old Bookmarked CA'));
+    assert.ok(!caBypass.text.includes('Old full'));
   });
 });
