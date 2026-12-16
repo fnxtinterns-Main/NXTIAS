@@ -34,7 +34,7 @@
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.0.0",
     "mysql2": "^3.26.6",
-    "nodemailer": "^10.6.6",
+    "nodemailer": "^10.6.7",
     "otplib": "^13.6.0",
     "pdfkit": "^0.15.2",
     "pino": "^10.4.0",
@@ -44,5 +44,8 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0"
+  },
+  "overrides": {
+    "postal-mime": "4.2.1"
   }
 }
