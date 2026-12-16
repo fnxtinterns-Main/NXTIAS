@@ -51,7 +51,7 @@ async function calculateCouponDiscount(baseFee, couponCode, userId = null) {
 }
 
 function computeCheckoutTotals(courseFee, discountAmount) {
-  const subtotal = courseFee > 0 ? Math.max(1, courseFee - discountAmount) : 0;
+  const subtotal = courseFee > 0 ? Math.max(0, courseFee - discountAmount) : 0;
   const gstAmount = subtotal > 0 ? Math.round(subtotal * 0.18) : 0;
   return { subtotal, gstAmount, finalAmount: subtotal + gstAmount };
 }

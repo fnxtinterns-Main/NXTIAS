@@ -159,8 +159,9 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
   it('creates the first Admin from env configuration, hashes the password, and rejects demo bypasses', async () => {
     const adminRow = (await db.get("SELECT password_hash FROM users WHERE username = 'admin'"));
     assert.ok(adminRow);
-    assert.match(adminRow.password_hash, /^(\$2[aby]\$10\$|\$scrypt\$v1\$)/);
-    assert.equal(verifyPassword(ADMIN_TEST_PASSWORD, adminRow.password_hash), true);
+    assert.match(adminRow.password_hash, /^(\$argon2id\$|\$2[aby]\$10\$|\$scrypt\$v1\$)/);
+    const { verifyPasswordAsync } = require('../src/auth');
+    assert.equal(await verifyPasswordAsync(ADMIN_TEST_PASSWORD, adminRow.password_hash), true);
     assert.equal(process.env.ADMIN_INITIAL_PASSWORD, undefined);
 
     process.env.ADMIN_INITIAL_PASSWORD = crypto.randomBytes(32).toString('hex');
@@ -318,6 +319,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
         batch_id: String(batch.id),
         coupon_code: 'IAS2026',
         referral_code: 'REFTOPPER',
+        dpdpa_consent: 'on',
       }).toString(),
     });
     assert.equal(orderRes.status, 200);
@@ -643,8 +645,14 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       assert.equal(badCb.status, 403);
 
       // Valid callback issues Session Key + OAuth tokens and routes exclusively to role's deck
+      // (Admin Google OAuth is blocked when ADMIN_LOGIN_PATH is configured — VULN-05)
       const cbRes = await c.request(`/auth/oauth/google/callback?code=valid_code&state=${encodeURIComponent(state)}`);
       assert.equal(cbRes.status, 302);
+      if (expected.role === 'admin' && ADMIN_LOGIN_TEST_PATH) {
+        assert.equal(cbRes.headers.get('location'), '/login');
+        assert.equal(c.cookies.get('nxtias_session_key'), undefined);
+        continue;
+      }
       assert.equal(cbRes.headers.get('location'), expected.deck);
       const sk = c.cookies.get('nxtias_session_key');
       assert.ok(sk && c.cookies.get('nxtias_access_token') && c.cookies.get('nxtias_refresh_token'));
@@ -910,6 +918,20 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const createdTest = (await db.get("SELECT id FROM tests WHERE title = 'Bulk Pipe Table Mock 01'"));
     assert.ok(createdTest);
     assert.equal((await db.get('SELECT COUNT(*) AS c FROM test_questions WHERE test_id = ?', createdTest.id)).c, 2);
+
+    // Paste-only Pipe Table bulk upload without trailing '|' publishes directly to existing CBT test
+    const pasteFd = new FormData();
+    pasteFd.append('csrfmiddlewaretoken', tbCsrf);
+    pasteFd.append('action', 'bulk_upload');
+    pasteFd.append('test_id', String(createdTest.id));
+    pasteFd.append('q_subject', 'Polity');
+    pasteFd.append(
+      'bulk_text',
+      '| Question | Pasted question without trailing pipe?\n| Option | Opt 1 | incorrect\n| Option | Opt 2 | correct\n| Solution | Verified solution'
+    );
+    const pasteRes = await tReg.request('/teacher/test-builder', { method: 'POST', body: pasteFd });
+    assert.equal(pasteRes.status, 302);
+    assert.equal((await db.get('SELECT COUNT(*) AS c FROM test_questions WHERE test_id = ?', createdTest.id)).c, 3);
   });
 
   it('rotates password hash format on every login and supports Forgot/Reset Password & Admin Change Password', async () => {
@@ -1575,6 +1597,12 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(homeRes.headers.get('x-content-type-options'), 'nosniff');
     assert.ok((homeRes.headers.get('strict-transport-security') || '').includes('max-age=31536000'));
     assert.ok((homeRes.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'"));
+    assert.ok((homeRes.headers.get('content-security-policy') || '').includes("style-src 'self'"));
+    assert.ok(!(homeRes.headers.get('content-security-policy') || '').includes("'unsafe-inline'"));
+    const enrollCspRes = await new Client().request('/courses/gs-foundation-2026/enroll');
+    assert.ok((enrollCspRes.headers.get('content-security-policy') || '').includes("style-src 'self' 'unsafe-inline' https://checkout.razorpay.com"));
+    const enrollUpperRes = await new Client().request('/COURSES/gs-foundation-2026/ENROLL');
+    assert.ok((enrollUpperRes.headers.get('content-security-policy') || '').includes("style-src 'self' 'unsafe-inline' https://checkout.razorpay.com"));
 
     // 5. Sentry instrumentation module loads cleanly and /manage/sentry-test is admin-only
     const Sentry = require('../src/instrument');
@@ -1927,6 +1955,19 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       body: new URLSearchParams({ csrfmiddlewaretoken: admFeeCsrf, action: 'edit_course', course_id: String(freeCourse.id), title: freeTitle, fee: '' }).toString(),
     });
     assert.equal((await db.get('SELECT fee FROM courses WHERE id = ?', freeCourse.id)).fee, 5000);
+    // Exact comma-formatted fee saves accurately and invalid fee does not overwrite
+    await admFee.request('/manage/courses/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: admFeeCsrf, action: 'edit_course', course_id: String(freeCourse.id), title: freeTitle, fee: '30,000' }).toString(),
+    });
+    assert.equal((await db.get('SELECT fee FROM courses WHERE id = ?', freeCourse.id)).fee, 30000);
+    await admFee.request('/manage/courses/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: admFeeCsrf, action: 'edit_course', course_id: String(freeCourse.id), title: freeTitle, fee: '-50' }).toString(),
+    });
+    assert.equal((await db.get('SELECT fee FROM courses WHERE id = ?', freeCourse.id)).fee, 30000);
 
     // Concurrent rotateRefreshSession replay allows exactly one rotation and blocks the second
     const { issueAuthSession, rotateRefreshSession } = require('../src/auth');
@@ -1966,5 +2007,268 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(caBypass.res.status, 200);
     assert.ok(caBypass.text.includes('Very Old Bookmarked CA'));
     assert.ok(!caBypass.text.includes('Old full'));
+  });
+
+  it('enforces per-IP login lockout without blocking other IPs and clears lockout on password reset', async () => {
+    const cryptoNode = require('node:crypto');
+    const { authenticateIdentifierAsync } = require('../src/auth');
+    const targetUser = 'aarav_ias';
+    const stuRow = await db.get('SELECT id, username, email FROM users WHERE username = ?', targetUser);
+    // 5 failures from attacker IP locks that IP+user only (username & email share one bucket — VULN-09)
+    for (let i = 0; i < 3; i++) {
+      const r = await authenticateIdentifierAsync(targetUser, 'WrongPass!99', '203.0.113.10');
+      assert.equal(r.user, null);
+    }
+    for (let i = 0; i < 2; i++) {
+      const r = await authenticateIdentifierAsync(stuRow.email, 'WrongPass!99', '203.0.113.10');
+      assert.equal(r.user, null);
+    }
+    const lockedRes = await authenticateIdentifierAsync(targetUser, 'NewStudentPass!2026', '203.0.113.10');
+    assert.equal(lockedRes.user, null);
+    assert.equal(lockedRes.locked, true);
+    // Another IP can still sign in normally
+    const okRes = await authenticateIdentifierAsync(targetUser, 'NewStudentPass!2026', '203.0.113.20');
+    assert.ok(okRes.user);
+    assert.equal(okRes.locked, false);
+
+    // 10 failures across rotated IPs triggers global lock; /reset-password clears it for the user
+    for (let i = 0; i < 10; i++) {
+      await authenticateIdentifierAsync(targetUser, 'WrongPass!99', `203.0.113.${30 + i}`);
+    }
+    assert.equal((await authenticateIdentifierAsync(targetUser, 'NewStudentPass!2026', '203.0.113.99')).locked, true);
+    const rawResetTok = 'reset_unlock_' + Date.now();
+    const tokHash = cryptoNode.createHash('sha256').update(rawResetTok).digest('hex');
+    await db.run(
+      'INSERT INTO password_resets (user_id, token_hash, expires_at, used) VALUES (?, ?, ?, 0)',
+      stuRow.id,
+      tokHash,
+      new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    );
+    const rpClient = new Client();
+    const rpCsrf = await rpClient.getCsrfToken(`/reset-password?token=${rawResetTok}`);
+    const rpRes = await rpClient.request('/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: rpCsrf,
+        token: rawResetTok,
+        password: 'ResetUnlock!2026',
+        confirm_password: 'ResetUnlock!2026',
+      }).toString(),
+    });
+    assert.equal(rpRes.status, 302);
+    const afterReset = await authenticateIdentifierAsync(targetUser, 'ResetUnlock!2026', '127.0.0.1');
+    assert.ok(afterReset.user);
+    assert.equal(afterReset.locked, false);
+  });
+
+  it('cleans up diskStorage temp files on rejected multipart CSRF uploads (VULN-01)', async () => {
+    const fsNode = require('node:fs');
+    const osNode = require('node:os');
+    const listUp = () => fsNode.readdirSync(osNode.tmpdir()).filter((f) => f.startsWith('nxtias_up_'));
+    const before = new Set(listUp());
+    const stu = new Client();
+    await stu.login('aarav_ias', 'ResetUnlock!2026');
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', 'bad_csrf_token');
+    fd.append('answer_file', new Blob(['%PDF-1.4\n%test'], { type: 'application/pdf' }), 'leak_check.pdf');
+    const res = await stu.request('/student/mains', { method: 'POST', body: fd });
+    assert.equal(res.status, 403);
+    const leaked = listUp().filter((f) => !before.has(f));
+    assert.deepEqual(leaked, []);
+  });
+
+  it('supports free course enrollment UI label and blocks concurrent duplicate free enrollments (VULN-02)', async () => {
+    const freeSlug = `free-schol-${Date.now()}`;
+    const cRes = await db.run(
+      "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, is_featured) VALUES (?, 'Free Scholarship Batch', 'Foundation', 'Online', 'English', '3 Months', 0, 'Free course', 0)",
+      freeSlug
+    );
+    const bRes = await db.run(
+      "INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, 'Free B1', '2026-12-25', '09:00 AM', 'Online', 5, 0)",
+      cRes.lastInsertRowid
+    );
+    const stu = new Client();
+    await stu.login('aarav_ias', 'ResetUnlock!2026');
+    const enrollPage = await stu.getText(`/courses/${freeSlug}/enroll`);
+    assert.equal(enrollPage.res.status, 200);
+    assert.ok(enrollPage.text.includes('Enroll for Free'));
+    const csrf = (enrollPage.text.match(/name="csrfmiddlewaretoken" value="([^"]+)"/) || [])[1];
+    const body = new URLSearchParams({
+      csrfmiddlewaretoken: csrf,
+      batch_id: String(bRes.lastInsertRowid),
+      dpdpa_consent: 'on',
+    }).toString();
+    const [r1, r2] = await Promise.all([
+      stu.request(`/courses/${freeSlug}/enroll/create-order`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }),
+      stu.request(`/courses/${freeSlug}/enroll/create-order`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }),
+    ]);
+    assert.equal([r1.status, r2.status].filter((s) => s === 200).length, 1);
+    const stuRow = await db.get("SELECT id FROM users WHERE username = 'aarav_ias'");
+    const cnt = (await db.get('SELECT COUNT(*) AS c FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ?', stuRow.id, cRes.lastInsertRowid, bRes.lastInsertRowid)).c;
+    assert.equal(cnt, 1);
+  });
+
+  it('rejects non-string JSON credentials with 401 instead of 500 (VULN-03)', async () => {
+    const api = new Client();
+    const r1 = await api.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: ['admin'], password: 'x' }),
+    });
+    assert.equal(r1.status, 401);
+    const r2 = await api.request('/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ grant_type: 'password', username: { $ne: '' }, password: ['x'] }),
+    });
+    assert.equal(r2.status, 401);
+  });
+
+  it('prevents concurrent double refunds on the same payment (VULN-04)', async () => {
+    const stu = await db.get("SELECT id FROM users WHERE username = 'aarav_ias'");
+    const b = await db.get('SELECT id, course_id, seats_filled FROM batches LIMIT 1');
+    const enrRes = await db.run(
+      "INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Active', 1)",
+      stu.id,
+      b.course_id,
+      b.id
+    );
+    const payRes = await db.run(
+      "INSERT INTO payments (enrollment_id, razorpay_order_id, amount, status, invoice_number) VALUES (?, ?, 5000, 'Paid', ?)",
+      enrRes.lastInsertRowid,
+      `order_dblref_${Date.now()}`,
+      `INV-DBL-${Date.now()}`
+    );
+    const adm = new Client();
+    await adm.login('admin', 'NewAdminStrong!2026', ADMIN_LOGIN_TEST_PATH);
+    const csrf = await adm.getCsrfToken('/manage/refunds/process');
+    const body = new URLSearchParams({
+      csrfmiddlewaretoken: csrf,
+      payment_id: String(payRes.lastInsertRowid),
+      reason: 'Double refund test',
+    }).toString();
+    await Promise.all([
+      adm.request('/manage/refunds/process', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }),
+      adm.request('/manage/refunds/process', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }),
+    ]);
+    assert.equal((await db.get('SELECT COUNT(*) AS c FROM refunds WHERE payment_id = ?', payRes.lastInsertRowid)).c, 1);
+  });
+
+  it('covers malformed JSON 400, /lang/toggle redirect guard, 100% coupon zero total, atomic OTP, 2FA lock, email-change revocation, and webhook mismatch', async () => {
+    const cryptoNode = require('node:crypto');
+    const { computeCheckoutTotals } = require('../src/services');
+    const { createEmailOtp, verifyEmailOtp } = require('../src/auth');
+
+    // 1. Malformed JSON returns 400 JSON instead of 500
+    const badJsonRes = await new Client().request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"username":',
+    });
+    assert.equal(badJsonRes.status, 400);
+
+    // 2. /lang/toggle blocks protocol-relative //evil.com Referer
+    const langRes = await new Client().request('/lang/toggle', {
+      headers: { Referer: 'http://127.0.0.1//evil.com' },
+    });
+    assert.equal(langRes.status, 302);
+    assert.equal(langRes.headers.get('location'), '/');
+
+    // 3. 100% discount coupon yields 0 payable
+    assert.deepEqual(computeCheckoutTotals(10000, 10000), { subtotal: 0, gstAmount: 0, finalAmount: 0 });
+
+    // 4. Concurrent verifyEmailOtp enforces 5-attempt cap atomically
+    const stuRow = await db.get("SELECT id, email FROM users WHERE username = 'aarav_ias'");
+    const { otpCode } = await createEmailOtp(stuRow.id, stuRow.email);
+    const wrongOtp = otpCode === '000000' ? '111111' : '000000';
+    const burst = await Promise.all(Array.from({ length: 7 }, () => verifyEmailOtp(stuRow.email, wrongOtp)));
+    assert.ok(burst.some((r) => r.status === 429));
+    assert.equal((await db.get('SELECT attempts, consumed FROM email_otps WHERE user_id = ? ORDER BY id DESC LIMIT 1', stuRow.id)).consumed, 1);
+
+    // 5. Razorpay webhook rejects amount mismatch (VULN-12)
+    const payRow = await db.get("SELECT id, razorpay_order_id, amount FROM payments LIMIT 1");
+    const whBody = JSON.stringify({
+      event: 'payment.captured',
+      payload: { payment: { entity: { id: 'pay_bad_amt', order_id: payRow.razorpay_order_id, amount: payRow.amount * 100 - 100, currency: 'INR' } } },
+    });
+    const whSig = cryptoNode.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(whBody).digest('hex');
+    const whRes = await new Client().request('/api/razorpay/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': whSig },
+      body: whBody,
+    });
+    assert.equal(whRes.status, 400);
+
+    // 6. /admin-2fa clears pending2faUserId after 5 wrong codes (VULN-06)
+    const adm = await db.get("SELECT id FROM users WHERE username = 'admin'");
+    await db.run("UPDATE users SET totp_enabled = 1, totp_secret = 'JBSWY3DPEHPK3PXP' WHERE id = ?", adm.id);
+    const a2Client = new Client();
+    await a2Client.login('admin', 'NewAdminStrong!2026', ADMIN_LOGIN_TEST_PATH);
+    let lastStatus = 0;
+    let lastLoc = '';
+    for (let i = 0; i < 5; i++) {
+      const c2 = await a2Client.getCsrfToken('/admin-2fa');
+      const r2 = await a2Client.request('/admin-2fa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ csrfmiddlewaretoken: c2, totp_code: '000000' }).toString(),
+      });
+      lastStatus = r2.status;
+      lastLoc = r2.headers.get('location') || '';
+    }
+    assert.equal(lastStatus, 302);
+    assert.equal(lastLoc, '/login');
+    const afterLock = await a2Client.request('/admin-2fa');
+    assert.equal(afterLock.status, 302);
+    assert.equal(afterLock.headers.get('location'), '/login');
+    await db.run("UPDATE users SET totp_enabled = 0, totp_secret = '' WHERE id = ?", adm.id);
+
+    // 7. Student email change revokes active sessions (VULN-10)
+    const stuClient = new Client();
+    await stuClient.login('aarav_ias', 'ResetUnlock!2026');
+    const pCsrf = await stuClient.getCsrfToken('/student/profile');
+    const swapRes = await stuClient.request('/student/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: pCsrf, email: 'aarav.swapped@nxtias.in', full_name: 'Aarav Sharma' }).toString(),
+    });
+    assert.equal(swapRes.status, 302);
+    const postSwapDash = await stuClient.request('/student/dashboard');
+    assert.equal(postSwapDash.status, 302);
+    // Restore seeded email/verification state
+    await db.run("UPDATE users SET email = 'aarav@nxtias.in', email_verified = 1 WHERE id = ?", stuRow.id);
+
+    // 8. 100%-off coupon increments times_used and enforces single-use limit across courses
+    const coupCode = `FREE100_${Date.now()}`.toUpperCase();
+    await db.run(
+      "INSERT INTO coupons (code, discount_percent, max_discount, usage_limit, per_user_limit, times_used, is_active) VALUES (?, 100, 50000, 1, 1, 0, 1)",
+      coupCode
+    );
+    const paidSlug1 = `coup-a-${Date.now()}`;
+    const paidSlug2 = `coup-b-${Date.now()}`;
+    const c1 = await db.run("INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, is_featured) VALUES (?, 'Paid A', 'Foundation', 'Online', 'English', '3 Months', 5000, 'Paid A', 0)", paidSlug1);
+    const c2 = await db.run("INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, is_featured) VALUES (?, 'Paid B', 'Foundation', 'Online', 'English', '3 Months', 5000, 'Paid B', 0)", paidSlug2);
+    const b1 = await db.run("INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, 'B1', '2026-12-25', '09:00 AM', 'Online', 5, 0)", c1.lastInsertRowid);
+    const b2 = await db.run("INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, 'B2', '2026-12-25', '09:00 AM', 'Online', 5, 0)", c2.lastInsertRowid);
+    const stuCoup = new Client();
+    await stuCoup.login('aarav_ias', 'ResetUnlock!2026');
+    const cCsrf1 = await stuCoup.getCsrfToken(`/courses/${paidSlug1}/enroll`);
+    const u1 = await stuCoup.request(`/courses/${paidSlug1}/enroll/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: cCsrf1, batch_id: String(b1.lastInsertRowid), coupon_code: coupCode, dpdpa_consent: 'on' }).toString(),
+    });
+    assert.equal(u1.status, 200);
+    assert.equal((await db.get('SELECT times_used FROM coupons WHERE code = ?', coupCode)).times_used, 1);
+    const cCsrf2 = await stuCoup.getCsrfToken(`/courses/${paidSlug2}/enroll`);
+    const u2 = await stuCoup.request(`/courses/${paidSlug2}/enroll/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: cCsrf2, batch_id: String(b2.lastInsertRowid), coupon_code: coupCode, dpdpa_consent: 'on' }).toString(),
+    });
+    // Coupon exhausted -> falls back to payable Rs. 5900 instead of free enrollment
+    const u2Json = await u2.json();
+    assert.equal(u2Json.free_enrollment, undefined);
   });
 });

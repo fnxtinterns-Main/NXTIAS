@@ -1,14 +1,17 @@
 "use strict";
 
+const fs = require("fs");
+const path = require("path");
 const express = require("express");
-const multer = require("multer");
 const { db } = require("../db");
 const { getTeacherFaculty, teacherRequired } = require("../auth");
-const { ALLOWED_DOC_EXT, ALLOWED_VIDEO_EXT, serveProtectedMedia, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
+const { ALLOWED_DOC_EXT, ALLOWED_VIDEO_EXT, createDiskUpload, safeJsonParse, serveProtectedMedia, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
 const { istDateString, sendEmail } = require("../services");
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
+const videoUpload = createDiskUpload(100);
+const docUpload = createDiskUpload(20);
+const bulkUpload = createDiskUpload(2);
 
 router.get("/dashboard", teacherRequired, async (req, res) => {
   const fac = await getTeacherFaculty(req.user);
@@ -106,7 +109,7 @@ router.get("/recordings", teacherRequired, async (req, res) => {
   res.render("teacher/recordings", { sessions });
 });
 
-router.post("/recordings", teacherRequired, upload.single("video_file"), verifyMultipartCsrf, async (req, res) => {
+router.post("/recordings", teacherRequired, videoUpload.single("video_file"), verifyMultipartCsrf, async (req, res) => {
   const fac = await getTeacherFaculty(req.user);
   const session = await db.get("SELECT * FROM class_sessions WHERE id = ?", Number(req.body.session_id));
   if (!session) return res.status(404).send("Not found");
@@ -145,7 +148,7 @@ router.get("/notes", teacherRequired, async (req, res) => {
   res.render("teacher/notes", { sessions });
 });
 
-router.post("/notes", teacherRequired, upload.single("notes_file"), verifyMultipartCsrf, async (req, res) => {
+router.post("/notes", teacherRequired, docUpload.single("notes_file"), verifyMultipartCsrf, async (req, res) => {
   const fac = await getTeacherFaculty(req.user);
   const session = await db.get("SELECT * FROM class_sessions WHERE id = ?", Number(req.body.session_id));
   if (!session) return res.status(404).send("Not found");
@@ -262,12 +265,12 @@ router.get("/mains-review", teacherRequired, async (req, res) => {
           fac.name,
           req.user.id
         )
-      ).map((e) => ({ ...e, ai: JSON.parse(e.ai_report_json || "{}") }))
+      ).map((e) => ({ ...e, ai: safeJsonParse(e.ai_report_json, {}) }))
     : [];
   res.render("teacher/mains_review", { essays });
 });
 
-router.post("/mains-review", teacherRequired, upload.single("checked_pdf"), verifyMultipartCsrf, async (req, res) => {
+router.post("/mains-review", teacherRequired, docUpload.single("checked_pdf"), verifyMultipartCsrf, async (req, res) => {
   const fac = await getTeacherFaculty(req.user);
   const sub = await db.get("SELECT * FROM essay_submissions WHERE id = ?", Number(req.body.submission_id));
   if (!sub) return res.status(404).send("Not found");
@@ -285,7 +288,7 @@ router.post("/mains-review", teacherRequired, upload.single("checked_pdf"), veri
     checkedRel = up.relPath;
   }
   const notes = (req.body.mentor_notes || sub.mentor_notes || "").trim();
-  const report = JSON.parse(sub.ai_report_json || "{}");
+  const report = safeJsonParse(sub.ai_report_json, {});
   if ((req.body.mentor_score || "").trim()) report.mentorScore = req.body.mentor_score.trim();
 
   await db.run(
@@ -377,7 +380,8 @@ function parsePipeTableQuestions(rawText) {
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line.startsWith("|")) continue;
-    const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+    const inner = line.endsWith("|") ? line.slice(1, -1) : line.slice(1);
+    const cells = inner.split("|").map((c) => c.trim());
     if (cells.length < 2) continue;
     const key = cells[0].toLowerCase();
     const val = cells[1] || "";
@@ -417,7 +421,7 @@ router.get("/test-builder/sample-format", teacherRequired, (_req, res) => {
   return res.send(SAMPLE_PIPE_TABLE_FORMAT);
 });
 
-router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verifyMultipartCsrf, async (req, res) => {
+router.post("/test-builder", teacherRequired, bulkUpload.single("bulk_file"), verifyMultipartCsrf, async (req, res) => {
   const action = (req.body.action || "create_test").trim();
 
   if (action === "add_question") {
@@ -466,12 +470,20 @@ router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verify
   if (action === "bulk_upload") {
     let rawText = (req.body.bulk_text || "").trim();
     if (req.file) {
-      const ext = require("path").extname(req.file.originalname || "").toLowerCase();
-      if (![".txt", ".md"].includes(ext)) {
-        setFlash(req, "error", "Unsupported bulk file type. Please upload .txt or .md (Pipe Table Format) or paste below.");
-        return res.redirect("/teacher/test-builder");
+      try {
+        const ext = path.extname(req.file.originalname || "").toLowerCase();
+        if (![".txt", ".md"].includes(ext)) {
+          setFlash(req, "error", "Unsupported bulk file type. Please upload .txt or .md (Pipe Table Format) or paste below.");
+          return res.redirect("/teacher/test-builder");
+        }
+        rawText = req.file.buffer ? req.file.buffer.toString("utf8") : fs.readFileSync(req.file.path, "utf8");
+      } finally {
+        if (req.file.path) {
+          try {
+            if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+          } catch (_) {}
+        }
       }
-      rawText = req.file.buffer.toString("utf8");
     }
     const parsed = parsePipeTableQuestions(rawText);
     if (!parsed.length) {
@@ -481,6 +493,11 @@ router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verify
     const subject = (req.body.q_subject || "General Studies").trim();
     const isPublic = req.body.is_public === "on" ? 1 : 0;
     let targetTestId = /^\d+$/.test(req.body.test_id || "") ? Number(req.body.test_id) : null;
+
+    if (!targetTestId && !(req.body.new_test_title || "").trim() && !isPublic) {
+      setFlash(req, "error", "Please select a Target CBT Test, enter a New Test Name, or enable 'publish to Student Prelims Practice'.");
+      return res.redirect("/teacher/test-builder");
+    }
 
     if (!targetTestId && (req.body.new_test_title || "").trim()) {
       const duration = Math.max(5, Number(req.body.duration_minutes || 30) || 30);
@@ -513,14 +530,19 @@ router.post("/test-builder", teacherRequired, upload.single("bulk_file"), verify
         linkRows.push([targetTestId, qr.lastInsertRowid, nextOrder++]);
       }
     }
-    if (linkRows.length) {
-      const placeholders = linkRows.map(() => "(?, ?, ?)").join(", ");
+    for (let i = 0; i < linkRows.length; i += 200) {
+      const chunk = linkRows.slice(i, i + 200);
+      const placeholders = chunk.map(() => "(?, ?, ?)").join(", ");
       await db.run(
         `INSERT INTO test_questions (test_id, question_id, q_order) VALUES ${placeholders}`,
-        ...linkRows.flat()
+        ...chunk.flat()
       );
     }
-    setFlash(req, "success", `Uploaded ${parsed.length} question(s) successfully!`);
+    if (targetTestId) {
+      setFlash(req, "success", `Uploaded & published ${parsed.length} question(s) to CBT Test!`);
+    } else {
+      setFlash(req, "info", `Uploaded ${parsed.length} question(s) to Prelims Practice (/ai-pilot). Enter a New Test Name to create a CBT Test.`);
+    }
     return res.redirect("/teacher/test-builder");
   }
 

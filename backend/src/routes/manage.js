@@ -1,15 +1,34 @@
 "use strict";
 
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const express = require("express");
-const multer = require("multer");
 const { db } = require("../db");
 const { adminRequired, generateTotpSecret, generateTotpUri, hashPasswordArgon2, isPasswordCompromised, issueAuthSession, revokeAllUserSessions, validatePasswordStrength, verifyPasswordAsync, verifyTotpCode } = require("../auth");
-const { ALLOWED_IMAGE_EXT, cacheDel, logAudit, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
+const { ALLOWED_IMAGE_EXT, MEDIA_ROOT, cacheDel, createDiskUpload, isRateLimited, logAudit, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
 const { istDateString } = require("../services");
 
+function parseCourseFee(raw) {
+  const s = raw !== undefined ? String(raw).trim().replace(/[,\s]/g, "") : "";
+  if (s === "") return { ok: true, empty: true, fee: null };
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return { ok: false, empty: false, fee: null };
+  return { ok: true, empty: false, fee: Math.round(n) };
+}
+
+function removeMediaFile(relPath) {
+  if (!relPath) return;
+  const root = path.resolve(MEDIA_ROOT);
+  const abs = path.resolve(root, relPath);
+  if (abs === root || !abs.startsWith(root + path.sep)) return;
+  try {
+    if (fs.existsSync(abs)) fs.unlinkSync(abs);
+  } catch (_) {}
+}
+
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+const upload = createDiskUpload(20);
 
 router.get("/dashboard", adminRequired, async (req, res) => {
   const totalRevenue = (await db.get("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE status = 'Paid'")).t;
@@ -50,7 +69,9 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
   if (action === "delete_course") {
     const cid = Number(req.body.course_id);
     if (cid) {
+      const existing = await db.get("SELECT poster FROM courses WHERE id = ?", cid);
       await db.run("DELETE FROM courses WHERE id = ?", cid);
+      if (existing?.poster) removeMediaFile(existing.poster);
       logAudit(req, "COURSE_DELETED", "Course", cid);
       setFlash(req, "success", "Course deleted.");
     }
@@ -61,16 +82,23 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
     const course = await db.get("SELECT * FROM courses WHERE id = ?", cid);
     if (course) {
       let posterRel = course.poster || "";
+      let oldPosterToRemove = "";
       if (req.file) {
         const up = validateAndSaveUpload(req.file, "courses/posters", ALLOWED_IMAGE_EXT, 20);
         if (!up.ok) {
           setFlash(req, "error", up.error);
           return res.redirect("/manage/courses/create");
         }
+        oldPosterToRemove = course.poster || "";
         posterRel = up.relPath;
       }
-      const rawEditFee = req.body.fee !== undefined ? String(req.body.fee).trim() : "";
-      const nextFee = rawEditFee !== "" && !Number.isNaN(Number(rawEditFee)) ? Math.max(0, Math.round(Number(rawEditFee))) : course.fee;
+      const feeParsed = parseCourseFee(req.body.fee);
+      if (!feeParsed.ok) {
+        if (oldPosterToRemove) removeMediaFile(posterRel);
+        setFlash(req, "error", "Please enter a valid non-negative course fee.");
+        return res.redirect("/manage/courses/create");
+      }
+      const nextFee = feeParsed.empty ? course.fee : feeParsed.fee;
       await db.run(
         "UPDATE courses SET title = ?, fee = ?, duration = ?, stage = ?, mode = ?, medium = ?, description = ?, is_featured = ?, poster = ? WHERE id = ?",
         (req.body.title || course.title).trim(),
@@ -84,6 +112,7 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
         posterRel,
         cid
       );
+      if (oldPosterToRemove) removeMediaFile(oldPosterToRemove);
       logAudit(req, "COURSE_UPDATED", "Course", cid);
       setFlash(req, "success", "Course updated!");
     }
@@ -102,8 +131,13 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
       posterRel = up.relPath;
     }
     const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50)}-${crypto.randomBytes(2).toString("hex")}`;
-    const rawCreateFee = req.body.fee !== undefined ? String(req.body.fee).trim() : "";
-    const fee = rawCreateFee !== "" && !Number.isNaN(Number(rawCreateFee)) ? Math.max(0, Math.round(Number(rawCreateFee))) : 15000;
+    const feeParsed = parseCourseFee(req.body.fee);
+    if (!feeParsed.ok) {
+      if (posterRel) removeMediaFile(posterRel);
+      setFlash(req, "error", "Please enter a valid non-negative course fee.");
+      return res.redirect("/manage/courses/create");
+    }
+    const fee = feeParsed.empty ? 15000 : feeParsed.fee;
     const mode = req.body.mode || "Online";
     const cRes = await db.run(
       "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, poster, is_featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -242,6 +276,11 @@ router.post("/refunds/process", adminRequired, async (req, res) => {
     setFlash(req, "error", "Payment not eligible for refund.");
     return res.redirect("/manage/refunds/process");
   }
+  const claimed = await db.run("UPDATE payments SET status = 'Refunded' WHERE id = ? AND status = 'Paid'", pay.id);
+  if (!claimed.changes) {
+    setFlash(req, "error", "Payment has already been refunded.");
+    return res.redirect("/manage/refunds/process");
+  }
   const enr = await db.get("SELECT * FROM enrollments WHERE id = ?", pay.enrollment_id);
   await db.run(
     "INSERT INTO refunds (payment_id, reason, amount, status, processed_by) VALUES (?, ?, ?, 'Processed', ?)",
@@ -250,7 +289,6 @@ router.post("/refunds/process", adminRequired, async (req, res) => {
     pay.amount,
     req.user.id
   );
-  await db.run("UPDATE payments SET status = 'Refunded' WHERE id = ?", pay.id);
   await db.run("UPDATE enrollments SET status = 'Cancelled' WHERE id = ?", enr.id);
   if (enr.status === "Active") {
     await db.run("UPDATE batches SET seats_filled = MAX(0, seats_filled - 1) WHERE id = ?", enr.batch_id);
@@ -455,6 +493,10 @@ router.get("/2fa", adminRequired, async (req, res) => {
 });
 
 router.post("/2fa", adminRequired, async (req, res) => {
+  if (isRateLimited(`rl:manage_2fa:${req.user.id}`, 5, 60)) {
+    setFlash(req, "error", "Too many 2FA attempts. Please wait a minute.");
+    return res.status(429).redirect("/manage/2fa");
+  }
   const action = String(req.body.action || "").trim();
   const code = String(req.body.totp_code || "").trim();
   const row = await db.get("SELECT id, totp_secret, totp_enabled FROM users WHERE id = ?", req.user.id);

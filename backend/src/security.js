@@ -2,7 +2,9 @@
 
 const crypto = require("crypto");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
+const multer = require("multer");
 const { db } = require("./db");
 
 const MEDIA_ROOT = path.join(__dirname, "..", "media");
@@ -99,9 +101,8 @@ function createSqliteSessionStore(session) {
 }
 
 function getClientIp(req) {
-  const xff = req.headers["x-forwarded-for"];
-  if (xff) return String(xff).split(",")[0].trim();
-  return req.socket?.remoteAddress || "127.0.0.1";
+  if (req && req.ip) return String(req.ip).trim();
+  return req?.socket?.remoteAddress || "127.0.0.1";
 }
 
 function isRateLimited(scopeKey, limit = 30, windowSeconds = 60) {
@@ -150,25 +151,53 @@ function matchesSignature(ext, buf) {
   return true;
 }
 
+function unlinkTempFile(filePath) {
+  if (!filePath) return;
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch (_) {}
+}
+
 function validateAndSaveUpload(file, subdir, allowedExts, maxMb = 15) {
   if (!file) return { ok: false, error: "No file provided." };
-  const ext = path.extname(file.originalname || "").toLowerCase();
-  if (!allowedExts.has(ext)) {
-    return { ok: false, error: `Unsupported file type '${ext}'. Allowed: ${Array.from(allowedExts).sort().join(", ")}` };
+  try {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (!allowedExts.has(ext)) {
+      return { ok: false, error: `Unsupported file type '${ext}'. Allowed: ${Array.from(allowedExts).sort().join(", ")}` };
+    }
+    if (file.size > maxMb * 1024 * 1024) {
+      return { ok: false, error: `File exceeds maximum allowed size of ${maxMb} MB.` };
+    }
+    let headerBuf = null;
+    if (file.buffer) {
+      headerBuf = file.buffer.subarray(0, 32);
+    } else if (file.path) {
+      const fd = fs.openSync(file.path, "r");
+      try {
+        const tmp = Buffer.alloc(32);
+        const bytesRead = fs.readSync(fd, tmp, 0, 32, 0);
+        headerBuf = tmp.subarray(0, bytesRead);
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    if (!matchesSignature(ext, headerBuf)) {
+      return { ok: false, error: `File content does not match declared type '${ext}'.` };
+    }
+    const destDir = path.join(MEDIA_ROOT, subdir);
+    if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
+    const fname = `${crypto.randomUUID().replace(/-/g, "")}${ext}`;
+    const relPath = `${subdir}/${fname}`.replace(/\\/g, "/");
+    const destPath = path.join(MEDIA_ROOT, relPath);
+    if (file.buffer) {
+      fs.writeFileSync(destPath, file.buffer);
+    } else if (file.path) {
+      fs.copyFileSync(file.path, destPath);
+    }
+    return { ok: true, relPath };
+  } finally {
+    unlinkTempFile(file.path);
   }
-  if (file.size > maxMb * 1024 * 1024) {
-    return { ok: false, error: `File exceeds maximum allowed size of ${maxMb} MB.` };
-  }
-  const buf = file.buffer || (file.path ? fs.readFileSync(file.path) : null);
-  if (!matchesSignature(ext, buf ? buf.subarray(0, 32) : null)) {
-    return { ok: false, error: `File content does not match declared type '${ext}'.` };
-  }
-  const destDir = path.join(MEDIA_ROOT, subdir);
-  if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
-  const fname = `${crypto.randomUUID().replace(/-/g, "")}${ext}`;
-  const relPath = `${subdir}/${fname}`.replace(/\\/g, "/");
-  fs.writeFileSync(path.join(MEDIA_ROOT, relPath), buf);
-  return { ok: true, relPath };
 }
 
 function serveProtectedMedia(res, relPath, asAttachment = false) {
@@ -268,6 +297,53 @@ function wrapAsyncRouter(router) {
   return router;
 }
 
+function createDiskUpload(maxMb = 20) {
+  const uploader = multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, os.tmpdir()),
+      filename: (req, file, cb) => {
+        const fname = `nxtias_up_${crypto.randomUUID()}${path.extname(file.originalname || "").toLowerCase()}`;
+        if (!Array.isArray(req._uploadTempPaths)) req._uploadTempPaths = [];
+        req._uploadTempPaths.push(path.join(os.tmpdir(), fname));
+        cb(null, fname);
+      },
+    }),
+    limits: { fileSize: maxMb * 1024 * 1024 },
+  });
+  const origSingle = uploader.single.bind(uploader);
+  uploader.single = (fieldName) => {
+    const mw = origSingle(fieldName);
+    return (req, res, next) => {
+      const cleanup = () => {
+        if (req.file?.path) unlinkTempFile(req.file.path);
+        if (Array.isArray(req._uploadTempPaths)) {
+          for (const p of req._uploadTempPaths) unlinkTempFile(p);
+          req._uploadTempPaths = [];
+        }
+      };
+      res.once("finish", cleanup);
+      res.once("close", cleanup);
+      mw(req, res, (err) => {
+        if (err) {
+          cleanup();
+          return next(err);
+        }
+        next();
+      });
+    };
+  };
+  return uploader;
+}
+
+function safeJsonParse(raw, fallback = {}) {
+  try {
+    const parsed = JSON.parse(raw || "");
+    return parsed !== null && typeof parsed === "object" ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function setFlash(req, type, text) {
   if (!req || !req.session) return;
   req.session.flashes = req.session.flashes || [];
@@ -288,12 +364,14 @@ module.exports = {
   isRateLimited,
   rateLimitMiddleware,
   logAudit,
+  createDiskUpload,
   validateAndSaveUpload,
   serveProtectedMedia,
   csrfMiddleware,
   verifyMultipartCsrf,
   createSqliteSessionStore,
   safeRedirectTarget,
+  safeJsonParse,
   setFlash,
   wrapAsyncRouter,
 };

@@ -22,6 +22,7 @@ const { makeTranslator } = require("./src/i18n");
 const { getActivePromoCoupon, runClassReminderJob } = require("./src/services");
 
 const { router: publicRouter } = require("./src/routes/public");
+const seoRouter = require("./src/routes/seo");
 const studentRouter = require("./src/routes/student");
 const teacherRouter = require("./src/routes/teacher");
 const manageRouter = require("./src/routes/manage");
@@ -113,6 +114,7 @@ app.set("views", path.join(__dirname, "..", "frontend", "views"));
 
 app.use(
   helmet({
+    frameguard: { action: "deny" },
     referrerPolicy: { policy: "strict-origin-when-cross-origin" },
     hsts: {
       maxAge: 31536000,
@@ -122,7 +124,7 @@ app.use(
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'", "https://checkout.razorpay.com", "https://challenges.cloudflare.com"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'"],
         fontSrc: ["'self'"],
         imgSrc: ["'self'", "data:"],
         frameSrc: [
@@ -147,8 +149,18 @@ app.use(
   })
 );
 
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  // Razorpay Checkout injects inline styles on the host DOM only on course enroll pages.
+  if (/^\/courses\/[^/]+\/enroll\/?$/i.test(req.path)) {
+    const csp = String(res.getHeader("Content-Security-Policy") || "");
+    if (csp) {
+      res.setHeader(
+        "Content-Security-Policy",
+        csp.replace("style-src 'self'", "style-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://*.razorpay.com")
+      );
+    }
+  }
   next();
 });
 
@@ -198,7 +210,7 @@ app.use(loadUserMiddleware);
 app.use((req, _res, next) => {
   if (process.env.SENTRY_DSN) {
     if (req.user) {
-      Sentry.setUser({ id: String(req.user.id), email: req.user.email || undefined, role: req.user.role });
+      Sentry.setUser({ id: String(req.user.id), role: req.user.role });
     } else {
       Sentry.setUser(null);
     }
@@ -292,6 +304,7 @@ app.use(async (req, res, next) => {
 });
 
 app.use("/", wrapAsyncRouter(apiRouter));
+app.use("/", wrapAsyncRouter(seoRouter));
 app.use("/", wrapAsyncRouter(publicRouter));
 app.use("/student", studentRequired, wrapAsyncRouter(studentRouter));
 app.use("/teacher", teacherRequired, wrapAsyncRouter(teacherRouter));
@@ -302,6 +315,9 @@ if (process.env.SENTRY_DSN) {
   Sentry.setupExpressErrorHandler(app);
 }
 app.use((err, _req, res, _next) => {
+  if (err && err.status === 400 && err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Invalid JSON body." });
+  }
   logger.error({ errName: err?.name, errCode: err?.code, errMsg: err?.message }, "Unhandled request error");
   console.error(`Unhandled request error (${err?.name || "Error"}): ${err?.code || ""} ${err?.message || ""}`);
   if (!res.locals.lang) res.locals.lang = "en";

@@ -35,7 +35,7 @@
                   <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
                   <input type="hidden" name="user_id" value="<%= u.id %>" />
                   <input type="hidden" name="action" value="update_role" />
-                  <select name="role" style="max-width: 130px;">
+                  <select name="role" class="mw-130">
                     <option value="student" <%= u.role === 'student' ? 'selected' : '' %>>student</option>
                     <option value="faculty" <%= u.role === 'faculty' ? 'selected' : '' %>>faculty</option>
                     <option value="admin" <%= u.role === 'admin' ? 'selected' : '' %>>admin</option>

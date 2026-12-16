@@ -32,7 +32,7 @@
                   <form method="POST" action="/manage/refunds/process" class="d-flex gap-1 align-center">
                     <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
                     <input type="hidden" name="payment_id" value="<%= p.id %>" />
-                    <input type="text" name="reason" value="Requested by student" style="max-width: 180px;" />
+                    <input type="text" name="reason" value="Requested by student" class="mw-180" />
                     <button type="submit" class="btn btn-crimson btn-sm">Issue Refund</button>
                   </form>
                 <% } else { %>

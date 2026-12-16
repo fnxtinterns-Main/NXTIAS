@@ -30,7 +30,7 @@
         <input type="checkbox" name="dpdpa_consent" required class="mt-0.5" />
         <span>I am 18+ and give explicit, unbundled consent under DPDPA 2023 for educational coaching &amp; test evaluation.</span>
       </label>
-      <button type="button" id="rzp-pay-btn" class="btn btn-primary w-full shadow" <%= !hasOpenBatch ? 'disabled' : '' %>>Pay ₹<%= finalAmount %> via Razorpay</button>
+      <button type="button" id="rzp-pay-btn" class="btn btn-primary w-full shadow" <%= !hasOpenBatch ? 'disabled' : '' %>><%= finalAmount === 0 ? 'Enroll for Free' : ('Pay ₹' + finalAmount + ' via Razorpay') %></button>
     </form>
     <% if (razorpayKeyId) { %><script src="https://checkout.razorpay.com/v1/checkout.js" defer></script><% } %>
   </div>

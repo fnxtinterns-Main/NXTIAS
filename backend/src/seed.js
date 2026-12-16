@@ -5,15 +5,15 @@ const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 
 const { db } = require("./db");
-const { hashPassword } = require("./auth");
+const { hashPasswordArgon2 } = require("./auth");
 
 async function seedIfEmpty() {
   const row = await db.get("SELECT COUNT(*) AS cnt FROM users");
   const userCount = Number(row?.cnt || 0);
   if (userCount > 0) return;
 
-  const stuHash = hashPassword(crypto.randomBytes(32).toString("hex"));
-  const facHash = hashPassword(crypto.randomBytes(32).toString("hex"));
+  const stuHash = await hashPasswordArgon2(crypto.randomBytes(32).toString("hex"));
+  const facHash = await hashPasswordArgon2(crypto.randomBytes(32).toString("hex"));
 
   const stuRes = await db.run(
     "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, ?, 'student', 0, 1, 1)",
@@ -223,7 +223,7 @@ async function bootstrapAdmin() {
       throw new Error("The configured Admin identifier already belongs to a non-Admin account.");
     }
 
-    const passwordHash = hashPassword(initialPassword);
+    const passwordHash = await hashPasswordArgon2(initialPassword);
     initialPassword = "";
     await db.run(
       "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, 'NXT IAS Admin', 'admin', 1, 1, 1)",

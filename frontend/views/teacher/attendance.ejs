@@ -7,7 +7,7 @@
 <div class="surface-card mb-2">
   <form method="GET" action="/teacher/attendance" class="d-flex gap-1 align-center flex-wrap">
     <label for="session_id"><strong>Select Session:</strong></label>
-    <select id="session_id" name="session_id" data-autosubmit style="max-width: 420px;">
+    <select id="session_id" name="session_id" data-autosubmit class="mw-420">
       <% sessions.forEach(s => { %>
         <option value="<%= s.id %>" <%= selectedSession && selectedSession.id === s.id ? 'selected' : '' %>>
           <%= s.title %> (<%= s.batch_name %>)
@@ -52,7 +52,7 @@
                 <tr>
                   <td><strong><%= st.full_name || st.username %></strong> (@<%= st.username %>)</td>
                   <td>
-                    <select name="status_<%= st.id %>" style="max-width: 160px;">
+                    <select name="status_<%= st.id %>" class="mw-160">
                       <option value="Present" <%= st.current_attendance === 'Present' ? 'selected' : '' %>>Present</option>
                       <option value="Absent" <%= st.current_attendance === 'Absent' ? 'selected' : '' %>>Absent</option>
                     </select>

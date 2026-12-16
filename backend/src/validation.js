@@ -44,11 +44,6 @@ const contactSchema = z.object({
   preferred_mode: z.string().trim().max(30).optional().default("Online"),
 });
 
-const totpCodeSchema = z
-  .string()
-  .trim()
-  .regex(/^\d{6}$/, "Please enter a valid 6-digit authenticator code.");
-
 function parseWithSchema(schema, data) {
   const res = schema.safeParse(data);
   if (res.success) return { ok: true, data: res.data, error: null };
@@ -87,7 +82,6 @@ module.exports = {
   sanitizePlainText,
   registerSchema,
   contactSchema,
-  totpCodeSchema,
   parseWithSchema,
   isTurnstileEnabled,
   verifyTurnstile,

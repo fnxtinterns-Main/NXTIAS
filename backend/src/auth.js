@@ -253,7 +253,7 @@ function createAccessToken(user, sessionKey = "", jti = "") {
       type: "access",
     },
     getJwtSecret(),
-    { expiresIn: `${ACCESS_MINS}m` }
+    { algorithm: "HS256", expiresIn: `${ACCESS_MINS}m` }
   );
 }
 
@@ -270,14 +270,14 @@ function createRefreshToken(user, sessionKey = "", jti = "") {
       type: "refresh",
     },
     getJwtSecret(),
-    { expiresIn: `${REFRESH_DAYS}d` }
+    { algorithm: "HS256", expiresIn: `${REFRESH_DAYS}d` }
   );
 }
 
 function decodeJwt(token, expectedType = "access") {
   if (!token) return { payload: null, error: "Missing authentication token." };
   try {
-    const payload = jwt.verify(token, getJwtSecret());
+    const payload = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] });
     if (payload.type !== expectedType) {
       return { payload: null, error: `Invalid token type; expected '${expectedType}'.` };
     }
@@ -683,12 +683,25 @@ function jwtRequired(allowedRoles = null) {
   };
 }
 
-async function authenticateIdentifierAsync(identifier, password) {
-  const norm = (identifier || "").trim().toLowerCase();
-  if (!norm || !password) return { user: null, locked: false };
-  const lockKey = `auth_lock:${norm}`;
-  const failKey = `auth_fail:${norm}`;
-  if (cacheGet(lockKey)) return { user: null, locked: true };
+function clearAuthLockout(identifiers, clientIp = "") {
+  const ip = String(clientIp || "").trim();
+  for (const raw of Array.isArray(identifiers) ? identifiers : [identifiers]) {
+    const norm = String(raw || "").trim().toLowerCase();
+    if (!norm) continue;
+    cacheDel(`auth_fail:${norm}`);
+    cacheDel(`auth_lock:${norm}`);
+    if (ip) {
+      cacheDel(`auth_fail:${ip}:${norm}`);
+      cacheDel(`auth_lock:${ip}:${norm}`);
+    }
+  }
+}
+
+async function authenticateIdentifierAsync(identifier, password, clientIp = "") {
+  if (typeof identifier !== "string" || typeof password !== "string") return { user: null, locked: false };
+  const norm = identifier.trim().toLowerCase();
+  const ip = String(clientIp || "").trim();
+  if (!norm || !password || norm.length > 254 || password.length > 128) return { user: null, locked: false };
 
   const user =
     (await db.get(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(username) = ? AND is_active = 1`, norm)) ||
@@ -696,28 +709,39 @@ async function authenticateIdentifierAsync(identifier, password) {
       ? await db.get(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(email) = ? AND is_active = 1`, norm)
       : null);
 
+  const lockId = user ? `u:${user.id}` : norm;
+  const lockKey = `auth_lock:${lockId}`;
+  const failKey = `auth_fail:${lockId}`;
+  const ipLockKey = ip ? `auth_lock:${ip}:${lockId}` : "";
+  const ipFailKey = ip ? `auth_fail:${ip}:${lockId}` : "";
+  if ((ipLockKey && cacheGet(ipLockKey)) || cacheGet(lockKey)) return { user: null, locked: true };
+
   if (!user || !(await verifyPasswordAsync(password, user.password_hash))) {
     const fails = (cacheGet(failKey) || 0) + 1;
     cacheSet(failKey, fails, 900);
     if (fails >= 10) cacheSet(lockKey, true, 900);
-    logger.warn({ event: "auth_failed", identifier: norm, fails, locked: fails >= 10 }, "Failed login attempt");
+    let ipFails = 0;
+    if (ipFailKey) {
+      ipFails = (cacheGet(ipFailKey) || 0) + 1;
+      cacheSet(ipFailKey, ipFails, 900);
+      if (ipFails >= 5) cacheSet(ipLockKey, true, 900);
+    }
+    logger.warn(
+      { event: "auth_failed", identifier: norm, fails, ipFails, locked: fails >= 10 || ipFails >= 5 },
+      "Failed login attempt"
+    );
     return { user: null, locked: false };
   }
-  cacheDel(failKey);
-  cacheDel(lockKey);
+  clearAuthLockout([lockId, norm, user.username, user.email], ip);
   rotatePasswordHashOnLogin(user, password);
   return { user: sanitizeUser(user), locked: false };
-}
-
-async function authenticateIdentifier(identifier, password) {
-  return authenticateIdentifierAsync(identifier, password);
 }
 
 function createEmailVerifyToken(user) {
   return jwt.sign(
     { sub: String(user.id), email: String(user.email || "").trim().toLowerCase(), type: "email_verify" },
     getJwtSecret(),
-    { expiresIn: "24h" }
+    { algorithm: "HS256", expiresIn: "24h" }
   );
 }
 
@@ -811,25 +835,33 @@ async function verifyEmailOtp(rawEmail, rawOtp) {
     await db.run("UPDATE email_otps SET consumed = 1 WHERE id = ?", row.id);
     return { ok: false, status: 400, error: "Verification OTP has expired (5-minute limit). Please request a new OTP." };
   }
-  if (Number(row.attempts || 0) >= OTP_MAX_ATTEMPTS) {
+  const attUpd = await db.run(
+    "UPDATE email_otps SET attempts = attempts + 1 WHERE id = ? AND consumed = 0 AND attempts < ?",
+    row.id,
+    OTP_MAX_ATTEMPTS
+  );
+  if (!attUpd.changes) {
     await db.run("UPDATE email_otps SET consumed = 1 WHERE id = ?", row.id);
     return { ok: false, status: 429, error: "Too many incorrect OTP attempts. Please request a new OTP." };
   }
+  const fresh = await db.get("SELECT attempts FROM email_otps WHERE id = ?", row.id);
+  const usedAttempts = Number(fresh?.attempts || Number(row.attempts || 0) + 1);
   const candidateHash = hashEmailOtp(otp, email);
   const a = Buffer.from(candidateHash, "hex");
   const b = Buffer.from(String(row.otp_hash || ""), "hex");
   const matched = a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
   if (!matched) {
-    const nextAttempts = Number(row.attempts || 0) + 1;
-    if (nextAttempts >= OTP_MAX_ATTEMPTS) {
-      await db.run("UPDATE email_otps SET attempts = ?, consumed = 1 WHERE id = ?", nextAttempts, row.id);
+    if (usedAttempts >= OTP_MAX_ATTEMPTS) {
+      await db.run("UPDATE email_otps SET consumed = 1 WHERE id = ?", row.id);
       return { ok: false, status: 429, error: "Too many incorrect OTP attempts. Please request a new OTP." };
     }
-    await db.run("UPDATE email_otps SET attempts = ? WHERE id = ?", nextAttempts, row.id);
-    const remaining = OTP_MAX_ATTEMPTS - nextAttempts;
+    const remaining = OTP_MAX_ATTEMPTS - usedAttempts;
     return { ok: false, status: 400, error: `Invalid 6-digit OTP. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.` };
   }
-  await db.run("UPDATE email_otps SET consumed = 1 WHERE id = ?", row.id);
+  const win = await db.run("UPDATE email_otps SET consumed = 1 WHERE id = ? AND consumed = 0", row.id);
+  if (!win.changes) {
+    return { ok: false, status: 400, error: "Invalid or expired 6-digit OTP. Please request a new OTP." };
+  }
   await db.run("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)", row.user_id, email);
   return { ok: true, status: 200, userId: row.user_id };
 }
@@ -862,8 +894,8 @@ module.exports = {
   teacherRequired: roleRequired("teacher"),
   adminRequired: roleRequired("admin"),
   jwtRequired,
-  authenticateIdentifier,
   authenticateIdentifierAsync,
+  clearAuthLockout,
   checkLoginEligibility,
   isValidEmail,
   normalizeEmail,

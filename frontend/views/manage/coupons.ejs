@@ -33,7 +33,7 @@
       <% coupons.forEach(c => { %>
         <div class="list-row">
           <div>
-            <strong style="color: var(--gold);"><%= c.code %></strong>
+            <strong class="gold-text"><%= c.code %></strong>
             <span class="muted-text small"> • <%= c.discount_percent %>% OFF (Cap ₹<%= c.max_discount %>)</span>
           </div>
           <span class="badge <%= c.is_active ? 'badge-gold' : 'badge-crimson' %>"><%= c.is_active ? 'Active' : 'Inactive' %></span>

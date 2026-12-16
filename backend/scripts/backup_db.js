@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
@@ -7,6 +8,26 @@ require("dotenv").config({ path: path.join(__dirname, "..", "..", ".env") });
 
 const BACKUP_DIR = path.join(__dirname, "..", "backups");
 if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });
+
+function encryptBackupIfConfigured(filePath) {
+  const rawKey = (process.env.BACKUP_ENCRYPTION_KEY || "").trim();
+  if (!rawKey) {
+    if (process.env.NODE_ENV === "production") {
+      console.warn("WARNING: BACKUP_ENCRYPTION_KEY is not set; backup stored unencrypted on local disk.");
+    }
+    return filePath;
+  }
+  const key = crypto.createHash("sha256").update(rawKey).digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const plain = fs.readFileSync(filePath);
+  const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const encPath = `${filePath}.enc`;
+  fs.writeFileSync(encPath, Buffer.concat([iv, tag, encrypted]));
+  fs.unlinkSync(filePath);
+  return encPath;
+}
 
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const RETENTION_DAYS = Number(process.env.BACKUP_RETENTION_DAYS || 14);
@@ -30,14 +51,18 @@ function runBackup() {
       `-u${process.env.MYSQL_USER}`,
       `--single-transaction`,
       `--routines`,
-      process.env.MYSQL_DATABASE,
     ];
+    if (process.env.MYSQL_SSL === "true") {
+      args.push(process.env.MYSQL_SSL_CA ? `--ssl-ca=${process.env.MYSQL_SSL_CA}` : "--ssl");
+    }
+    args.push(process.env.MYSQL_DATABASE);
     const env = { ...process.env, MYSQL_PWD: process.env.MYSQL_PASSWORD || "" };
     const sqlDump = execFileSync("mysqldump", args, { env, maxBuffer: 64 * 1024 * 1024 });
     fs.writeFileSync(outFile, sqlDump);
+    const finalFile = encryptBackupIfConfigured(outFile);
     pruneOldBackups();
-    console.log(`MySQL backup saved: ${outFile}`);
-    return outFile;
+    console.log(`MySQL backup saved: ${finalFile}`);
+    return finalFile;
   }
 
   const sqliteSrc = process.env.SQLITE_PATH || path.join(__dirname, "..", "data", "nxtias.sqlite3");
@@ -45,10 +70,18 @@ function runBackup() {
     throw new Error(`SQLite database not found at ${sqliteSrc}`);
   }
   const outFile = path.join(BACKUP_DIR, `nxtias-sqlite-${stamp}.sqlite3`);
-  fs.copyFileSync(sqliteSrc, outFile);
+  if (fs.existsSync(outFile)) fs.unlinkSync(outFile);
+  const { DatabaseSync } = require("node:sqlite");
+  const sqlDb = new DatabaseSync(sqliteSrc);
+  try {
+    sqlDb.exec(`VACUUM INTO '${outFile.replace(/'/g, "''")}'`);
+  } finally {
+    sqlDb.close();
+  }
+  const finalFile = encryptBackupIfConfigured(outFile);
   pruneOldBackups();
-  console.log(`SQLite backup saved: ${outFile}`);
-  return outFile;
+  console.log(`SQLite backup saved: ${finalFile}`);
+  return finalFile;
 }
 
 if (require.main === module) {

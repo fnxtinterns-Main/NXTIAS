@@ -178,6 +178,12 @@
     }
   });
 
+  document.addEventListener("wheel", function () {
+    if (document.activeElement && document.activeElement.type === "number") {
+      document.activeElement.blur();
+    }
+  }, { passive: true });
+
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
       document.querySelectorAll("[data-esc-close]").forEach(function (el) {

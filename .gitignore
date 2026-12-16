@@ -20,6 +20,7 @@ media/
 .vscode/
 .DS_Store
 logs/
+*.log
 test-results/
 playwright-report/
 qa-reports/

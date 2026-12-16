@@ -44,7 +44,7 @@
                 <form method="POST" action="/manage/demo-bookings" class="d-flex gap-1 align-center">
                   <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
                   <input type="hidden" name="booking_id" value="<%= b.id %>" />
-                  <select name="status" data-autosubmit style="max-width: 130px;">
+                  <select name="status" data-autosubmit class="mw-130">
                     <option value="New" <%= b.status === 'New' ? 'selected' : '' %>>New</option>
                     <option value="Called" <%= b.status === 'Called' ? 'selected' : '' %>>Called</option>
                     <option value="Enrolled" <%= b.status === 'Enrolled' ? 'selected' : '' %>>Enrolled</option>

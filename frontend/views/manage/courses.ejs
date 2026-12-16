@@ -27,7 +27,7 @@
         </div>
         <div class="form-group">
           <label>Base Fee (₹, + 18% GST)</label>
-          <input type="number" name="fee" value="49999" min="1" required />
+          <input type="text" name="fee" value="49999" inputmode="numeric" pattern="[0-9,]*" required />
         </div>
       </div>
       <div class="grid-2">
@@ -63,7 +63,7 @@
     <h2 class="section-subtitle mb-1">Existing Courses (<%= courses.length %>)</h2>
     <div class="stack-list">
       <% courses.forEach(c => { %>
-        <div class="surface-card" style="padding: 1rem;">
+        <div class="surface-card surface-card-compact">
           <div class="d-flex justify-between align-center flex-wrap gap-1 mb-1">
             <div>
               <strong><%= c.title %></strong>
@@ -77,7 +77,7 @@
             </form>
           </div>
           <details>
-            <summary style="cursor: pointer; color: var(--gold); font-size: 0.88rem;">Edit Course Details / Poster</summary>
+            <summary class="edit-summary">Edit Course Details / Poster</summary>
             <form method="POST" action="/manage/courses/create" enctype="multipart/form-data" class="royal-form mt-1">
               <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
               <input type="hidden" name="action" value="edit_course" />
@@ -89,7 +89,7 @@
               <div class="grid-2">
                 <div class="form-group">
                   <label>Fee (₹)</label>
-                  <input type="number" name="fee" value="<%= c.fee %>" required />
+                  <input type="text" name="fee" value="<%= c.fee %>" inputmode="numeric" pattern="[0-9,]*" required />
                 </div>
                 <div class="form-group">
                   <label>Stage</label>

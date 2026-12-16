@@ -22,7 +22,7 @@ const {
   validateRegistrationEmail,
   verifyEmailOtp,
 } = require("../auth");
-const { getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
+const { getClientIp, getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
 const {
   finalizePaidEnrollment,
   sendOtpEmail,
@@ -43,10 +43,20 @@ router.get("/healthz", async (_req, res) => {
 
 router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Please login after some time."), async (req, res) => {
   const { username, email: rawEmail, password, full_name, dpdpa_consent, requested_role } = req.body || {};
-  const emailCheck = validateRegistrationEmail(rawEmail);
+  const emailCheck = validateRegistrationEmail(typeof rawEmail === "string" ? rawEmail : "");
   const email = emailCheck.email;
-  if (!username || !email || !String(full_name || "").trim() || !password || !dpdpa_consent) {
-    return res.status(400).json({ error: "All fields, a valid email, 8+ char password, and DPDPA consent are required." });
+  if (
+    typeof username !== "string" ||
+    !username.trim() ||
+    !email ||
+    typeof full_name !== "string" ||
+    !full_name.trim() ||
+    typeof password !== "string" ||
+    !password ||
+    password.length > 128 ||
+    !dpdpa_consent
+  ) {
+    return res.status(400).json({ error: "All fields, a valid email, 8-128 char password, and DPDPA consent are required." });
   }
   if (!emailCheck.ok) {
     return res.status(400).json({ error: emailCheck.error });
@@ -142,7 +152,7 @@ router.post("/api/auth/resend-otp", rateLimitMiddleware("api_resend_otp", 5, 60)
   }
   const cooldown = await canResendEmailOtp(email);
   if (!cooldown.ok) {
-    return res.status(429).json({ error: `Please wait ${cooldown.waitSeconds} seconds before requesting a new OTP.`, wait_seconds: cooldown.waitSeconds });
+    return res.status(429).json({ error: "Please wait before requesting a new OTP." });
   }
   const uRow = await db.get("SELECT id, username, email, full_name, email_verified FROM users WHERE lower(email) = lower(?)", email);
   if (uRow && !uRow.email_verified) {
@@ -161,7 +171,7 @@ router.post("/api/auth/resend-otp", rateLimitMiddleware("api_resend_otp", 5, 60)
 router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please login after some time."), async (req, res) => {
   const { username, email, password } = req.body || {};
   const identifier = username || email || "";
-  const { user, locked } = await authenticateIdentifierAsync(identifier, password);
+  const { user, locked } = await authenticateIdentifierAsync(identifier, password, getClientIp(req));
   if (!user) return res.status(locked ? 429 : 401).json({ error: "Invalid credentials or account temporarily locked." });
   const elig = checkLoginEligibility(user);
   if (!elig.ok) return res.status(elig.status).json({ error: elig.error });
@@ -182,7 +192,7 @@ router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), async (r
   if (grantType === "password") {
     const identifier = req.body?.username || req.body?.email || "";
     const password = req.body?.password || "";
-    const { user, locked } = await authenticateIdentifierAsync(identifier, password);
+    const { user, locked } = await authenticateIdentifierAsync(identifier, password, getClientIp(req));
     if (!user) {
       return res.status(locked ? 429 : 401).json({
         error: "invalid_grant",
@@ -292,8 +302,16 @@ router.post("/api/razorpay/webhook", async (req, res) => {
     const payEntity = req.body?.payload?.payment?.entity || {};
     const orderId = String(payEntity.order_id || "").trim();
     if (!orderId) return res.json({ status: "ignored" });
-    const pay = await db.get("SELECT id FROM payments WHERE razorpay_order_id = ?", orderId);
-    if (pay) await finalizePaidEnrollment(pay.id, String(payEntity.id || ""));
+    const pay = await db.get("SELECT id, amount FROM payments WHERE razorpay_order_id = ?", orderId);
+    if (pay) {
+      const entityAmount = Number(payEntity.amount);
+      const entityCurr = String(payEntity.currency || "INR").toUpperCase();
+      if (!Number.isFinite(entityAmount) || entityAmount !== pay.amount * 100 || entityCurr !== "INR") {
+        logAudit(req, "RAZORPAY_WEBHOOK_AMOUNT_MISMATCH", "Payment", pay.id, { expected: pay.amount * 100, got: payEntity.amount, currency: entityCurr });
+        return res.status(400).json({ error: "Payment amount or currency mismatch." });
+      }
+      await finalizePaidEnrollment(pay.id, String(payEntity.id || ""));
+    }
   }
   return res.json({ status: "ok" });
 });

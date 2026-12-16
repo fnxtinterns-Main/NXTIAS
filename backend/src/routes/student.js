@@ -1,15 +1,14 @@
 "use strict";
 
 const express = require("express");
-const multer = require("multer");
 const { db } = require("../db");
-const { createEmailOtp, createEmailVerifyToken, studentRequired, validateRegistrationEmail } = require("../auth");
-const { logAudit, serveProtectedMedia, setFlash, verifyMultipartCsrf } = require("../security");
+const { createEmailOtp, createEmailVerifyToken, revokeAllUserSessions, studentRequired, validateRegistrationEmail } = require("../auth");
+const { createDiskUpload, logAudit, safeJsonParse, serveProtectedMedia, setFlash, verifyMultipartCsrf } = require("../security");
 const { buildLiveEmbedUrl, generateInvoicePdfBuffer, hasPaidBatchAccess, istDateString, sendOtpEmail } = require("../services");
 const { handleEssaySubmit } = require("./public");
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const upload = createDiskUpload(10);
 
 router.get("/dashboard", studentRequired, async (req, res) => {
   const enrollments = await db.all(
@@ -95,7 +94,8 @@ router.post("/profile", studentRequired, async (req, res) => {
       return res.redirect("/student/profile");
     }
     const { otpCode } = await createEmailOtp(req.user.id, req.user.email);
-    const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(req.user))}`;
+    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(req.user))}`;
     const sent = await sendOtpEmail({ to: req.user.email, name: req.user.full_name || req.user.username, otpCode, verifyUrl });
     setFlash(
       req,
@@ -142,12 +142,14 @@ router.post("/profile", studentRequired, async (req, res) => {
   );
 
   if (emailChanged) {
+    await revokeAllUserSessions(req.user.id);
     const updatedUser = await db.get("SELECT id, username, full_name, email FROM users WHERE id = ?", req.user.id);
     const { otpCode } = await createEmailOtp(updatedUser.id, newEmail);
-    const verifyUrl = `${req.protocol}://${req.get("host")}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(updatedUser))}`;
+    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(updatedUser))}`;
     await sendOtpEmail({ to: newEmail, name: updatedUser.full_name || updatedUser.username, otpCode, verifyUrl });
     logAudit(req, "STUDENT_EMAIL_CHANGED_UNVERIFIED", "User", req.user.id);
-    setFlash(req, "info", "Profile updated. Please verify your new email with the 6-digit OTP sent to it.");
+    setFlash(req, "info", "Profile updated and active sessions signed out. Please verify your new email with the 6-digit OTP sent to it.");
     return res.redirect(`/verify-otp?email=${encodeURIComponent(newEmail)}`);
   }
 
@@ -230,7 +232,7 @@ router.get("/tests/:id/take", studentRequired, async (req, res) => {
       "SELECT q.* FROM test_questions tq JOIN prelims_questions q ON q.id = tq.question_id WHERE tq.test_id = ? ORDER BY tq.q_order",
       testObj.id
     )
-  ).map((q) => ({ ...q, options: JSON.parse(q.options_json || "[]") }));
+  ).map((q) => ({ ...q, options: safeJsonParse(q.options_json, []) }));
   res.render("student/take_test", { testObj, questions });
 });
 
@@ -304,7 +306,7 @@ router.get("/tests/attempt/:id", studentRequired, async (req, res) => {
       "SELECT ta.*, q.subject, q.question, q.correct_answer, q.ai_analysis_json FROM test_answers ta JOIN prelims_questions q ON q.id = ta.question_id WHERE ta.attempt_id = ?",
       attempt.id
     )
-  ).map((a) => ({ ...a, ai: JSON.parse(a.ai_analysis_json || "{}") }));
+  ).map((a) => ({ ...a, ai: safeJsonParse(a.ai_analysis_json, {}) }));
   const stats = await db.get(
     "SELECT COUNT(*) AS total, MAX(score) AS topper, AVG(score) AS avg, SUM(CASE WHEN score > ? THEN 1 ELSE 0 END) AS higher FROM test_attempts WHERE test_id = ?",
     attempt.score,
@@ -334,7 +336,7 @@ router.get("/mistakes", studentRequired, async (req, res) => {
   for (const r of rows) {
     if (!seen.has(r.question_id)) {
       seen.add(r.question_id);
-      mistakes.push({ ...r, ai: JSON.parse(r.ai_analysis_json || "{}") });
+      mistakes.push({ ...r, ai: safeJsonParse(r.ai_analysis_json, {}) });
     }
     if (mistakes.length >= 50) break;
   }

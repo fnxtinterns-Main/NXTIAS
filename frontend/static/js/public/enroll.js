@@ -26,11 +26,6 @@
     if (!rzpForm.reportValidity()) return;
 
     const rzpKey = rzpForm.getAttribute("data-razorpay-key") || "";
-    if (!rzpKey || typeof window.Razorpay === "undefined") {
-      showToast("Online payment is temporarily unavailable. Please try again shortly or contact our counselling desk.");
-      return;
-    }
-
     const createUrl = rzpForm.getAttribute("data-create-url");
     const verifyUrl = rzpForm.getAttribute("data-verify-url");
     const successUrl = rzpForm.getAttribute("data-success-url") || "/student/dashboard";
@@ -51,6 +46,15 @@
       const order = await res.json();
       if (!res.ok) {
         showToast(order.error || "Could not create payment order.");
+        payBtn.disabled = false;
+        return;
+      }
+      if (order.free_enrollment) {
+        window.location.href = order.redirect_url || successUrl;
+        return;
+      }
+      if ((!order.key_id && !rzpKey) || typeof window.Razorpay === "undefined") {
+        showToast("Online payment is temporarily unavailable. Please try again shortly or contact our counselling desk.");
         payBtn.disabled = false;
         return;
       }

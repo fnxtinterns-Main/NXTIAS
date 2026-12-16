@@ -102,9 +102,9 @@
     <a href="/teacher/test-builder/sample-format" class="btn btn-outline-gold btn-sm">Download Sample (.txt) ↓</a>
   </div>
 
-  <div class="mb-2" style="background: var(--color-canvas); border: 1px solid var(--color-border); border-radius: 0.75rem; padding: 0.9rem;">
-    <div class="small" style="color: var(--gold); font-weight: 700; margin-bottom: 0.4rem;">Sample Format (Use this exact Pipe Table structure):</div>
-    <pre style="font-size: 0.76rem; color: var(--color-text); overflow-x: auto; margin: 0; white-space: pre;"><%= sampleFormat %></pre>
+  <div class="mb-2 sample-format-box">
+    <div class="small sample-format-title">Sample Format (Use this exact Pipe Table structure):</div>
+    <pre class="sample-format-pre"><%= sampleFormat %></pre>
   </div>
 
   <form method="POST" action="/teacher/test-builder" enctype="multipart/form-data" class="royal-form">
@@ -132,6 +132,15 @@
         <label>Duration (Minutes, if new)</label>
         <input type="number" name="duration_minutes" value="30" min="5" max="300" />
       </div>
+    </div>
+    <div class="form-group">
+      <label>Course (if creating new test — leave empty for Open / All Courses)</label>
+      <select name="course_id">
+        <option value="">-- All Courses / Open --</option>
+        <% courses.forEach(c => { %>
+          <option value="<%= c.id %>"><%= c.title %></option>
+        <% }) %>
+      </select>
     </div>
     <div class="form-group">
       <label>Upload `.txt` / `.md` File (optional if pasting below)</label>

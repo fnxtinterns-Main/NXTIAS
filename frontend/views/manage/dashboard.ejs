@@ -38,7 +38,7 @@
 </div>
 
 <% if (pendingRoleRequests.length > 0) { %>
-  <div class="surface-card mb-2" style="border-color: var(--color-crimson);">
+  <div class="surface-card mb-2 border-crimson">
     <div class="d-flex justify-between align-center flex-wrap gap-1 mb-1">
       <div>
         <h2 class="section-subtitle">Pending Teacher / Admin Approvals (<%= pendingRoleRequests.length %>)</h2>
@@ -76,13 +76,13 @@
 <div class="grid-2 mb-2">
   <div class="surface-card">
     <h2 class="section-subtitle mb-1">Courses by Stage</h2>
-    <canvas id="revenueChart" data-chart-canvas width="520" height="200" class="w-full max-w-full h-auto" data-labels='<%- chartLabelsJson %>' data-values='<%- chartValuesJson %>'></canvas>
+    <canvas id="revenueChart" data-chart-canvas width="520" height="200" class="w-full max-w-full h-auto" data-labels="<%= chartLabelsJson %>" data-values="<%= chartValuesJson %>"></canvas>
   </div>
 
   <div class="surface-card">
     <h2 class="section-subtitle mb-1">Referral & Coupon Attribution</h2>
     <div class="mb-1">
-      <strong style="color: var(--gold);">Promo Coupons</strong>
+      <strong class="gold-text">Promo Coupons</strong>
       <% if (!couponStats.length) { %>
         <p class="muted-text small">No coupon-attributed payments yet.</p>
       <% } else { %>
@@ -90,14 +90,14 @@
           <% couponStats.forEach(c => { %>
             <div class="list-row">
               <span><strong><%= c.coupon_code %></strong> (<%= c.admissions %> admissions)</span>
-              <span style="color: var(--gold);">₹<%= Number(c.revenue || 0).toLocaleString('en-IN') %></span>
+              <span class="gold-text">₹<%= Number(c.revenue || 0).toLocaleString('en-IN') %></span>
             </div>
           <% }) %>
         </div>
       <% } %>
     </div>
     <div>
-      <strong style="color: var(--gold);">Referral Codes</strong>
+      <strong class="gold-text">Referral Codes</strong>
       <% if (!referralStats.length) { %>
         <p class="muted-text small">No referral-attributed payments yet.</p>
       <% } else { %>
@@ -105,7 +105,7 @@
           <% referralStats.forEach(r => { %>
             <div class="list-row">
               <span><strong><%= r.referral_code %></strong> (<%= r.admissions %> admissions)</span>
-              <span style="color: var(--gold);">₹<%= Number(r.revenue || 0).toLocaleString('en-IN') %></span>
+              <span class="gold-text">₹<%= Number(r.revenue || 0).toLocaleString('en-IN') %></span>
             </div>
           <% }) %>
         </div>

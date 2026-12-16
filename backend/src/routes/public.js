@@ -2,7 +2,6 @@
 
 const crypto = require("crypto");
 const express = require("express");
-const multer = require("multer");
 const { db } = require("../db");
 const {
   ALLOWED_IMAGE_EXT,
@@ -10,10 +9,12 @@ const {
   cacheDel,
   cacheGet,
   cacheSet,
+  createDiskUpload,
   getClientIp,
   getDeckUrl,
   isRateLimited,
   logAudit,
+  safeJsonParse,
   safeRedirectTarget,
   serveProtectedMedia,
   setFlash,
@@ -24,10 +25,10 @@ const {
   authenticateIdentifierAsync,
   canResendEmailOtp,
   checkLoginEligibility,
+  clearAuthLockout,
   createEmailOtp,
   createEmailVerifyToken,
   getUserRole,
-  hashPassword,
   hashPasswordArgon2,
   isPasswordCompromised,
   issueAuthSession,
@@ -58,7 +59,7 @@ const {
 } = require("../services");
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+const upload = createDiskUpload(20);
 const _rawAdminLoginPath = (process.env.ADMIN_LOGIN_PATH || "").trim();
 const ADMIN_LOGIN_PATH = _rawAdminLoginPath
   ? (_rawAdminLoginPath.startsWith("/") ? _rawAdminLoginPath : `/${_rawAdminLoginPath}`)
@@ -75,7 +76,8 @@ router.get("/lang/toggle", (req, res) => {
   const ref = req.get("Referer") || "/";
   try {
     const u = new URL(ref, `${req.protocol}://${req.get("host")}`);
-    if (u.host === req.get("host")) return res.redirect(u.pathname + u.search);
+    const target = u.pathname + u.search;
+    if (u.host === req.get("host") && target.startsWith("/") && !target.startsWith("//")) return res.redirect(target);
   } catch {}
   return res.redirect("/");
 });
@@ -96,130 +98,6 @@ async function attachNextBatches(courses) {
   }
 }
 
-function escXml(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
-
-router.get("/robots.txt", (req, res) => {
-  const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-  res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  return res.send(
-    [
-      "User-agent: *",
-      "Allow: /",
-      "Disallow: /manage/",
-      "Disallow: /student/",
-      "Disallow: /teacher/",
-      "Disallow: /api/",
-      "",
-      "Content-Signal: search=yes, ai-train=no",
-      "",
-      `Sitemap: ${baseUrl}/sitemap.xml`,
-    ].join("\n")
-  );
-});
-
-router.get("/sitemap.xml", async (req, res) => {
-  const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-  const staticPaths = [
-    "/",
-    "/courses",
-    "/classes",
-    "/current-affairs",
-    "/ai-pilot",
-    "/human-intervention",
-    "/resources",
-    "/about",
-    "/contact",
-    "/privacy-policy",
-    "/terms",
-    "/refund-policy",
-    "/grievance",
-  ];
-  const courseSlugs = (await db.all("SELECT slug FROM courses ORDER BY id ASC")).map((c) => `/courses/${c.slug}`);
-  const allPaths = [...staticPaths, ...courseSlugs];
-  const lastmod = new Date().toISOString().slice(0, 10);
-  const urlsXml = allPaths
-    .map((p) => `  <url><loc>${escXml(`${baseUrl}${p}`)}</loc><lastmod>${lastmod}</lastmod></url>`)
-    .join("\n");
-  res.setHeader("Content-Type", "application/xml; charset=utf-8");
-  return res.send(
-    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`
-  );
-});
-
-router.get("/llms.txt", async (req, res) => {
-  const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-  const courses = await db.all("SELECT title, slug, fee FROM courses ORDER BY id LIMIT 10");
-  const courseLines = courses.map((c) => `- [${c.title}](${baseUrl}/courses/${c.slug}): ₹${Number(c.fee || 0).toLocaleString("en-IN")} + 18% GST`);
-  res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  return res.send(
-    [
-      "# NXT IAS Academy (Futurenxt Edutech Pvt. Ltd.)",
-      "",
-      "> India's Premier UPSC CSE Hybrid Academy in Patna & Ranchi blending AI Pilot analytics with Ex-Bureaucrat mentorship.",
-      "",
-      "## Key Pages",
-      `- [Home](${baseUrl}/): Overview, 3-Step Learning Method, Expert Guidance & Mentoring, FAQs`,
-      `- [Courses & Batches](${baseUrl}/courses): UPSC Foundation, Prelims, Mains & Optional batches`,
-      `- [Live & Hybrid Classes](${baseUrl}/classes): Enrolled student live & recorded lecture schedule`,
-      `- [Daily Current Affairs](${baseUrl}/current-affairs): Daily PIB & editorial briefs`,
-      `- [Prelims AI Pilot Practice](${baseUrl}/ai-pilot): UPSC Prelims MCQs and CBT practice`,
-      `- [Mains & Mentors](${baseUrl}/human-intervention): AI + Ex-IAS Mains answer evaluation`,
-      `- [Study Resources](${baseUrl}/resources): Curated UPSC preparation resources`,
-      `- [About Us](${baseUrl}/about): Faculty, centres in Patna & Ranchi, and pedagogy`,
-      `- [Contact & Counselling](${baseUrl}/contact): Book counselling or reach us at info@nxtias.in / +91 9801506511`,
-      `- [Sitemap](${baseUrl}/sitemap.xml)`,
-      "",
-      "## Featured Courses",
-      ...courseLines,
-    ].join("\n")
-  );
-});
-
-router.get("/.well-known/mcp/server-card.json", (req, res) => {
-  const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-  return res.json({
-    serverInfo: {
-      name: "nxtias-webmcp",
-      version: "1.0.0",
-      title: "NXT IAS Academy",
-      description: "UPSC CSE Hybrid Coaching, Courses, Prelims Practice & Daily Current Affairs platform.",
-    },
-    transport: {
-      type: "streamable-http",
-      endpoint: `${baseUrl}/courses`,
-    },
-    capabilities: {
-      tools: true,
-      resources: true,
-      prompts: false,
-    },
-    tools: [
-      {
-        name: "search_courses",
-        description: "Browse and filter UPSC CSE courses and batches at NXT IAS Academy.",
-        inputSchema: { type: "object", properties: { query: { type: "string" } } },
-      },
-      {
-        name: "search_current_affairs",
-        description: "Search Daily Current Affairs articles for UPSC CSE.",
-        inputSchema: { type: "object", properties: { q: { type: "string" } } },
-      },
-      {
-        name: "open_counselling",
-        description: "Open the NXT IAS counselling and demo booking page.",
-        inputSchema: { type: "object", properties: {} },
-      },
-    ],
-  });
-});
-
 router.get("/", async (req, res) => {
   res.setHeader(
     "Link",
@@ -234,8 +112,8 @@ router.get("/", async (req, res) => {
   const mentors = await db.all("SELECT * FROM faculty ORDER BY id LIMIT 4");
   const prelimsQuestions = (await db.all("SELECT * FROM prelims_questions WHERE is_public = 1 ORDER BY id LIMIT 3")).map((q) => ({
     ...q,
-    options: JSON.parse(q.options_json || "[]"),
-    ai: JSON.parse(q.ai_analysis_json || "{}"),
+    options: safeJsonParse(q.options_json, []),
+    ai: safeJsonParse(q.ai_analysis_json, {}),
   }));
   const latestAffairs = await db.all(
     "SELECT * FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT 3"
@@ -401,13 +279,15 @@ router.get("/courses/:slug/enroll", loginRequired, async (req, res) => {
   });
 });
 
+const _freeEnrollLocks = new Set();
+
 router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res) => {
   const course = await db.get("SELECT * FROM courses WHERE slug = ?", req.params.slug);
   if (!course) return res.status(404).json({ error: "Course not found." });
   const batch = await db.get("SELECT * FROM batches WHERE id = ? AND course_id = ?", Number(req.body.batch_id), course.id);
   if (!batch) return res.status(404).json({ error: "Batch not found." });
 
-  if (await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status = 'Active'", req.user.id, course.id, batch.id)) {
+  if (await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status IN ('Active', 'Waitlist')", req.user.id, course.id, batch.id)) {
     return res.status(400).json({ error: "You are already enrolled in this batch." });
   }
   if (!req.user.email_verified) {
@@ -417,11 +297,70 @@ router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res
     return res.status(400).json({ error: "This batch is full." });
   }
 
+  if (req.body.dpdpa_consent !== "on") {
+    return res.status(400).json({ error: "DPDPA consent is required to enroll." });
+  }
   const couponCode = (req.body.coupon_code || "").trim();
   const referralCode = (req.body.referral_code || "").trim().toUpperCase().slice(0, 40);
   const { discount, code } = await calculateCouponDiscount(course.fee, couponCode, req.user.id);
   const { finalAmount } = computeCheckoutTotals(course.fee, discount);
-  const payable = Math.max(1, finalAmount);
+  if (finalAmount === 0) {
+    const lockKey = `${req.user.id}:${course.id}:${batch.id}`;
+    if (_freeEnrollLocks.has(lockKey)) {
+      return res.status(409).json({ error: "Enrollment is already being processed." });
+    }
+    _freeEnrollLocks.add(lockKey);
+    try {
+      if (await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status IN ('Active', 'Waitlist')", req.user.id, course.id, batch.id)) {
+        return res.status(400).json({ error: "You are already enrolled in this batch." });
+      }
+      if (code) {
+        const cUpd = await db.run("UPDATE coupons SET times_used = times_used + 1 WHERE code = ? AND times_used < usage_limit", code);
+        if (!cUpd.changes) {
+          return res.status(400).json({ error: "Coupon usage limit reached." });
+        }
+      }
+      const seatUpd = await db.run(
+        "UPDATE batches SET seats_filled = seats_filled + 1 WHERE id = ? AND seats_filled < seats_total",
+        batch.id
+      );
+      const enrollmentStatus = seatUpd.changes ? "Active" : "Waitlist";
+      const enrRes = await db.run(
+        "INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, ?, 1)",
+        req.user.id,
+        course.id,
+        batch.id,
+        enrollmentStatus
+      );
+      if (code || referralCode) {
+        const freeInv = `NXTIAS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+        const freeOrderId = `order_free_${crypto.randomBytes(6).toString("hex")}`;
+        await db.run(
+          "INSERT INTO payments (enrollment_id, razorpay_order_id, razorpay_payment_id, amount, discount_amount, coupon_code, referral_code, status, invoice_number) VALUES (?, ?, 'free_coupon', 0, ?, ?, ?, 'Paid', ?)",
+          enrRes.lastInsertRowid,
+          freeOrderId,
+          discount,
+          code,
+          referralCode,
+          freeInv
+        );
+      }
+      logAudit(req, "FREE_ENROLLMENT_CREATED", "Enrollment", enrRes.lastInsertRowid, {
+        course_id: course.id,
+        batch_id: batch.id,
+        coupon_code: code || undefined,
+        status: enrollmentStatus,
+      });
+      return res.json({
+        free_enrollment: true,
+        enrollment_status: enrollmentStatus,
+        redirect_url: "/student/dashboard",
+      });
+    } finally {
+      _freeEnrollLocks.delete(lockKey);
+    }
+  }
+  const payable = finalAmount;
 
   const keyId = (process.env.RAZORPAY_KEY_ID || "").trim();
   const keySecret = (process.env.RAZORPAY_KEY_SECRET || "").trim();
@@ -501,9 +440,20 @@ router.get("/classes", async (req, res) => {
   res.render("public/classes", { sessions, hasAccess, totalSessions });
 });
 
+const FREE_CA_PREVIEW_COUNT = 2;
+async function getFreeCurrentAffairsIds() {
+  return new Set(
+    (
+      await db.all(
+        "SELECT id FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT ?",
+        FREE_CA_PREVIEW_COUNT
+      )
+    ).map((r) => r.id)
+  );
+}
+
 router.get("/current-affairs", async (req, res) => {
   const hasAccess = await hasPaidBatchAccess(req.user);
-  const FREE_PREVIEW_COUNT = 2;
   const category = (req.query.category || "").trim();
   const q = (req.query.q || "").trim();
   const onlyBookmarked = req.query.bookmarked === "1";
@@ -521,16 +471,7 @@ router.get("/current-affairs", async (req, res) => {
   if (q) { sql += " AND (a.title LIKE ? OR a.summary LIKE ?)"; params.push(`%${q}%`, `%${q}%`); }
   sql += " ORDER BY a.published_date DESC, a.id DESC LIMIT 25";
   let articles = await db.all(sql, ...params);
-  const freeIds = !hasAccess
-    ? new Set(
-        (
-          await db.all(
-            "SELECT id FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT ?",
-            FREE_PREVIEW_COUNT
-          )
-        ).map((r) => r.id)
-      )
-    : null;
+  const freeIds = !hasAccess ? await getFreeCurrentAffairsIds() : null;
   articles = articles.map((a) => {
     const isLocked = !hasAccess && !freeIds.has(a.id);
     if (!isLocked) return { ...a, isLocked: false };
@@ -542,7 +483,7 @@ router.get("/current-affairs", async (req, res) => {
     };
   });
   const categories = (await db.all("SELECT DISTINCT category FROM current_affairs_articles WHERE is_published = 1 ORDER BY category")).map((r) => r.category);
-  res.render("public/current_affairs", { articles, categories, category, q, onlyBookmarked, bookmarkedIds, hasAccess, freeLimit: FREE_PREVIEW_COUNT });
+  res.render("public/current_affairs", { articles, categories, category, q, onlyBookmarked, bookmarkedIds, hasAccess, freeLimit: FREE_CA_PREVIEW_COUNT });
 });
 
 router.post("/current-affairs/:id/bookmark", loginRequired, async (req, res) => {
@@ -550,10 +491,8 @@ router.post("/current-affairs/:id/bookmark", loginRequired, async (req, res) => 
   const article = await db.get("SELECT id FROM current_affairs_articles WHERE id = ? AND is_published = 1", artId);
   if (!article) return res.status(404).send("Not found");
   if (!(await hasPaidBatchAccess(req.user))) {
-    const freeIds = (
-      await db.all("SELECT id FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT 2")
-    ).map((r) => r.id);
-    if (!freeIds.includes(artId)) {
+    const freeIds = await getFreeCurrentAffairsIds();
+    if (!freeIds.has(artId)) {
       return res.status(403).send("Active batch enrollment is required to bookmark this article.");
     }
   }
@@ -584,8 +523,8 @@ router.get("/ai-pilot", async (req, res) => {
   sql += " ORDER BY id DESC LIMIT 30";
   const questions = (await db.all(sql, ...params)).map((q) => ({
     ...q,
-    options: JSON.parse(q.options_json || "[]"),
-    ai: JSON.parse(q.ai_analysis_json || "{}"),
+    options: safeJsonParse(q.options_json, []),
+    ai: safeJsonParse(q.ai_analysis_json, {}),
     isLocked: false,
   }));
   const publishedTests = (await db.all("SELECT * FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 4")).map((t) => ({
@@ -801,7 +740,7 @@ router.post("/resend-otp", async (req, res) => {
   }
   const cooldown = await canResendEmailOtp(email);
   if (!cooldown.ok) {
-    setFlash(req, "error", `Please wait ${cooldown.waitSeconds} seconds before requesting a new OTP.`);
+    setFlash(req, "error", "Please wait before requesting a new OTP.");
     return res.redirect(`/verify-otp?email=${encodeURIComponent(email)}`);
   }
   const uRow = await db.get(
@@ -844,7 +783,7 @@ router.post("/verify-otp/change-email", async (req, res) => {
   if (newEmail !== normalizeEmail(uRow.email)) {
     const dup = await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?) AND id <> ?", newEmail, uRow.id);
     if (dup) {
-      setFlash(req, "error", "This email address is already registered with another account.");
+      setFlash(req, "error", "Unable to update email address. Please use a different valid email.");
       return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
     }
     await db.run("UPDATE users SET email = ? WHERE id = ? AND email_verified = 0", newEmail, uRow.id);
@@ -976,7 +915,6 @@ async function handleLogin(req, res, adminLoginOnly = false) {
     }
     logAudit(req, "USER_REGISTERED_UNVERIFIED", "User", user.id, { requested_role: reqRole });
     return res.redirect(`/verify-otp?email=${encodeURIComponent(user.email)}`);
-    setFlash(req, "info", "Account created! Welcome to NXT IAS.");
   } else {
     const ip = getClientIp(req);
     const tsLogin = await verifyTurnstile(req.body["cf-turnstile-response"], ip);
@@ -984,8 +922,8 @@ async function handleLogin(req, res, adminLoginOnly = false) {
       setFlash(req, "error", tsLogin.error);
       return res.redirect(adminLoginOnly ? ADMIN_LOGIN_PATH : "/login");
     }
-    const identifier = (req.body.username || "").trim();
-    const password = String(req.body.password || "");
+    const identifier = typeof req.body.username === "string" ? req.body.username.trim() : "";
+    const password = typeof req.body.password === "string" ? req.body.password : "";
     const renderLoginErr = (status, msg) => {
       res.locals.flashes = [{ type: "error", text: msg }];
       return res.status(status).render("public/login", {
@@ -1000,7 +938,7 @@ async function handleLogin(req, res, adminLoginOnly = false) {
     if (isRateLimited(`rl:login_ip:${ip}`, ipLimit, 60) || isRateLimited(`rl:login_u:${identifier.toLowerCase()}`, userLimit, 60)) {
       return renderLoginErr(429, "Please login after some time.");
     }
-    const authRes = await authenticateIdentifierAsync(identifier, password);
+    const authRes = await authenticateIdentifierAsync(identifier, password, ip);
     if (!authRes.user) {
       return renderLoginErr(authRes.locked ? 429 : 200, "Invalid credentials or account temporarily locked.");
     }
@@ -1056,13 +994,24 @@ router.post("/admin-2fa", async (req, res) => {
   }
   const row = await db.get("SELECT * FROM users WHERE id = ? AND is_active = 1", uid);
   if (!row || !row.totp_enabled || !verifyTotpCode(req.body.totp_code, row.totp_secret)) {
-    logAudit(req, "ADMIN_2FA_FAILED", "User", uid);
+    const fails = Number(req.session?.pending2faFails || 0) + 1;
+    if (req.session) req.session.pending2faFails = fails;
+    if (fails >= 5 && req.session) {
+      delete req.session.pending2faUserId;
+      delete req.session.pending2faNext;
+      delete req.session.pending2faFails;
+      logAudit(req, "ADMIN_2FA_LOCKED", "User", uid, { fails });
+      setFlash(req, "error", "Too many failed 2FA attempts. Please sign in again.");
+      return req.session.save(() => res.redirect("/login"));
+    }
+    logAudit(req, "ADMIN_2FA_FAILED", "User", uid, { fails });
     res.locals.flashes = [{ type: "error", text: "Invalid 6-digit authenticator code." }];
     return res.status(401).render("public/admin_2fa");
   }
   const nextUrl = req.session.pending2faNext || "";
   delete req.session.pending2faUserId;
   delete req.session.pending2faNext;
+  delete req.session.pending2faFails;
   const bundle = await issueAuthSession(req, res, row, "password_2fa");
   const target = safeRedirectTarget(bundle.role, nextUrl);
   return req.session ? req.session.save(() => res.redirect(target)) : res.redirect(target);
@@ -1075,6 +1024,14 @@ if (ADMIN_LOGIN_PATH) {
   router.post(ADMIN_LOGIN_PATH, (req, res) => handleLogin(req, res, true));
 }
 
+function getOAuthRedirectUri(req, res) {
+  const envRedirect = (process.env.GOOGLE_REDIRECT_URI || "").trim();
+  const envCanonical = (process.env.CANONICAL_SITE_URL || "").trim().replace(/\/+$/, "");
+  if (process.env.NODE_ENV === "production" && !envRedirect && !envCanonical) return "";
+  const baseOrigin = envCanonical || res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
+  return envRedirect || `${baseOrigin}/auth/oauth/google/callback`;
+}
+
 router.get("/auth/oauth/google", (req, res) => {
   const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
   const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || "").trim();
@@ -1085,7 +1042,11 @@ router.get("/auth/oauth/google", (req, res) => {
   const state = crypto.randomBytes(24).toString("hex");
   req.session.oauthState = state;
   req.session.oauthNext = (req.query.next || "").trim();
-  const redirectUri = (process.env.GOOGLE_REDIRECT_URI || `${req.protocol}://${req.get("host")}/auth/oauth/google/callback`).trim();
+  const redirectUri = getOAuthRedirectUri(req, res);
+  if (!redirectUri) {
+    setFlash(req, "error", "Google OAuth 2.0 callback URL is not configured on this server.");
+    return res.redirect("/login");
+  }
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -1122,7 +1083,11 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
     return res.redirect("/login");
   }
   try {
-    const redirectUri = (process.env.GOOGLE_REDIRECT_URI || `${req.protocol}://${req.get("host")}/auth/oauth/google/callback`).trim();
+    const redirectUri = getOAuthRedirectUri(req, res);
+    if (!redirectUri) {
+      setFlash(req, "error", "Google OAuth 2.0 callback URL is not configured on this server.");
+      return res.redirect("/login");
+    }
     const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -1175,6 +1140,11 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
         setFlash(req, "error", elig.error);
         return res.status(403).redirect("/login");
       }
+      if (ADMIN_LOGIN_PATH && getUserRole(user) === "admin") {
+        logAudit(req, "ADMIN_OAUTH_BLOCKED_HIDDEN_PATH", "User", user.id);
+        setFlash(req, "error", "Please sign in using the authorized admin login portal.");
+        return res.redirect("/login");
+      }
       if (getUserRole(user) === "admin" && user.totp_enabled) {
         if (req.session) {
           req.session.pending2faUserId = user.id;
@@ -1190,7 +1160,7 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
         "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, dpdpa_consent, dpdpa_consent_at, oauth_provider, oauth_sub) VALUES (?, ?, ?, ?, 'student', 'student', 'Approved', 1, 1, ?, 'google', ?)",
         uname,
         normalizeEmail(profile.email),
-        hashPassword(crypto.randomBytes(24).toString("hex")),
+        await hashPasswordArgon2(crypto.randomBytes(24).toString("hex")),
         String(profile.name || uname).trim(),
         new Date().toISOString(),
         String(profile.sub)
@@ -1270,7 +1240,7 @@ router.post("/reset-password", async (req, res) => {
   const nowIso = new Date().toISOString();
   const rec = tokenHash
     ? await db.get(
-        "SELECT pr.id, pr.user_id, u.role, u.is_staff FROM password_resets pr JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = ? AND pr.used = 0 AND pr.expires_at > ? AND u.is_active = 1",
+        "SELECT pr.id, pr.user_id, u.username, u.email, u.role, u.is_staff FROM password_resets pr JOIN users u ON u.id = pr.user_id WHERE pr.token_hash = ? AND pr.used = 0 AND pr.expires_at > ? AND u.is_active = 1",
         tokenHash,
         nowIso
       )
@@ -1290,6 +1260,7 @@ router.post("/reset-password", async (req, res) => {
   if (usedUpd.changes) {
     await db.run("UPDATE users SET password_hash = ?, email_verified = 1 WHERE id = ?", nextArgonHash, rec.user_id);
     await db.run("UPDATE email_otps SET consumed = 1 WHERE user_id = ? AND consumed = 0", rec.user_id);
+    clearAuthLockout([`u:${rec.user_id}`, rec.username, rec.email], getClientIp(req));
   }
   await revokeAllUserSessions(rec.user_id);
   logAudit(req, "PASSWORD_RESET_COMPLETED", "User", rec.user_id);

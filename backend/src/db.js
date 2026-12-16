@@ -28,8 +28,15 @@ let sqliteDb = null;
 let mysqlPool = null;
 
 if (USE_MYSQL) {
+  const mysqlSsl =
+    process.env.MYSQL_SSL === "true"
+      ? {
+          rejectUnauthorized: process.env.MYSQL_SSL_REJECT_UNAUTHORIZED !== "false",
+          ...(process.env.MYSQL_SSL_CA ? { ca: process.env.MYSQL_SSL_CA } : {}),
+        }
+      : undefined;
   if (MYSQL_URL) {
-    mysqlPool = mysql.createPool(MYSQL_URL);
+    mysqlPool = mysql.createPool({ uri: MYSQL_URL, multipleStatements: false, ...(mysqlSsl ? { ssl: mysqlSsl } : {}) });
   } else {
     mysqlPool = mysql.createPool({
       host: process.env.MYSQL_HOST,
@@ -39,8 +46,8 @@ if (USE_MYSQL) {
       database: process.env.MYSQL_DATABASE,
       waitForConnections: true,
       connectionLimit: 10,
-      ssl: process.env.MYSQL_SSL === "true" ? { rejectUnauthorized: false } : undefined,
-      multipleStatements: true,
+      ssl: mysqlSsl,
+      multipleStatements: false,
     });
   }
 } else {

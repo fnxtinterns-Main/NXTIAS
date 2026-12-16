@@ -5,6 +5,8 @@ node_modules
 .env.*
 !.env.example
 backend/data/*.sqlite3*
+backend/backups
+backend/media
 backend/tests
 tests
 src
@@ -13,5 +15,9 @@ next.config.mjs
 postcss.config.mjs
 tailwind.config.ts
 tsconfig.json
+*.log
 *.pptx
 *.md
+qa-reports
+playwright-report
+test-results
