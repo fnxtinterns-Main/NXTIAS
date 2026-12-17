@@ -51,6 +51,7 @@ const {
   evaluateWithGemini,
   finalizePaidEnrollment,
   hasPaidBatchAccess,
+  issueAndSendVerificationOtp,
   istDateString,
   sendEmail,
   sendOtpEmail,
@@ -279,7 +280,8 @@ router.get("/courses/:slug/enroll", loginRequired, async (req, res) => {
   });
 });
 
-const _freeEnrollLocks = new Set();
+// shortcut: per-user in-memory checkout mutex for 1 Node process; move to DB/Redis lock if multi-worker
+const _userCheckoutLocks = new Set();
 
 router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res) => {
   const course = await db.get("SELECT * FROM courses WHERE slug = ?", req.params.slug);
@@ -287,120 +289,149 @@ router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res
   const batch = await db.get("SELECT * FROM batches WHERE id = ? AND course_id = ?", Number(req.body.batch_id), course.id);
   if (!batch) return res.status(404).json({ error: "Batch not found." });
 
-  if (await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status IN ('Active', 'Waitlist')", req.user.id, course.id, batch.id)) {
-    return res.status(400).json({ error: "You are already enrolled in this batch." });
-  }
   if (!req.user.email_verified) {
     return res.status(403).json({ error: "Please verify your email address before enrolling." });
   }
-  if (batch.seats_filled >= batch.seats_total) {
-    return res.status(400).json({ error: "This batch is full." });
-  }
-
   if (req.body.dpdpa_consent !== "on") {
     return res.status(400).json({ error: "DPDPA consent is required to enroll." });
   }
-  const couponCode = (req.body.coupon_code || "").trim();
-  const referralCode = (req.body.referral_code || "").trim().toUpperCase().slice(0, 40);
-  const { discount, code } = await calculateCouponDiscount(course.fee, couponCode, req.user.id);
-  const { finalAmount } = computeCheckoutTotals(course.fee, discount);
-  if (finalAmount === 0) {
-    const lockKey = `${req.user.id}:${course.id}:${batch.id}`;
-    if (_freeEnrollLocks.has(lockKey)) {
-      return res.status(409).json({ error: "Enrollment is already being processed." });
+
+  const userLockKey = String(req.user.id);
+  if (_userCheckoutLocks.has(userLockKey)) {
+    return res.status(409).json({ error: "Enrollment is already being processed." });
+  }
+  _userCheckoutLocks.add(userLockKey);
+  try {
+    if (await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status IN ('Active', 'Waitlist')", req.user.id, course.id, batch.id)) {
+      return res.status(400).json({ error: "You are already enrolled in this batch." });
     }
-    _freeEnrollLocks.add(lockKey);
-    try {
-      if (await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status IN ('Active', 'Waitlist')", req.user.id, course.id, batch.id)) {
-        return res.status(400).json({ error: "You are already enrolled in this batch." });
-      }
-      if (code) {
-        const cUpd = await db.run("UPDATE coupons SET times_used = times_used + 1 WHERE code = ? AND times_used < usage_limit", code);
-        if (!cUpd.changes) {
-          return res.status(400).json({ error: "Coupon usage limit reached." });
+    const freshBatch = await db.get("SELECT seats_filled, seats_total FROM batches WHERE id = ?", batch.id);
+    if (!freshBatch || freshBatch.seats_filled >= freshBatch.seats_total) {
+      return res.status(400).json({ error: "This batch is full." });
+    }
+
+    const couponCode = (req.body.coupon_code || "").trim();
+    const referralCode = (req.body.referral_code || "").trim().toUpperCase().slice(0, 40);
+    const { discount, code } = await calculateCouponDiscount(course.fee, couponCode, req.user.id);
+    const { finalAmount } = computeCheckoutTotals(course.fee, discount);
+    if (finalAmount === 0) {
+      const txRes = await db.transaction(async () => {
+        if (await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status IN ('Active', 'Waitlist')", req.user.id, course.id, batch.id)) {
+          return { errStatus: 400, error: "You are already enrolled in this batch." };
         }
-      }
-      const seatUpd = await db.run(
-        "UPDATE batches SET seats_filled = seats_filled + 1 WHERE id = ? AND seats_filled < seats_total",
-        batch.id
-      );
-      const enrollmentStatus = seatUpd.changes ? "Active" : "Waitlist";
-      const enrRes = await db.run(
-        "INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, ?, 1)",
-        req.user.id,
-        course.id,
-        batch.id,
-        enrollmentStatus
-      );
-      if (code || referralCode) {
-        const freeInv = `NXTIAS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
-        const freeOrderId = `order_free_${crypto.randomBytes(6).toString("hex")}`;
-        await db.run(
-          "INSERT INTO payments (enrollment_id, razorpay_order_id, razorpay_payment_id, amount, discount_amount, coupon_code, referral_code, status, invoice_number) VALUES (?, ?, 'free_coupon', 0, ?, ?, ?, 'Paid', ?)",
-          enrRes.lastInsertRowid,
-          freeOrderId,
-          discount,
-          code,
-          referralCode,
-          freeInv
+        if (code) {
+          const couponRow = await db.get("SELECT code, per_user_limit FROM coupons WHERE code = ? AND is_active = 1", code);
+          if (!couponRow) return { errStatus: 400, error: "Invalid or expired coupon code." };
+          const usedByUser = await db.get(
+            "SELECT COUNT(*) AS cnt FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE e.user_id = ? AND p.coupon_code = ? AND p.status = 'Paid'",
+            req.user.id,
+            code
+          );
+          if ((usedByUser?.cnt || 0) >= couponRow.per_user_limit) {
+            return { errStatus: 400, error: "You have already used this coupon." };
+          }
+          const cUpd = await db.run("UPDATE coupons SET times_used = times_used + 1 WHERE code = ? AND times_used < usage_limit", code);
+          if (!cUpd.changes) {
+            return { errStatus: 400, error: "Coupon usage limit reached." };
+          }
+          cacheDel("active_promo_coupon");
+        }
+        const seatUpd = await db.run(
+          "UPDATE batches SET seats_filled = seats_filled + 1 WHERE id = ? AND seats_filled < seats_total",
+          batch.id
         );
-      }
-      logAudit(req, "FREE_ENROLLMENT_CREATED", "Enrollment", enrRes.lastInsertRowid, {
+        const enrollmentStatus = seatUpd.changes ? "Active" : "Waitlist";
+        const enrRes = await db.run(
+          "INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, ?, 1)",
+          req.user.id,
+          course.id,
+          batch.id,
+          enrollmentStatus
+        );
+        if (code || referralCode) {
+          const freeInv = `NXTIAS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+          const freeOrderId = `order_free_${crypto.randomBytes(6).toString("hex")}`;
+          await db.run(
+            "INSERT INTO payments (enrollment_id, razorpay_order_id, razorpay_payment_id, amount, discount_amount, coupon_code, referral_code, status, invoice_number) VALUES (?, ?, 'free_coupon', 0, ?, ?, ?, 'Paid', ?)",
+            enrRes.lastInsertRowid,
+            freeOrderId,
+            discount,
+            code,
+            referralCode,
+            freeInv
+          );
+        }
+        return { enrId: enrRes.lastInsertRowid, enrollmentStatus };
+      });
+      if (txRes.error) return res.status(txRes.errStatus).json({ error: txRes.error });
+      logAudit(req, "FREE_ENROLLMENT_CREATED", "Enrollment", txRes.enrId, {
         course_id: course.id,
         batch_id: batch.id,
         coupon_code: code || undefined,
-        status: enrollmentStatus,
+        status: txRes.enrollmentStatus,
       });
       return res.json({
         free_enrollment: true,
-        enrollment_status: enrollmentStatus,
+        enrollment_status: txRes.enrollmentStatus,
         redirect_url: "/student/dashboard",
       });
-    } finally {
-      _freeEnrollLocks.delete(lockKey);
     }
-  }
-  const payable = finalAmount;
+    const payable = finalAmount;
 
-  const keyId = (process.env.RAZORPAY_KEY_ID || "").trim();
-  const keySecret = (process.env.RAZORPAY_KEY_SECRET || "").trim();
-  let rzpOrderId = "";
-  if (keyId && keySecret) {
-    const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-    const r = await fetch("https://api.razorpay.com/v1/orders", {
-      method: "POST",
-      headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ amount: payable * 100, currency: "INR", payment_capture: 1 }),
+    const keyId = (process.env.RAZORPAY_KEY_ID || "").trim();
+    const keySecret = (process.env.RAZORPAY_KEY_SECRET || "").trim();
+    let rzpOrderId = "";
+    if (keyId && keySecret) {
+      const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+      const r = await fetch("https://api.razorpay.com/v1/orders", {
+        method: "POST",
+        headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ amount: payable * 100, currency: "INR", payment_capture: 1 }),
+      });
+      if (!r.ok) return res.status(502).json({ error: "Payment gateway order creation failed." });
+      const data = await r.json();
+      rzpOrderId = data.id;
+    } else if (process.env.NODE_ENV !== "production") {
+      rzpOrderId = `order_dev_${crypto.randomBytes(5).toString("hex")}`;
+    } else {
+      return res.status(503).json({ error: "Online payment is temporarily unavailable." });
+    }
+
+    const payId = await db.transaction(async () => {
+      const existingPending = await db.get(
+        "SELECT id FROM enrollments WHERE user_id = ? AND course_id = ? AND batch_id = ? AND status = 'Pending' ORDER BY id DESC LIMIT 1",
+        req.user.id,
+        course.id,
+        batch.id
+      );
+      const enrId = existingPending
+        ? existingPending.id
+        : (
+            await db.run(
+              "INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Pending', 1)",
+              req.user.id,
+              course.id,
+              batch.id
+            )
+          ).lastInsertRowid;
+      const invNo = `NXTIAS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+      const payRes = await db.run(
+        "INSERT INTO payments (enrollment_id, razorpay_order_id, amount, discount_amount, coupon_code, referral_code, status, invoice_number) VALUES (?, ?, ?, ?, ?, ?, 'Created', ?)",
+        enrId,
+        rzpOrderId,
+        payable,
+        discount,
+        code,
+        referralCode,
+        invNo
+      );
+      return payRes.lastInsertRowid;
     });
-    if (!r.ok) return res.status(502).json({ error: "Payment gateway order creation failed." });
-    const data = await r.json();
-    rzpOrderId = data.id;
-  } else if (process.env.NODE_ENV !== "production") {
-    rzpOrderId = `order_dev_${crypto.randomBytes(5).toString("hex")}`;
-  } else {
-    return res.status(503).json({ error: "Online payment is temporarily unavailable." });
+
+    return res.json({ order_id: rzpOrderId, amount: payable * 100, currency: "INR", key_id: keyId, payment_id: payId });
+  } finally {
+    _userCheckoutLocks.delete(userLockKey);
   }
-
-  const enrRes = await db.run(
-    "INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Pending', ?)",
-    req.user.id,
-    course.id,
-    batch.id,
-    req.body.dpdpa_consent === "on" ? 1 : 0
-  );
-  const invNo = `NXTIAS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
-  const payRes = await db.run(
-    "INSERT INTO payments (enrollment_id, razorpay_order_id, amount, discount_amount, coupon_code, referral_code, status, invoice_number) VALUES (?, ?, ?, ?, ?, ?, 'Created', ?)",
-    enrRes.lastInsertRowid,
-    rzpOrderId,
-    payable,
-    discount,
-    code,
-    referralCode,
-    invNo
-  );
-
-  return res.json({ order_id: rzpOrderId, amount: payable * 100, currency: "INR", key_id: keyId, payment_id: payRes.lastInsertRowid });
 });
 
 router.post("/courses/:slug/enroll/verify", loginRequired, async (req, res) => {
@@ -415,7 +446,7 @@ router.post("/courses/:slug/enroll/verify", loginRequired, async (req, res) => {
   if (!pay) return res.status(404).json({ error: "Payment record not found." });
 
   if (!verifyRazorpaySignature(orderId, paymentId, signature)) {
-    await db.run("UPDATE payments SET status = 'Failed' WHERE id = ?", pay.id);
+    await db.run("UPDATE payments SET status = 'Failed' WHERE id = ? AND status = 'Created'", pay.id);
     return res.status(400).json({ error: "Invalid payment signature." });
   }
   await finalizePaidEnrollment(pay.id, paymentId);
@@ -539,18 +570,6 @@ async function handleEssaySubmit(req, res, redirectTarget) {
   const istStart = new Date(`${istDay}T00:00:00+05:30`);
   const istEnd = new Date(istStart.getTime() + 86400000);
   const toSqlUtc = (d) => d.toISOString().slice(0, 19).replace("T", " ");
-  const used = (
-    await db.get(
-      "SELECT COUNT(*) AS cnt FROM essay_submissions WHERE user_id = ? AND created_at >= ? AND created_at < ? AND status != 'Failed'",
-      req.user.id,
-      toSqlUtc(istStart),
-      toSqlUtc(istEnd)
-    )
-  ).cnt;
-  if (used >= 3) {
-    setFlash(req, "error", "Daily limit (3 evaluations/day) reached. Please try again tomorrow.");
-    return res.redirect(redirectTarget);
-  }
   let answerRel = "";
   if (req.file) {
     const up = validateAndSaveUpload(req.file, "essays/submissions", new Set([...ALLOWED_IMAGE_EXT, ...ALLOWED_DOC_EXT]), 10);
@@ -564,33 +583,59 @@ async function handleEssaySubmit(req, res, redirectTarget) {
   const paperType = (req.body.paper_type || "GS-2").trim();
   const essayText = (req.body.essay_text || "").trim();
   const wordCount = essayText ? essayText.split(/\s+/).length : 0;
-  const assignedFac = await db.get(
-    "SELECT f.name FROM enrollments e JOIN course_faculty cf ON cf.course_id = e.course_id JOIN faculty f ON f.id = cf.faculty_id WHERE e.user_id = ? AND e.status = 'Active' ORDER BY e.id DESC LIMIT 1",
-    req.user.id
-  );
-  const mentorName = assignedFac?.name || "";
-  const subRes = await db.run(
-    "INSERT INTO essay_submissions (user_id, topic, paper_type, student_name, word_count, transcription, mentor_name, answer_file, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')",
-    req.user.id,
-    topic,
-    paperType,
-    req.user.full_name || req.user.username,
-    wordCount,
-    essayText || "(Uploaded answer sheet pending review)",
-    mentorName,
-    answerRel
-  );
 
-  const subId = subRes.lastInsertRowid;
+  const txOut = await db.transaction(async () => {
+    const used = (
+      await db.get(
+        "SELECT COUNT(*) AS cnt FROM essay_submissions WHERE user_id = ? AND created_at >= ? AND created_at < ? AND status != 'Failed'",
+        req.user.id,
+        toSqlUtc(istStart),
+        toSqlUtc(istEnd)
+      )
+    ).cnt;
+    if (used >= 3) return { limitReached: true };
+    const assignedFac = await db.get(
+      "SELECT f.id, f.name FROM enrollments e JOIN course_faculty cf ON cf.course_id = e.course_id JOIN faculty f ON f.id = cf.faculty_id WHERE e.user_id = ? AND e.status = 'Active' ORDER BY e.id DESC LIMIT 1",
+      req.user.id
+    );
+    const subRes = await db.run(
+      "INSERT INTO essay_submissions (user_id, topic, paper_type, student_name, word_count, transcription, mentor_faculty_id, mentor_name, answer_file, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')",
+      req.user.id,
+      topic,
+      paperType,
+      req.user.full_name || req.user.username,
+      wordCount,
+      essayText || "(Uploaded answer sheet pending review)",
+      assignedFac?.id || null,
+      assignedFac?.name || "",
+      answerRel
+    );
+    return { limitReached: false, subId: subRes.lastInsertRowid };
+  });
+
+  if (txOut.limitReached) {
+    if (answerRel) {
+      const { removeMediaFile } = require("../security");
+      removeMediaFile(answerRel);
+    }
+    setFlash(req, "error", "Daily limit (3 evaluations/day) reached. Please try again tomorrow.");
+    return res.redirect(redirectTarget);
+  }
+
+  const subId = txOut.subId;
   setImmediate(async () => {
     try {
-      const report = await evaluateWithGemini(topic, paperType, essayText);
+      const report = essayText ? await evaluateWithGemini(topic, paperType, essayText) : null;
       if (report) {
         await db.run("UPDATE essay_submissions SET ai_report_json = ?, status = 'Awaiting mentor review' WHERE id = ?", JSON.stringify(report), subId);
       } else {
         await db.run("UPDATE essay_submissions SET status = 'Awaiting mentor review' WHERE id = ?", subId);
       }
-    } catch (_) {}
+    } catch (_) {
+      try {
+        await db.run("UPDATE essay_submissions SET status = 'Awaiting mentor review' WHERE id = ? AND status = 'Pending'", subId);
+      } catch (__) {}
+    }
   });
   setFlash(req, "success", "Answer submitted for AI + Mentor evaluation!");
   return res.redirect(redirectTarget);
@@ -748,10 +793,7 @@ router.post("/resend-otp", async (req, res) => {
     email
   );
   if (uRow && !uRow.email_verified) {
-    const { otpCode } = await createEmailOtp(uRow.id, uRow.email);
-    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(uRow))}`;
-    sendOtpEmail({ to: uRow.email, name: uRow.full_name || uRow.username, otpCode, verifyUrl });
+    await issueAndSendVerificationOtp(uRow, req, res);
     logAudit(req, "EMAIL_OTP_RESENT", "User", uRow.id);
   }
   setFlash(req, "info", "If this email is registered and unverified, a new 6-digit OTP has been sent (valid for 5 minutes).");
@@ -776,23 +818,49 @@ router.post("/verify-otp/change-email", async (req, res) => {
     "SELECT id, username, email, full_name, password_hash, email_verified FROM users WHERE lower(email) = lower(?)",
     currentEmail
   );
-  if (!uRow || uRow.email_verified || !(await verifyPasswordAsync(password, uRow.password_hash))) {
+  if (!uRow || uRow.email_verified) {
     setFlash(req, "error", "Invalid current email, password, or account is already verified.");
     return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
   }
-  if (newEmail !== normalizeEmail(uRow.email)) {
-    const dup = await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?) AND id <> ?", newEmail, uRow.id);
-    if (dup) {
-      setFlash(req, "error", "Unable to update email address. Please use a different valid email.");
-      return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
+  const lockId = `u:${uRow.id}`;
+  const lockKey = `auth_lock:${lockId}`;
+  const failKey = `auth_fail:${lockId}`;
+  const ipLockKey = ip ? `auth_lock:${ip}:${lockId}` : "";
+  const ipFailKey = ip ? `auth_fail:${ip}:${lockId}` : "";
+  if ((ipLockKey && cacheGet(ipLockKey)) || cacheGet(lockKey)) {
+    setFlash(req, "error", "Too many failed attempts. Please try again after some time.");
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
+  }
+  if (!(await verifyPasswordAsync(password, uRow.password_hash))) {
+    const fails = (cacheGet(failKey) || 0) + 1;
+    cacheSet(failKey, fails, 900);
+    if (fails >= 10) cacheSet(lockKey, true, 900);
+    if (ipFailKey) {
+      const ipFails = (cacheGet(ipFailKey) || 0) + 1;
+      cacheSet(ipFailKey, ipFails, 900);
+      if (ipFails >= 5) cacheSet(ipLockKey, true, 900);
     }
-    await db.run("UPDATE users SET email = ? WHERE id = ? AND email_verified = 0", newEmail, uRow.id);
+    setFlash(req, "error", "Invalid current email, password, or account is already verified.");
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
+  }
+  clearAuthLockout([lockId, uRow.username, uRow.email], ip);
+  const txRes = await db.transaction(async () => {
+    if (newEmail !== normalizeEmail(uRow.email)) {
+      const dup = await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?) AND id <> ?", newEmail, uRow.id);
+      if (dup) return { dup: true };
+      await db.run("UPDATE users SET email = ? WHERE id = ? AND email_verified = 0", newEmail, uRow.id);
+    }
+    const { otpCode } = await createEmailOtp(uRow.id, newEmail);
+    return { dup: false, otpCode };
+  });
+  if (txRes.dup) {
+    setFlash(req, "error", "Unable to update email address. Please use a different valid email.");
+    return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
   }
   const updatedUser = { ...uRow, email: newEmail };
-  const { otpCode } = await createEmailOtp(uRow.id, newEmail);
   const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
   const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(updatedUser))}`;
-  sendOtpEmail({ to: newEmail, name: uRow.full_name || uRow.username, otpCode, verifyUrl });
+  sendOtpEmail({ to: newEmail, name: uRow.full_name || uRow.username, otpCode: txRes.otpCode, verifyUrl });
   logAudit(req, "REGISTRATION_EMAIL_UPDATED", "User", uRow.id);
   setFlash(req, "success", `Email updated to ${newEmail}. A fresh 6-digit OTP has been sent.`);
   return res.redirect(`/verify-otp?email=${encodeURIComponent(newEmail)}`);
@@ -855,12 +923,12 @@ async function handleLogin(req, res, adminLoginOnly = false) {
     const password = String(req.body.password || "");
     const fullName = sanitizePlainText(req.body.full_name || "", 120);
     const rawRole = (req.body.requested_role || "").trim().toLowerCase();
-    if (!fullName || !username || !email || !rawRole || password.length < 8 || req.body.dpdpa_consent !== "on") {
-      setFlash(req, "error", "All fields, 8+ char password, and DPDPA consent are required.");
-      return res.redirect("/login");
-    }
     if (!emailCheck.ok) {
       setFlash(req, "error", emailCheck.error);
+      return res.redirect("/login");
+    }
+    if (!fullName || !username || !email || !rawRole || password.length < 8 || req.body.dpdpa_consent !== "on") {
+      setFlash(req, "error", "All fields, 8+ char password, and DPDPA consent are required.");
       return res.redirect("/login");
     }
     const regCheck = parseWithSchema(registerSchema, { full_name: fullName, username, email, password, requested_role: ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student" });
@@ -903,10 +971,7 @@ async function handleLogin(req, res, adminLoginOnly = false) {
       "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE id = ?",
       r.lastInsertRowid
     );
-    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-    const { otpCode } = await createEmailOtp(user.id, user.email);
-    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
-    const otpSent = await sendOtpEmail({ to: user.email, name: user.full_name || user.username, otpCode, verifyUrl });
+    const { sent: otpSent } = await issueAndSendVerificationOtp(user, req, res);
     if (!otpSent && (process.env.SMTP_HOST || process.env.RESEND_API_KEY)) {
       logAudit(req, "EMAIL_OTP_DELIVERY_FAILED", "User", user.id);
       setFlash(req, "warning", "Account created, but we could not deliver the OTP email right now. Please click Resend OTP in 60 seconds.");
@@ -933,6 +998,12 @@ async function handleLogin(req, res, adminLoginOnly = false) {
         loginAction: adminLoginOnly ? ADMIN_LOGIN_PATH : "/login",
       });
     };
+    if (!identifier) {
+      return renderLoginErr(200, "Please enter your email or username.");
+    }
+    if (identifier.includes("@") && !isValidEmail(identifier)) {
+      return renderLoginErr(400, "Please enter a valid email address.");
+    }
     const ipLimit = adminLoginOnly ? 25 : 2;
     const userLimit = adminLoginOnly ? 8 : 2;
     if (isRateLimited(`rl:login_ip:${ip}`, ipLimit, 60) || isRateLimited(`rl:login_u:${identifier.toLowerCase()}`, userLimit, 60)) {
@@ -1189,8 +1260,8 @@ router.post("/forgot-password", async (req, res) => {
     setFlash(req, "error", "Too many reset requests. Please wait a minute.");
     return res.redirect("/forgot-password");
   }
-  const email = (req.body.email || "").trim().toLowerCase();
-  if (email) {
+  const email = normalizeEmail(req.body.email || "");
+  if (email && isValidEmail(email)) {
     const user = await db.get("SELECT id, username, email, full_name FROM users WHERE lower(email) = ? AND is_active = 1", email);
     if (user) {
       const rawToken = crypto.randomBytes(32).toString("hex");
@@ -1256,13 +1327,15 @@ router.post("/reset-password", async (req, res) => {
     return res.redirect(`/reset-password?token=${encodeURIComponent(rawToken)}`);
   }
   const nextArgonHash = await hashPasswordArgon2(password);
-  const usedUpd = await db.run("UPDATE password_resets SET used = 1 WHERE id = ? AND used = 0", rec.id);
-  if (usedUpd.changes) {
-    await db.run("UPDATE users SET password_hash = ?, email_verified = 1 WHERE id = ?", nextArgonHash, rec.user_id);
-    await db.run("UPDATE email_otps SET consumed = 1 WHERE user_id = ? AND consumed = 0", rec.user_id);
-    clearAuthLockout([`u:${rec.user_id}`, rec.username, rec.email], getClientIp(req));
-  }
-  await revokeAllUserSessions(rec.user_id);
+  await db.transaction(async () => {
+    const usedUpd = await db.run("UPDATE password_resets SET used = 1 WHERE id = ? AND used = 0", rec.id);
+    if (usedUpd.changes) {
+      await db.run("UPDATE users SET password_hash = ?, email_verified = 1 WHERE id = ?", nextArgonHash, rec.user_id);
+      await db.run("UPDATE email_otps SET consumed = 1 WHERE user_id = ? AND consumed = 0", rec.user_id);
+      clearAuthLockout([`u:${rec.user_id}`, rec.username, rec.email], getClientIp(req));
+    }
+    await revokeAllUserSessions(rec.user_id);
+  });
   logAudit(req, "PASSWORD_RESET_COMPLETED", "User", rec.user_id);
   setFlash(req, "success", "Password updated! Please sign in with your new password.");
   return res.redirect("/login");

@@ -4,7 +4,7 @@ const crypto = require("crypto");
 const PDFDocument = require("pdfkit");
 const nodemailer = require("nodemailer");
 const { db } = require("./db");
-const { cacheGet, cacheSet } = require("./security");
+const { cacheDel, cacheGet, cacheSet } = require("./security");
 
 function istDateString(dateObj = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(dateObj);
@@ -75,38 +75,51 @@ function verifyRazorpayWebhookSignature(rawBody, signature) {
 }
 
 async function finalizePaidEnrollment(paymentId, rzpPaymentId) {
-  const pay = await db.get("SELECT * FROM payments WHERE id = ?", paymentId);
-  if (!pay || pay.status === "Paid") return;
+  return db.transaction(async () => {
+    const pay = await db.get("SELECT * FROM payments WHERE id = ?", paymentId);
+    if (!pay || pay.status === "Paid") return;
 
-  const upd = await db.run(
-    "UPDATE payments SET status = 'Paid', razorpay_payment_id = ? WHERE id = ? AND status <> 'Paid'",
-    rzpPaymentId,
-    pay.id
-  );
-  if (!upd.changes) return;
+    const upd = await db.run(
+      "UPDATE payments SET status = 'Paid', razorpay_payment_id = ? WHERE id = ? AND status <> 'Paid'",
+      rzpPaymentId,
+      pay.id
+    );
+    if (!upd.changes) return;
 
-  const enr = await db.get("SELECT * FROM enrollments WHERE id = ?", pay.enrollment_id);
-  const batch = await db.get("SELECT * FROM batches WHERE id = ?", enr.batch_id);
-  const course = await db.get("SELECT * FROM courses WHERE id = ?", enr.course_id);
-  const seatUpd = await db.run(
-    "UPDATE batches SET seats_filled = seats_filled + 1 WHERE id = ? AND seats_filled < seats_total",
-    batch.id
-  );
-  const waitlisted = !seatUpd.changes;
-
-  const newEnrStatus = waitlisted ? "Waitlist" : "Active";
-  await db.run("UPDATE enrollments SET status = ? WHERE id = ?", newEnrStatus, enr.id);
-  if (pay.coupon_code) {
-    await db.run("UPDATE coupons SET times_used = times_used + 1 WHERE code = ?", pay.coupon_code);
-  }
-  await db.run(
-    "INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)",
-    enr.user_id,
-    waitlisted ? `Waitlisted: ${course.title}` : `Enrollment Confirmed: ${course.title}`,
-    waitlisted
-      ? `Batch ${batch.name} is full; payment received (${pay.invoice_number}).`
-      : `Welcome to ${batch.name}! Invoice ${pay.invoice_number} is ready.`
-  );
+    const enr = await db.get("SELECT * FROM enrollments WHERE id = ?", pay.enrollment_id);
+    const batch = await db.get("SELECT * FROM batches WHERE id = ?", enr.batch_id);
+    const course = await db.get("SELECT * FROM courses WHERE id = ?", enr.course_id);
+    const existingSeat = await db.get(
+      "SELECT status FROM enrollments WHERE user_id = ? AND batch_id = ? AND id <> ? AND status IN ('Active', 'Waitlist') LIMIT 1",
+      enr.user_id,
+      batch.id,
+      enr.id
+    );
+    let waitlisted = false;
+    if (existingSeat) {
+      await db.run("UPDATE enrollments SET status = 'Duplicate' WHERE id = ?", enr.id);
+    } else {
+      const seatUpd = await db.run(
+        "UPDATE batches SET seats_filled = seats_filled + 1 WHERE id = ? AND seats_filled < seats_total",
+        batch.id
+      );
+      waitlisted = !seatUpd.changes;
+      const newEnrStatus = waitlisted ? "Waitlist" : "Active";
+      await db.run("UPDATE enrollments SET status = ? WHERE id = ?", newEnrStatus, enr.id);
+    }
+    if (pay.coupon_code) {
+      await db.run("UPDATE coupons SET times_used = times_used + 1 WHERE code = ? AND times_used < usage_limit", pay.coupon_code);
+      cacheDel("active_promo_coupon");
+    }
+    await db.run(
+      "INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)",
+      enr.user_id,
+      waitlisted ? `Waitlisted: ${course.title}` : `Enrollment Confirmed: ${course.title}`,
+      waitlisted
+        ? `Batch ${batch.name} is full; payment received (${pay.invoice_number}).`
+        : `Welcome to ${batch.name}! Invoice ${pay.invoice_number} is ready.`
+    );
+  });
 }
 
 function generateInvoicePdfBuffer(paymentRow) {
@@ -284,6 +297,15 @@ async function sendOtpEmail({ to, name, otpCode, verifyUrl }) {
   });
 }
 
+async function issueAndSendVerificationOtp(user, req, res) {
+  const { createEmailOtp, createEmailVerifyToken } = require("./auth");
+  const baseOrigin = res?.locals?.baseUrl || (req ? `${req.protocol}://${req.get("host")}` : "https://nxtias.in");
+  const { otpCode } = await createEmailOtp(user.id, user.email);
+  const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
+  const sent = await sendOtpEmail({ to: user.email, name: user.full_name || user.username, otpCode, verifyUrl });
+  return { otpCode, verifyUrl, sent };
+}
+
 async function evaluateWithGemini(topic, paperType, essayText) {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
@@ -374,7 +396,7 @@ async function getActivePromoCoupon() {
   const nowIso = new Date().toISOString().slice(0, 19);
   const coupon =
     (await db.get(
-      "SELECT * FROM coupons WHERE is_active = 1 AND (expires_at IS NULL OR REPLACE(expires_at, ' ', 'T') >= ?) ORDER BY discount_percent DESC LIMIT 1",
+      "SELECT * FROM coupons WHERE is_active = 1 AND times_used < usage_limit AND (expires_at IS NULL OR REPLACE(expires_at, ' ', 'T') >= ?) ORDER BY discount_percent DESC LIMIT 1",
       nowIso
     )) || null;
   cacheSet("active_promo_coupon", coupon, 60);
@@ -416,12 +438,14 @@ async function runClassReminderJob() {
       }
     }
     if (emails.length) {
-      sendEmail({
-        to: process.env.DEFAULT_FROM_EMAIL || "NXT IAS <noreply@nxtias.in>",
-        bcc: emails,
-        subject: `Reminder: ${s.title} starts in 30 mins — NXT IAS`,
-        text: `Your class '${s.title}' starts at ${s.start_time}.`,
-      });
+      for (let i = 0; i < emails.length; i += 45) {
+        sendEmail({
+          to: process.env.DEFAULT_FROM_EMAIL || "NXT IAS <noreply@nxtias.in>",
+          bcc: emails.slice(i, i + 45),
+          subject: `Reminder: ${s.title} starts in 30 mins — NXT IAS`,
+          text: `Your class '${s.title}' starts at ${s.start_time}.`,
+        });
+      }
     }
   }
   return sent;
@@ -443,6 +467,24 @@ async function hasPaidBatchAccess(user) {
   return false;
 }
 
+async function publishCurrentAffairsArticle({ title, category, summary, content }) {
+  const cleanTitle = String(title || "").trim();
+  const cleanSummary = String(summary || "").trim();
+  if (!cleanTitle || !cleanSummary) return false;
+  const baseSlug = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 44) || "ca";
+  const slug = `${baseSlug}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
+  await db.run(
+    "INSERT INTO current_affairs_articles (slug, title, category, summary, content, published_date, is_published) VALUES (?, ?, ?, ?, ?, ?, 1)",
+    slug,
+    cleanTitle,
+    String(category || "Polity").trim() || "Polity",
+    cleanSummary,
+    String(content || cleanSummary).trim() || cleanSummary,
+    istDateString()
+  );
+  return true;
+}
+
 module.exports = {
   istDateString,
   formatIstDateTime,
@@ -457,9 +499,11 @@ module.exports = {
   sendEmail,
   sendWelcomeEmail,
   sendOtpEmail,
+  issueAndSendVerificationOtp,
   evaluateWithGemini,
   buildLiveEmbedUrl,
   getActivePromoCoupon,
   runClassReminderJob,
   hasPaidBatchAccess,
+  publishCurrentAffairsArticle,
 };

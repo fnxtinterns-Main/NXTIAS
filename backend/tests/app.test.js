@@ -2271,4 +2271,457 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const u2Json = await u2.json();
     assert.equal(u2Json.free_enrollment, undefined);
   });
+
+  it('enforces real-time & server-side email validation, provider normalization, duplicate & OTP checks without bypass', async () => {
+    const ts = Date.now();
+
+    // 1. Empty email, invalid format, and missing TLD blocked on POST /login registration
+    const invalidEmails = ['', 'invalidemail', 'user@gmail', 'bad..dot@gmail.com', 'user@.com'];
+    for (let i = 0; i < invalidEmails.length; i += 1) {
+      cacheDel('rl:reg:127.0.0.1');
+      const c = new Client();
+      const csrf = await c.getCsrfToken('/login');
+      const r = await c.request('/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          csrfmiddlewaretoken: csrf,
+          action: 'register',
+          full_name: 'Validation Check User',
+          username: `valcheck_${ts}_${i}`,
+          email: invalidEmails[i],
+          requested_role: 'student',
+          password: REGISTRATION_TEST_PASSWORD,
+          dpdpa_consent: 'on',
+        }).toString(),
+      });
+      assert.equal(r.status, 302);
+      const page = await c.getText('/login');
+      assert.ok(page.text.includes('Please enter a valid email address.'), `Expected validation error for "${invalidEmails[i]}"`);
+    }
+
+    // 2. Temporary/disposable email blocked for both Student and Faculty
+    for (const [roleIdx, role] of ['student', 'faculty'].entries()) {
+      cacheDel('rl:reg:127.0.0.1');
+      const c = new Client();
+      const csrf = await c.getCsrfToken('/login');
+      const r = await c.request('/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          csrfmiddlewaretoken: csrf,
+          action: 'register',
+          full_name: 'Disposable Check',
+          username: `disp_${role}_${ts}_${roleIdx}`,
+          email: `throwaway_${role}_${ts}@yopmail.com`,
+          requested_role: role,
+          password: REGISTRATION_TEST_PASSWORD,
+          dpdpa_consent: 'on',
+        }).toString(),
+      });
+      assert.equal(r.status, 302);
+      const page = await c.getText('/login');
+      assert.ok(page.text.includes('Temporary or disposable email addresses are not allowed'));
+    }
+
+    // 3. Valid Gmail, Outlook, and Yahoo emails accepted (normalized lowercase) across Student & Faculty
+    const providerCases = [
+      { raw: `  Student.Gmail.${ts}@GMAIL.COM `, norm: `student.gmail.${ts}@gmail.com`, role: 'student' },
+      { raw: `  Student.Out.${ts}@OUTLOOK.COM `, norm: `student.out.${ts}@outlook.com`, role: 'student' },
+      { raw: `  Faculty.Yahoo.${ts}@YAHOO.COM `, norm: `faculty.yahoo.${ts}@yahoo.com`, role: 'faculty' },
+    ];
+    for (let i = 0; i < providerCases.length; i += 1) {
+      cacheDel('rl:reg:127.0.0.1');
+      const p = providerCases[i];
+      const c = new Client();
+      const csrf = await c.getCsrfToken('/login');
+      const uname = `prov_${p.role}_${ts}_${i}`;
+      const r = await c.request('/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          csrfmiddlewaretoken: csrf,
+          action: 'register',
+          full_name: `Provider User ${i}`,
+          username: uname,
+          email: p.raw,
+          requested_role: p.role,
+          password: REGISTRATION_TEST_PASSWORD,
+          dpdpa_consent: 'on',
+        }).toString(),
+      });
+      assert.equal(r.status, 302);
+      assert.ok((r.headers.get('location') || '').startsWith('/verify-otp'));
+      const row = await db.get('SELECT id, email, email_verified, is_active FROM users WHERE username = ?', uname);
+      assert.ok(row);
+      assert.equal(row.email, p.norm);
+      assert.equal(row.email_verified, 0);
+      // Confirm unverified registered user cannot log in directly before OTP verification
+      const unverifiedLoginClient = new Client();
+      const ulRes = await unverifiedLoginClient.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: p.norm, password: REGISTRATION_TEST_PASSWORD }),
+      });
+      assert.equal(ulRes.status, 403);
+    }
+
+    // 4. Duplicate email registration rejected
+    cacheDel('rl:reg:127.0.0.1');
+    const dupClient = new Client();
+    const dupCsrf = await dupClient.getCsrfToken('/login');
+    const dupRes = await dupClient.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: dupCsrf,
+        action: 'register',
+        full_name: 'Duplicate Email User',
+        username: `dup_email_u_${ts}`,
+        email: providerCases[0].norm,
+        requested_role: 'student',
+        password: REGISTRATION_TEST_PASSWORD,
+        dpdpa_consent: 'on',
+      }).toString(),
+    });
+    assert.equal(dupRes.status, 302);
+    const dupRow = await db.get('SELECT id FROM users WHERE username = ?', `dup_email_u_${ts}`);
+    assert.equal(dupRow, undefined);
+
+    // 5. Incorrect OTP and Expired OTP rejected cleanly
+    const targetUser = await db.get('SELECT id, email FROM users WHERE email = ?', providerCases[0].norm);
+    const otpClient = new Client();
+    const otpCsrf = await otpClient.getCsrfToken(`/verify-otp?email=${encodeURIComponent(targetUser.email)}`);
+    const wrongOtpRes = await otpClient.request('/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: otpCsrf,
+        email: targetUser.email,
+        otp: '000000',
+      }).toString(),
+    });
+    assert.equal(wrongOtpRes.status, 400);
+    assert.equal((await db.get('SELECT email_verified FROM users WHERE id = ?', targetUser.id)).email_verified, 0);
+
+    await db.run('UPDATE email_otps SET expires_at = ? WHERE user_id = ?', new Date(Date.now() - 10000).toISOString(), targetUser.id);
+    const expOtpRes = await otpClient.request('/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: otpCsrf,
+        email: targetUser.email,
+        otp: '123456',
+      }).toString(),
+    });
+    assert.equal(expOtpRes.status, 400);
+    const expHtml = await expOtpRes.text();
+    assert.ok(expHtml.toLowerCase().includes('expired'));
+
+    // 6. Direct API & web login requests cannot bypass email format validation
+    cacheDel('rl:login_ip:127.0.0.1');
+    const webLoginClient = new Client();
+    const lCsrf = await webLoginClient.getCsrfToken('/login');
+    const badWebLogin = await webLoginClient.request('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: lCsrf, username: 'bad@gmail', password: 'AnyPassword!2026' }).toString(),
+    });
+    assert.equal(badWebLogin.status, 400);
+    assert.ok((await badWebLogin.text()).includes('Please enter a valid email address.'));
+
+    const apiLoginRes = await new Client().request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'bad@gmail', password: 'AnyPassword!2026' }),
+    });
+    assert.equal(apiLoginRes.status, 400);
+    assert.equal((await apiLoginRes.json()).error, 'Please enter a valid email address.');
+
+    const oauthRes = await new Client().request('/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ grant_type: 'password', email: 'bad@gmail', password: 'AnyPassword!2026' }),
+    });
+    assert.equal(oauthRes.status, 400);
+    assert.equal((await oauthRes.json()).error_description, 'Please enter a valid email address.');
+  });
+
+  it('enforces DB transaction rollback, Paid immutability, admin self-reject guard, faculty ID Mains/CBT isolation, video Infinity guard, CBT rank dedup & Hindi CA slugs', async () => {
+    const ts = Date.now();
+
+    // 1. db.transaction rolls back partial writes when an error is thrown
+    const txSlug = `tx-rollback-${ts}`;
+    await assert.rejects(async () => {
+      await db.transaction(async () => {
+        await db.run(
+          "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, is_featured) VALUES (?, 'Tx Course', 'Prelims', 'Online', 'English', '3M', 1000, 'Desc', 0)",
+          txSlug
+        );
+        throw new Error('Simulated mid-transaction failure');
+      });
+    }, /Simulated mid-transaction failure/);
+    assert.equal(await db.get('SELECT id FROM courses WHERE slug = ?', txSlug), undefined);
+
+    // 2. Paid payment cannot be downgraded to Failed by an invalid verify signature
+    const stuRow = await db.get("SELECT id FROM users WHERE username = 'aarav_ias'");
+    const anyCourse = await db.get('SELECT id, slug FROM courses LIMIT 1');
+    const anyBatch = await db.get('SELECT id FROM batches WHERE course_id = ? LIMIT 1', anyCourse.id);
+    const enrPaid = await db.run(
+      "INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Active', 1)",
+      stuRow.id,
+      anyCourse.id,
+      anyBatch.id
+    );
+    const paidOrdId = `order_immutable_${ts}`;
+    const payPaid = await db.run(
+      "INSERT INTO payments (enrollment_id, razorpay_order_id, razorpay_payment_id, amount, status, invoice_number) VALUES (?, ?, 'pay_ok_1', 11800, 'Paid', ?)",
+      enrPaid.lastInsertRowid,
+      paidOrdId,
+      `NXTIAS-IMM${ts}`
+    );
+    const stuClient = new Client();
+    await stuClient.login('aarav_ias', 'ResetUnlock!2026');
+    const vCsrf = await stuClient.getCsrfToken(`/courses/${anyCourse.slug}`);
+    const badVerify = await stuClient.request(`/courses/${anyCourse.slug}/enroll/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: vCsrf,
+        razorpay_order_id: paidOrdId,
+        razorpay_payment_id: 'pay_fake',
+        razorpay_signature: 'invalid_sig',
+      }).toString(),
+    });
+    assert.equal(badVerify.status, 400);
+    assert.equal((await db.get('SELECT status FROM payments WHERE id = ?', payPaid.lastInsertRowid)).status, 'Paid');
+
+    // 3. Admin cannot reject/demote their own admin account via action=reject_request
+    cacheDel('rl:login_u:admin');
+    const admRow = await db.get("SELECT id FROM users WHERE username = 'admin'");
+    const admClient = new Client();
+    const admLogin = await admClient.login('admin', 'NewAdminStrong!2026', ADMIN_LOGIN_TEST_PATH);
+    assert.equal(admLogin.status, 302);
+    const rCsrf = await admClient.getCsrfToken('/manage/roles/update');
+    const selfRej = await admClient.request('/manage/roles/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: rCsrf,
+        user_id: String(admRow.id),
+        action: 'reject_request',
+      }).toString(),
+    });
+    assert.equal(selfRej.status, 302);
+    const admAfter = await db.get('SELECT role, is_staff, approval_status FROM users WHERE id = ?', admRow.id);
+    assert.equal(admAfter.role, 'admin');
+    assert.equal(admAfter.is_staff, 1);
+
+    // 4. Faculty ID isolation: another teacher with the EXACT same display name cannot access Mains submission or foreign course CBT test
+    const fac1 = await db.get('SELECT id, name FROM faculty WHERE user_id IS NOT NULL LIMIT 1');
+    const otherFacUser = `fac_clone_${ts}`;
+    const otherFacPass = 'CloneFaculty!2026';
+    const otherFacUid = (
+      await db.run(
+        "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, email_verified, is_active) VALUES (?, ?, ?, ?, 'faculty', 'Approved', 1, 1)",
+        otherFacUser,
+        `${otherFacUser}@nxtias.in`,
+        hashPassword(otherFacPass),
+        fac1.name
+      )
+    ).lastInsertRowid;
+    await db.run('INSERT INTO faculty (user_id, name, designation, subjects) VALUES (?, ?, ?, ?)', otherFacUid, fac1.name, 'Visiting', 'GS');
+
+    const isolatedSubId = (
+      await db.run(
+        "INSERT INTO essay_submissions (user_id, topic, paper_type, student_name, word_count, transcription, mentor_faculty_id, mentor_name, status) VALUES (?, 'ID Isolation Topic', 'GS-2', 'Aarav', 10, 'Test answer', ?, ?, 'Awaiting mentor review')",
+        stuRow.id,
+        fac1.id,
+        fac1.name
+      )
+    ).lastInsertRowid;
+
+    const cloneTeacher = new Client();
+    await cloneTeacher.login(otherFacUser, otherFacPass);
+    const ctCsrf = await cloneTeacher.getCsrfToken('/teacher/mains-review');
+    const fdIso = new FormData();
+    fdIso.append('csrfmiddlewaretoken', ctCsrf);
+    fdIso.append('submission_id', String(isolatedSubId));
+    fdIso.append('mentor_notes', 'Unauthorized review attempt');
+    const isoRevRes = await cloneTeacher.request('/teacher/mains-review', { method: 'POST', body: fdIso });
+    assert.equal(isoRevRes.status, 403);
+
+    const scopedTestId = (
+      await db.run("INSERT INTO tests (course_id, title, subject, duration_minutes, is_published) VALUES (?, 'Scoped Course Test', 'GS', 30, 1)", anyCourse.id)
+    ).lastInsertRowid;
+    const tbCsrf = await cloneTeacher.getCsrfToken('/teacher/test-builder');
+    const fdTb = new FormData();
+    fdTb.append('csrfmiddlewaretoken', tbCsrf);
+    fdTb.append('action', 'add_question');
+    fdTb.append('test_id', String(scopedTestId));
+    fdTb.append('question', 'Unauthorized question?');
+    fdTb.append('option_a', 'Yes');
+    fdTb.append('option_b', 'No');
+    const tbIsoRes = await cloneTeacher.request('/teacher/test-builder', { method: 'POST', body: fdTb });
+    assert.equal(tbIsoRes.status, 403);
+
+    // 5. Video progress rejects "Infinity", "", and negative numbers, and does not regress progress
+    const recRow = await db.get('SELECT r.id, s.batch_id FROM recordings r JOIN class_sessions s ON s.id = r.session_id LIMIT 1');
+    await db.run("INSERT OR IGNORE INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Active', 1)", stuRow.id, anyCourse.id, recRow.batch_id);
+    const pCsrf = await stuClient.getCsrfToken('/student/dashboard');
+    for (const badWs of ['Infinity', '', -5]) {
+      const badProg = await stuClient.request(`/student/recordings/${recRow.id}/progress`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-csrftoken': pCsrf },
+        body: JSON.stringify({ watched_seconds: badWs }),
+      });
+      assert.equal(badProg.status, 400);
+    }
+
+    // 6. Live class join does not overwrite teacher-marked 'Absent', and CBT rank deduplicates retakes per user
+    const liveSessId = (
+      await db.run(
+        "INSERT INTO class_sessions (batch_id, faculty_id, title, subject, session_date, start_time, end_time, mode, is_live_now, live_url) VALUES (?, ?, 'Live Guard Session', 'Polity', '2026-12-20', '09:00:00', '10:00:00', 'Live', 1, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ')",
+        recRow.batch_id,
+        fac1.id
+      )
+    ).lastInsertRowid;
+    await db.run("INSERT INTO attendance (user_id, session_id, status) VALUES (?, ?, 'Absent')", stuRow.id, liveSessId);
+    const joinRes = await stuClient.request(`/student/classes/${liveSessId}/join`);
+    assert.equal(joinRes.status, 200);
+    assert.equal((await db.get('SELECT status FROM attendance WHERE user_id = ? AND session_id = ?', stuRow.id, liveSessId)).status, 'Absent');
+
+    const dedupTestId = (await db.run("INSERT INTO tests (title, subject, duration_minutes, is_published) VALUES ('Dedup Rank Test', 'GS', 30, 1)")).lastInsertRowid;
+    await db.run("INSERT INTO test_attempts (test_id, user_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, 40, 20, 0, 0, datetime('now'))", dedupTestId, stuRow.id);
+    const retakeId = (
+      await db.run("INSERT INTO test_attempts (test_id, user_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, 80, 40, 0, 0, datetime('now'))", dedupTestId, stuRow.id)
+    ).lastInsertRowid;
+    const rankPage = await stuClient.getText(`/student/tests/attempt/${retakeId}`);
+    assert.equal(rankPage.res.status, 200);
+    assert.ok(rankPage.text.includes('1 / 1'));
+
+    // 7. Rapid Hindi-titled Current Affairs articles do not collide on slug UNIQUE
+    const caCsrf = await admClient.getCsrfToken('/manage/articles/publish');
+    for (let k = 0; k < 2; k += 1) {
+      const caRes = await admClient.request('/manage/articles/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          csrfmiddlewaretoken: caCsrf,
+          title: 'संविधान संशोधन और संघवाद २०२६',
+          category: 'Polity',
+          summary: `Hindi summary ${k}`,
+        }).toString(),
+      });
+      assert.equal(caRes.status, 302);
+    }
+    const hindiCount = (await db.get("SELECT COUNT(*) AS c FROM current_affairs_articles WHERE title = 'संविधान संशोधन और संघवाद २०२६'")).c;
+    assert.equal(hindiCount, 2);
+
+    // 8. Concurrent outside db.run (from an unrelated request context) is not rolled back when an overlapping SQLite db.transaction throws
+    const { AsyncLocalStorage } = require('node:async_hooks');
+    const runOutsideTxContext = AsyncLocalStorage.snapshot();
+    const outsideSlug = `outside-safe-${ts}`;
+    const rolledSlug = `inside-rolled-${ts}`;
+    let outsideWritePromise;
+    await assert.rejects(async () => {
+      await db.transaction(async () => {
+        await db.run(
+          "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, is_featured) VALUES (?, 'Inside Rolled', 'Prelims', 'Online', 'English', '3M', 1000, 'D', 0)",
+          rolledSlug
+        );
+        outsideWritePromise = runOutsideTxContext(() =>
+          db.run(
+            "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, is_featured) VALUES (?, 'Outside Safe', 'Prelims', 'Online', 'English', '3M', 1000, 'D', 0)",
+            outsideSlug
+          )
+        );
+        await new Promise((r) => setTimeout(r, 15));
+        throw new Error('Force rollback while outside db.run is queued');
+      });
+    }, /Force rollback/);
+    await outsideWritePromise;
+    assert.equal(await db.get('SELECT id FROM courses WHERE slug = ?', rolledSlug), undefined);
+    assert.ok(await db.get('SELECT id FROM courses WHERE slug = ?', outsideSlug));
+
+    // 9. resolveMysqlBackupConfig parses DATABASE_URL and legitimate domains pass email validation
+    const { resolveMysqlBackupConfig } = require('../scripts/backup_db');
+    const parsedCfg = resolveMysqlBackupConfig({ DATABASE_URL: 'mysql://nxt_user:s3cr%40t!@db.example.internal:3307/nxtias_prod' });
+    assert.deepEqual(parsedCfg, {
+      host: 'db.example.internal',
+      port: '3307',
+      user: 'nxt_user',
+      password: 's3cr@t!',
+      database: 'nxtias_prod',
+    });
+    const { validateRegistrationEmail } = require('../src/email_validation');
+    for (const realAddr of ['scholar@nus.edu.sg', 'reader@poczta.onet.pl', 'aspirant@qq.com']) {
+      assert.equal(validateRegistrationEmail(realAddr).ok, true, `Expected ${realAddr} to be allowed`);
+    }
+
+    // 10. Exhausted promo coupons are excluded from getActivePromoCoupon, duplicate paid tabs don't double-increment batch seats, and Pending enrollments don't inflate admin stats
+    const { getActivePromoCoupon, finalizePaidEnrollment } = require('../src/services');
+    const exhCode = `EXH99_${ts}`;
+    await db.run(
+      "INSERT INTO coupons (code, discount_percent, max_discount, usage_limit, times_used, is_active) VALUES (?, 99, 99999, 5, 5, 1)",
+      exhCode
+    );
+    cacheDel('active_promo_coupon');
+    const activePromo = await getActivePromoCoupon();
+    assert.notEqual(activePromo?.code, exhCode);
+
+    const seatBatchId = (
+      await db.run("INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, 'Seat Guard Batch', '2026-12-28', '08:00 AM', 'Online', 50, 0)", anyCourse.id)
+    ).lastInsertRowid;
+    const dupEnr1 = (await db.run("INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Pending', 1)", stuRow.id, anyCourse.id, seatBatchId)).lastInsertRowid;
+    const dupEnr2 = (await db.run("INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Pending', 1)", stuRow.id, anyCourse.id, seatBatchId)).lastInsertRowid;
+    const dupPay1 = (await db.run("INSERT INTO payments (enrollment_id, razorpay_order_id, amount, status, invoice_number) VALUES (?, ?, 5000, 'Created', ?)", dupEnr1, `ord_d1_${ts}`, `INV-D1-${ts}`)).lastInsertRowid;
+    const dupPay2 = (await db.run("INSERT INTO payments (enrollment_id, razorpay_order_id, amount, status, invoice_number) VALUES (?, ?, 5000, 'Created', ?)", dupEnr2, `ord_d2_${ts}`, `INV-D2-${ts}`)).lastInsertRowid;
+
+    const beforeActiveCnt = (await db.get("SELECT COUNT(*) AS c FROM enrollments WHERE status IN ('Active', 'Waitlist')")).c;
+    await db.run("INSERT INTO enrollments (user_id, course_id, batch_id, status, dpdpa_consent) VALUES (?, ?, ?, 'Pending', 1)", stuRow.id, anyCourse.id, seatBatchId);
+    const statsCheck = await admClient.request('/api/auth/admin-stats');
+    assert.equal(statsCheck.status, 200);
+    assert.equal((await statsCheck.json()).total_enrollments, beforeActiveCnt);
+
+    await finalizePaidEnrollment(dupPay1, 'pay_dup_1');
+    await finalizePaidEnrollment(dupPay2, 'pay_dup_2');
+    assert.equal((await db.get('SELECT seats_filled FROM batches WHERE id = ?', seatBatchId)).seats_filled, 1);
+
+    // 11. /verify-otp/change-email enforces per-account brute-force lockout across rotated IPs
+    const unvEmail = `unv_lock_${ts}@gmail.com`;
+    await db.run(
+      "INSERT INTO users (username, email, password_hash, full_name, role, approval_status, email_verified, is_active) VALUES (?, ?, ?, 'Unv Lock', 'student', 'Approved', 0, 1)",
+      `unv_lock_${ts}`,
+      unvEmail,
+      hashPassword('CorrectUnv!2026')
+    );
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const rotClient = new Client();
+      const chCsrf = await rotClient.getCsrfToken(`/verify-otp?email=${encodeURIComponent(unvEmail)}`);
+      await rotClient.request('/verify-otp/change-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          csrfmiddlewaretoken: chCsrf,
+          current_email: unvEmail,
+          new_email: `swapped_${ts}@gmail.com`,
+          password: 'WrongPassword!123',
+        }).toString(),
+      });
+    }
+    const lockedTry = new Client();
+    const ltCsrf = await lockedTry.getCsrfToken(`/verify-otp?email=${encodeURIComponent(unvEmail)}`);
+    await lockedTry.request('/verify-otp/change-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: ltCsrf,
+        current_email: unvEmail,
+        new_email: `swapped_${ts}@gmail.com`,
+        password: 'CorrectUnv!2026',
+      }).toString(),
+    });
+    assert.equal((await db.get('SELECT email FROM users WHERE username = ?', `unv_lock_${ts}`)).email, unvEmail);
+  });
 });

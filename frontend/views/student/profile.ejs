@@ -17,10 +17,17 @@
     <button type="submit" class="btn btn-outline text-xs">Verify Email</button>
   </form>
 <% } %>
-<form method="post" class="bg-background rounded-xl border border-line p-6 space-y-3 text-xs max-w-xl">
+<form method="post" novalidate class="bg-background rounded-xl border border-line p-6 space-y-3 text-xs max-w-xl">
   <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
   <div><label class="block font-bold text-highlight mb-1">Full Name</label><input type="text" name="full_name" value="<%= user.full_name %>" class="w-full px-3 py-2 rounded-lg border border-line" /></div>
-  <div><label class="block font-bold text-highlight mb-1">Email (<%= user.email_verified ? 'Verified' : 'Unverified' %>)</label><input type="email" name="email" value="<%= user.email %>" class="w-full px-3 py-2 rounded-lg border border-line" /></div>
+  <div>
+    <label class="block font-bold text-highlight mb-1">Email (<%= user.email_verified ? 'Verified' : 'Unverified' %>)</label>
+    <div class="relative">
+      <input type="text" inputmode="email" name="email" data-email-field data-email-mode="register" value="<%= user.email %>" class="w-full px-3 py-2 pr-8 rounded-lg border border-line" />
+      <span data-email-valid-badge class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-success font-bold text-sm pointer-events-none" aria-hidden="true">✓</span>
+    </div>
+    <p data-email-feedback class="hidden text-[11px] text-error font-semibold mt-1" aria-live="polite"></p>
+  </div>
   <div><label class="block font-bold text-highlight mb-1">Phone</label><input type="text" name="phone" value="<%= user.phone %>" class="w-full px-3 py-2 rounded-lg border border-line" /></div>
   <div class="grid grid-cols-2 gap-2">
     <div><label class="block font-bold text-highlight mb-1">Medium</label><select name="medium" class="w-full px-3 py-2 rounded-lg border border-line"><option value="English" <%= user.medium === 'English' ? 'selected' : '' %>>English</option><option value="Hindi" <%= user.medium === 'Hindi' ? 'selected' : '' %>>Hindi</option></select></div>

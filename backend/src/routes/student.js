@@ -2,9 +2,9 @@
 
 const express = require("express");
 const { db } = require("../db");
-const { createEmailOtp, createEmailVerifyToken, revokeAllUserSessions, studentRequired, validateRegistrationEmail } = require("../auth");
+const { revokeAllUserSessions, studentRequired, validateRegistrationEmail } = require("../auth");
 const { createDiskUpload, logAudit, safeJsonParse, serveProtectedMedia, setFlash, verifyMultipartCsrf } = require("../security");
-const { buildLiveEmbedUrl, generateInvoicePdfBuffer, hasPaidBatchAccess, istDateString, sendOtpEmail } = require("../services");
+const { buildLiveEmbedUrl, generateInvoicePdfBuffer, hasPaidBatchAccess, issueAndSendVerificationOtp, istDateString } = require("../services");
 const { handleEssaySubmit } = require("./public");
 
 const router = express.Router();
@@ -93,10 +93,7 @@ router.post("/profile", studentRequired, async (req, res) => {
       setFlash(req, "info", "Your email address is already verified.");
       return res.redirect("/student/profile");
     }
-    const { otpCode } = await createEmailOtp(req.user.id, req.user.email);
-    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(req.user))}`;
-    const sent = await sendOtpEmail({ to: req.user.email, name: req.user.full_name || req.user.username, otpCode, verifyUrl });
+    const { sent } = await issueAndSendVerificationOtp(req.user, req, res);
     setFlash(
       req,
       sent ? "info" : "warning",
@@ -144,10 +141,7 @@ router.post("/profile", studentRequired, async (req, res) => {
   if (emailChanged) {
     await revokeAllUserSessions(req.user.id);
     const updatedUser = await db.get("SELECT id, username, full_name, email FROM users WHERE id = ?", req.user.id);
-    const { otpCode } = await createEmailOtp(updatedUser.id, newEmail);
-    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(updatedUser))}`;
-    await sendOtpEmail({ to: newEmail, name: updatedUser.full_name || updatedUser.username, otpCode, verifyUrl });
+    await issueAndSendVerificationOtp(updatedUser, req, res);
     logAudit(req, "STUDENT_EMAIL_CHANGED_UNVERIFIED", "User", req.user.id);
     setFlash(req, "info", "Profile updated and active sessions signed out. Please verify your new email with the 6-digit OTP sent to it.");
     return res.redirect(`/verify-otp?email=${encodeURIComponent(newEmail)}`);
@@ -201,30 +195,38 @@ router.get("/mains/:id/answer-file", studentRequired, async (req, res) => {
   return serveProtectedMedia(res, sub.answer_file, true);
 });
 
-async function isFreePreviewTest(testId) {
-  const topIds = (await db.all("SELECT id FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 2")).map((r) => r.id);
-  return topIds.includes(Number(testId));
+async function getStudentTestAccess(userId) {
+  const freeRows = await db.all("SELECT id FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 2");
+  const freeIds = new Set(freeRows.map((r) => Number(r.id)));
+  const enrRows = await db.all("SELECT DISTINCT course_id FROM enrollments WHERE user_id = ? AND status = 'Active'", userId);
+  const activeCourseIds = new Set(enrRows.map((r) => Number(r.course_id)));
+  return {
+    hasAnyActiveCourse: activeCourseIds.size > 0,
+    canTake(testObj) {
+      if (!testObj) return false;
+      if (freeIds.has(Number(testObj.id))) return true;
+      return testObj.course_id ? activeCourseIds.has(Number(testObj.course_id)) : activeCourseIds.size > 0;
+    },
+  };
 }
 
 router.get("/tests", studentRequired, async (req, res) => {
-  const hasAccess = await hasPaidBatchAccess(req.user);
+  const access = await getStudentTestAccess(req.user.id);
   const tests = (
     await db.all("SELECT t.*, c.title AS course_title FROM tests t LEFT JOIN courses c ON c.id = t.course_id WHERE t.is_published = 1 ORDER BY t.id DESC")
-  ).map((t, idx) => ({ ...t, isLocked: !hasAccess && idx >= 2 }));
+  ).map((t) => ({ ...t, isLocked: !access.canTake(t) }));
   const attempts = await db.all(
     "SELECT a.*, t.title AS test_title FROM test_attempts a JOIN tests t ON t.id = a.test_id WHERE a.user_id = ? ORDER BY a.id DESC LIMIT 10",
     req.user.id
   );
-  res.render("student/tests_list", { tests, attempts, hasAccess });
+  res.render("student/tests_list", { tests, attempts, hasAccess: access.hasAnyActiveCourse });
 });
 
 router.get("/tests/:id/take", studentRequired, async (req, res) => {
   const testObj = await db.get("SELECT * FROM tests WHERE id = ? AND is_published = 1", Number(req.params.id));
   if (!testObj) return res.status(404).render("errors/404");
-  const enrolled = testObj.course_id
-    ? await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND status = 'Active'", req.user.id, testObj.course_id)
-    : await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND status = 'Active'", req.user.id);
-  if (!enrolled && !(await isFreePreviewTest(testObj.id))) {
+  const access = await getStudentTestAccess(req.user.id);
+  if (!access.canTake(testObj)) {
     return res.status(403).send("Active course enrollment is required to take this CBT test.");
   }
   const questions = (
@@ -239,10 +241,8 @@ router.get("/tests/:id/take", studentRequired, async (req, res) => {
 router.post("/tests/:id/take", studentRequired, async (req, res) => {
   const testObj = await db.get("SELECT * FROM tests WHERE id = ? AND is_published = 1", Number(req.params.id));
   if (!testObj) return res.status(404).render("errors/404");
-  const enrolled = testObj.course_id
-    ? await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND status = 'Active'", req.user.id, testObj.course_id)
-    : await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND status = 'Active'", req.user.id);
-  if (!enrolled && !(await isFreePreviewTest(testObj.id))) {
+  const access = await getStudentTestAccess(req.user.id);
+  if (!access.canTake(testObj)) {
     return res.status(403).send("Active course enrollment is required.");
   }
 
@@ -254,7 +254,10 @@ router.post("/tests/:id/take", studentRequired, async (req, res) => {
   let wrong = 0;
   let unattempted = 0;
   const rows = [];
+  const seenQ = new Set();
   for (const q of questions) {
+    if (seenQ.has(q.id)) continue;
+    seenQ.add(q.id);
     const sel = String(req.body[`q_${q.id}`] || "").trim().toUpperCase();
     if (!sel) {
       unattempted++;
@@ -268,28 +271,32 @@ router.post("/tests/:id/take", studentRequired, async (req, res) => {
     }
   }
   const score = Number((correct * testObj.positive_marks - wrong * testObj.negative_marks).toFixed(2));
-  const attRes = await db.run(
-    "INSERT INTO test_attempts (user_id, test_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    req.user.id,
-    testObj.id,
-    score,
-    correct,
-    wrong,
-    unattempted,
-    new Date().toISOString()
-  );
-  const attemptId = attRes.lastInsertRowid;
-  if (rows.length > 0) {
-    const placeholders = rows.map(() => "(?, ?, ?, ?)").join(", ");
-    const flatParams = [];
-    for (const [qid, sel, isCorr] of rows) {
-      flatParams.push(attemptId, qid, sel, isCorr);
-    }
-    await db.run(
-      `INSERT INTO test_answers (attempt_id, question_id, selected_option, is_correct) VALUES ${placeholders}`,
-      ...flatParams
+  const submittedIso = new Date().toISOString();
+  const attemptId = await db.transaction(async () => {
+    const attRes = await db.run(
+      "INSERT INTO test_attempts (user_id, test_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      req.user.id,
+      testObj.id,
+      score,
+      correct,
+      wrong,
+      unattempted,
+      submittedIso
     );
-  }
+    const aid = attRes.lastInsertRowid;
+    if (rows.length > 0) {
+      const placeholders = rows.map(() => "(?, ?, ?, ?)").join(", ");
+      const flatParams = [];
+      for (const [qid, sel, isCorr] of rows) {
+        flatParams.push(aid, qid, sel, isCorr);
+      }
+      await db.run(
+        `INSERT INTO test_answers (attempt_id, question_id, selected_option, is_correct) VALUES ${placeholders}`,
+        ...flatParams
+      );
+    }
+    return aid;
+  });
   logAudit(req, "CBT_TEST_SUBMITTED", "TestAttempt", attemptId, { score });
   return res.redirect(`/student/tests/attempt/${attemptId}`);
 });
@@ -308,7 +315,7 @@ router.get("/tests/attempt/:id", studentRequired, async (req, res) => {
     )
   ).map((a) => ({ ...a, ai: safeJsonParse(a.ai_analysis_json, {}) }));
   const stats = await db.get(
-    "SELECT COUNT(*) AS total, MAX(score) AS topper, AVG(score) AS avg, SUM(CASE WHEN score > ? THEN 1 ELSE 0 END) AS higher FROM test_attempts WHERE test_id = ?",
+    "SELECT COUNT(*) AS total, MAX(best_score) AS topper, AVG(best_score) AS avg, SUM(CASE WHEN best_score > ? THEN 1 ELSE 0 END) AS higher FROM (SELECT user_id, MAX(score) AS best_score FROM test_attempts WHERE test_id = ? GROUP BY user_id) u_scores",
     attempt.score,
     attempt.test_id
   );
@@ -328,7 +335,7 @@ router.get("/mistakes", studentRequired, async (req, res) => {
   if (statusFilter === "pending") extra = " AND ta.revised = 0";
   else if (statusFilter === "revised") extra = " AND ta.revised = 1";
   const rows = await db.all(
-    `SELECT ta.*, q.subject, q.question, q.correct_answer, q.ai_analysis_json, t.title AS test_title FROM test_answers ta JOIN test_attempts a ON a.id = ta.attempt_id JOIN tests t ON t.id = a.test_id JOIN prelims_questions q ON q.id = ta.question_id WHERE a.user_id = ? AND ta.is_correct = 0 AND ta.selected_option != ''${extra} ORDER BY ta.id DESC`,
+    `SELECT ta.*, q.subject, q.question, q.correct_answer, q.ai_analysis_json, t.title AS test_title FROM test_answers ta JOIN test_attempts a ON a.id = ta.attempt_id JOIN tests t ON t.id = a.test_id JOIN prelims_questions q ON q.id = ta.question_id WHERE a.user_id = ? AND ta.is_correct = 0 AND ta.selected_option != ''${extra} ORDER BY ta.id DESC LIMIT 250`,
     req.user.id
   );
   const seen = new Set();
@@ -398,7 +405,7 @@ router.get("/classes/:id/join", studentRequired, async (req, res) => {
     return res.redirect("/student/dashboard");
   }
   await db.run(
-    "INSERT INTO attendance (user_id, session_id, status) VALUES (?, ?, 'Present') ON CONFLICT(user_id, session_id) DO UPDATE SET status = 'Present'",
+    "INSERT OR IGNORE INTO attendance (user_id, session_id, status) VALUES (?, ?, 'Present')",
     req.user.id,
     session.id
   );
@@ -456,9 +463,13 @@ router.post("/recordings/:id/progress", studentRequired, async (req, res) => {
   const cur = await db.get("SELECT * FROM recording_progress WHERE user_id = ? AND recording_id = ?", req.user.id, rec.id);
   let watched = cur ? cur.watched_seconds : 0;
   if (req.body.watched_seconds !== undefined) {
-    const parsed = Number(req.body.watched_seconds);
-    if (Number.isNaN(parsed)) return res.status(400).send("Invalid watched_seconds");
-    watched = Math.max(0, Math.min(maxSecs, Math.floor(parsed)));
+    const rawWs = req.body.watched_seconds;
+    if ((typeof rawWs !== "number" && typeof rawWs !== "string") || String(rawWs).trim() === "") {
+      return res.status(400).send("Invalid watched_seconds");
+    }
+    const parsed = Number(rawWs);
+    if (!Number.isFinite(parsed) || parsed < 0) return res.status(400).send("Invalid watched_seconds");
+    watched = Math.max(watched, Math.min(maxSecs, Math.floor(parsed)));
   } else {
     const mins = Math.max(1, Math.min(60, Number(req.body.minutes || 15) || 15));
     watched = Math.min(maxSecs, watched + mins * 60);
@@ -466,7 +477,7 @@ router.post("/recordings/:id/progress", studentRequired, async (req, res) => {
   const pct = Math.min(100, Math.round((watched / maxSecs) * 100));
   const completed = pct >= 90 ? 1 : 0;
   await db.run(
-    "INSERT INTO recording_progress (user_id, recording_id, watched_seconds, completed, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(user_id, recording_id) DO UPDATE SET watched_seconds = excluded.watched_seconds, completed = excluded.completed, updated_at = datetime('now')",
+    "INSERT INTO recording_progress (user_id, recording_id, watched_seconds, completed, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(user_id, recording_id) DO UPDATE SET watched_seconds = MAX(recording_progress.watched_seconds, excluded.watched_seconds), completed = MAX(recording_progress.completed, excluded.completed), updated_at = datetime('now')",
     req.user.id,
     rec.id,
     watched,

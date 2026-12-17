@@ -200,6 +200,16 @@ function validateAndSaveUpload(file, subdir, allowedExts, maxMb = 15) {
   }
 }
 
+function removeMediaFile(relPath) {
+  if (!relPath) return;
+  const root = path.resolve(MEDIA_ROOT);
+  const abs = path.resolve(root, relPath);
+  if (abs === root || !abs.startsWith(root + path.sep)) return;
+  try {
+    if (fs.existsSync(abs)) fs.unlinkSync(abs);
+  } catch (_) {}
+}
+
 function serveProtectedMedia(res, relPath, asAttachment = false) {
   if (!relPath) return res.status(404).send("Not found");
   const root = path.resolve(MEDIA_ROOT);
@@ -231,11 +241,12 @@ function csrfMiddleware(req, res, next) {
   }
   res.locals.csrfToken = req.session.csrfToken;
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
-  if (req.path.startsWith("/api/") || req.path === "/oauth/token" || req.path === "/auth/refresh" || req.path === "/auth/revoke") {
+  const cleanPath = req.path.length > 1 ? req.path.replace(/\/+$/, "") : req.path;
+  if (cleanPath.startsWith("/api/") || cleanPath === "/oauth/token" || cleanPath === "/auth/refresh" || cleanPath === "/auth/revoke") {
     return next();
   }
   const ct = String(req.headers["content-type"] || "").toLowerCase();
-  if (ct.startsWith("multipart/form-data") && MULTIPART_CSRF_PATHS.has(req.path) && !req.headers["x-csrftoken"]) {
+  if (ct.startsWith("multipart/form-data") && MULTIPART_CSRF_PATHS.has(cleanPath) && !req.headers["x-csrftoken"]) {
     return next();
   }
   const submitted = req.body?.csrfmiddlewaretoken || req.headers["x-csrftoken"];
@@ -366,6 +377,7 @@ module.exports = {
   logAudit,
   createDiskUpload,
   validateAndSaveUpload,
+  removeMediaFile,
   serveProtectedMedia,
   csrfMiddleware,
   verifyMultipartCsrf,

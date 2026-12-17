@@ -25,7 +25,7 @@ const {
 const { getClientIp, getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
 const {
   finalizePaidEnrollment,
-  sendOtpEmail,
+  issueAndSendVerificationOtp,
   sendWelcomeEmail,
   verifyRazorpayWebhookSignature,
 } = require("../services");
@@ -93,10 +93,7 @@ router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Pl
     "SELECT id, username, email, full_name, role, requested_role, approval_status, email_verified, is_staff FROM users WHERE id = ?",
     r.lastInsertRowid
   );
-  const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-  const { otpCode } = await createEmailOtp(user.id, user.email);
-  const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(user))}`;
-  const otpSent = await sendOtpEmail({ to: user.email, name: user.full_name || user.username, otpCode, verifyUrl });
+  const { sent: otpSent } = await issueAndSendVerificationOtp(user, req, res);
   if (!otpSent && (process.env.SMTP_HOST || process.env.RESEND_API_KEY)) {
     logAudit(req, "API_EMAIL_OTP_DELIVERY_FAILED", "User", user.id);
   }
@@ -156,10 +153,7 @@ router.post("/api/auth/resend-otp", rateLimitMiddleware("api_resend_otp", 5, 60)
   }
   const uRow = await db.get("SELECT id, username, email, full_name, email_verified FROM users WHERE lower(email) = lower(?)", email);
   if (uRow && !uRow.email_verified) {
-    const { otpCode } = await createEmailOtp(uRow.id, uRow.email);
-    const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
-    const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(uRow))}`;
-    sendOtpEmail({ to: uRow.email, name: uRow.full_name || uRow.username, otpCode, verifyUrl });
+    await issueAndSendVerificationOtp(uRow, req, res);
     logAudit(req, "API_EMAIL_OTP_RESENT", "User", uRow.id);
   }
   return res.json({
@@ -170,7 +164,10 @@ router.post("/api/auth/resend-otp", rateLimitMiddleware("api_resend_otp", 5, 60)
 
 router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please login after some time."), async (req, res) => {
   const { username, email, password } = req.body || {};
-  const identifier = username || email || "";
+  const identifier = String(username || email || "").trim();
+  if ((email && !isValidEmail(email)) || (identifier.includes("@") && !isValidEmail(identifier))) {
+    return res.status(400).json({ error: "Please enter a valid email address." });
+  }
   const { user, locked } = await authenticateIdentifierAsync(identifier, password, getClientIp(req));
   if (!user) return res.status(locked ? 429 : 401).json({ error: "Invalid credentials or account temporarily locked." });
   const elig = checkLoginEligibility(user);
@@ -190,7 +187,11 @@ router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please l
 router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), async (req, res) => {
   const grantType = String(req.body?.grant_type || "").trim();
   if (grantType === "password") {
-    const identifier = req.body?.username || req.body?.email || "";
+    const rawEmail = String(req.body?.email || "").trim();
+    const identifier = String(req.body?.username || rawEmail || "").trim();
+    if ((rawEmail && !isValidEmail(rawEmail)) || (identifier.includes("@") && !isValidEmail(identifier))) {
+      return res.status(400).json({ error: "invalid_request", error_description: "Please enter a valid email address." });
+    }
     const password = req.body?.password || "";
     const { user, locked } = await authenticateIdentifierAsync(identifier, password, getClientIp(req));
     if (!user) {
@@ -281,7 +282,7 @@ router.get("/api/deck/admin", jwtRequired(["admin"]), (req, res) =>
 
 router.get("/api/auth/admin-stats", jwtRequired(["admin"]), async (req, res) => {
   const totalCourses = (await db.get("SELECT COUNT(*) AS c FROM courses")).c;
-  const totalEnrollments = (await db.get("SELECT COUNT(*) AS c FROM enrollments")).c;
+  const totalEnrollments = (await db.get("SELECT COUNT(*) AS c FROM enrollments WHERE status IN ('Active', 'Waitlist')")).c;
   const totalRevenue = (await db.get("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE status = 'Paid'")).t;
   return res.json({
     total_courses: totalCourses,

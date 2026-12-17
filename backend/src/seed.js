@@ -228,7 +228,7 @@ async function bootstrapAdmin() {
     await db.run(
       "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, 'NXT IAS Admin', 'admin', 1, 1, 1)",
       username,
-      email,
+      email || (db.isMySQL ? null : ""),
       passwordHash
     );
     return true;

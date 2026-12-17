@@ -151,10 +151,9 @@ async function verifyPasswordAsync(plain, hashed) {
   }
 }
 
-function hashPassword(plain, preferFormat = null) {
-  const fmt = preferFormat || (crypto.randomInt(0, 2) === 0 ? "scrypt" : "bcrypt");
-  if (fmt === "scrypt") return hashWithScrypt(plain);
-  return bcrypt.hashSync(applyPepper(plain), 10);
+function hashPassword(plain, preferFormat = "scrypt") {
+  if (preferFormat === "bcrypt") return bcrypt.hashSync(applyPepper(plain), 10);
+  return hashWithScrypt(plain);
 }
 
 function sanitizeUser(user) {
@@ -188,22 +187,46 @@ function verifyPassword(plain, hashed) {
   }
 }
 
+const MAX_CONCURRENT_ROTATIONS = 2;
+let _activeRotations = 0;
+const _rotationQueue = [];
+const _rotatingUserIds = new Set();
+
+function _pumpRotationQueue() {
+  while (_activeRotations < MAX_CONCURRENT_ROTATIONS && _rotationQueue.length > 0) {
+    const job = _rotationQueue.shift();
+    _activeRotations += 1;
+    setImmediate(async () => {
+      try {
+        const nextHash = argon2 && ARGON2_OPTS ? await argon2.hash(job.peppered, ARGON2_OPTS) : hashWithScrypt(job.plain);
+        await db.run(
+          "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+          nextHash,
+          job.userId,
+          job.expectedOldHash
+        );
+      } catch (_) {
+      } finally {
+        _rotatingUserIds.delete(job.userId);
+        _activeRotations -= 1;
+        _pumpRotationQueue();
+      }
+    });
+  }
+}
+
 function rotatePasswordHashOnLogin(user, plain) {
   if (!user || !plain) return;
   const userId = user.id;
-  const expectedOldHash = String(user.password_hash || "");
-  const peppered = applyPepper(plain);
-  setImmediate(async () => {
-    try {
-      const nextHash = argon2 && ARGON2_OPTS ? await argon2.hash(peppered, ARGON2_OPTS) : hashWithScrypt(plain);
-      await db.run(
-        "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
-        nextHash,
-        userId,
-        expectedOldHash
-      );
-    } catch (_) {}
+  if (_rotatingUserIds.has(userId)) return;
+  _rotatingUserIds.add(userId);
+  _rotationQueue.push({
+    userId,
+    expectedOldHash: String(user.password_hash || ""),
+    peppered: applyPepper(plain),
+    plain,
   });
+  _pumpRotationQueue();
 }
 
 function isValidEmail(email) {

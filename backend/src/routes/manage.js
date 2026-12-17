@@ -6,8 +6,8 @@ const path = require("path");
 const express = require("express");
 const { db } = require("../db");
 const { adminRequired, generateTotpSecret, generateTotpUri, hashPasswordArgon2, isPasswordCompromised, issueAuthSession, revokeAllUserSessions, validatePasswordStrength, verifyPasswordAsync, verifyTotpCode } = require("../auth");
-const { ALLOWED_IMAGE_EXT, MEDIA_ROOT, cacheDel, createDiskUpload, isRateLimited, logAudit, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
-const { istDateString } = require("../services");
+const { ALLOWED_IMAGE_EXT, cacheDel, createDiskUpload, isRateLimited, logAudit, removeMediaFile, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
+const { istDateString, publishCurrentAffairsArticle } = require("../services");
 
 function parseCourseFee(raw) {
   const s = raw !== undefined ? String(raw).trim().replace(/[,\s]/g, "") : "";
@@ -17,24 +17,15 @@ function parseCourseFee(raw) {
   return { ok: true, empty: false, fee: Math.round(n) };
 }
 
-function removeMediaFile(relPath) {
-  if (!relPath) return;
-  const root = path.resolve(MEDIA_ROOT);
-  const abs = path.resolve(root, relPath);
-  if (abs === root || !abs.startsWith(root + path.sep)) return;
-  try {
-    if (fs.existsSync(abs)) fs.unlinkSync(abs);
-  } catch (_) {}
-}
-
 const router = express.Router();
 const upload = createDiskUpload(20);
 
 router.get("/dashboard", adminRequired, async (req, res) => {
   const totalRevenue = (await db.get("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE status = 'Paid'")).t;
-  const totalEnrollments = (await db.get("SELECT COUNT(*) AS c FROM enrollments")).c;
+  const totalEnrollments = (await db.get("SELECT COUNT(*) AS c FROM enrollments WHERE status IN ('Active', 'Waitlist')")).c;
+  const convertedUsers = (await db.get("SELECT COUNT(DISTINCT user_id) AS c FROM enrollments WHERE status IN ('Active', 'Waitlist')")).c;
   const totalUsers = (await db.get("SELECT COUNT(*) AS c FROM users")).c || 1;
-  const conversionRate = Number(((totalEnrollments / totalUsers) * 100).toFixed(1));
+  const conversionRate = Math.min(100, Number(((convertedUsers / totalUsers) * 100).toFixed(1)));
   const stageStats = await db.all("SELECT stage, COUNT(*) AS cnt FROM courses GROUP BY stage ORDER BY stage");
   const referralStats = await db.all(
     "SELECT referral_code, COUNT(*) AS admissions, SUM(amount) AS revenue FROM payments WHERE status = 'Paid' AND referral_code != '' GROUP BY referral_code ORDER BY revenue DESC LIMIT 8"
@@ -70,8 +61,19 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
     const cid = Number(req.body.course_id);
     if (cid) {
       const existing = await db.get("SELECT poster FROM courses WHERE id = ?", cid);
-      await db.run("DELETE FROM courses WHERE id = ?", cid);
+      const sessFiles = await db.all(
+        "SELECT s.notes_file, r.video_file FROM class_sessions s JOIN batches b ON b.id = s.batch_id LEFT JOIN recordings r ON r.session_id = s.id WHERE b.course_id = ?",
+        cid
+      );
+      await db.transaction(async () => {
+        await db.run("DELETE FROM tests WHERE course_id = ?", cid);
+        await db.run("DELETE FROM courses WHERE id = ?", cid);
+      });
       if (existing?.poster) removeMediaFile(existing.poster);
+      for (const sf of sessFiles) {
+        if (sf.notes_file) removeMediaFile(sf.notes_file);
+        if (sf.video_file) removeMediaFile(sf.video_file);
+      }
       logAudit(req, "COURSE_DELETED", "Course", cid);
       setFlash(req, "success", "Course deleted.");
     }
@@ -139,27 +141,30 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
     }
     const fee = feeParsed.empty ? 15000 : feeParsed.fee;
     const mode = req.body.mode || "Online";
-    const cRes = await db.run(
-      "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, poster, is_featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      slug,
-      title,
-      req.body.stage || "Foundation",
-      mode,
-      req.body.medium || "English",
-      req.body.duration || "6 Months",
-      fee,
-      (req.body.description || "Structured UPSC CSE batch.").trim(),
-      posterRel,
-      req.body.is_featured === "on" ? 1 : 0
-    );
     const nextWeek = istDateString(new Date(Date.now() + 7 * 86400000));
-    await db.run(
-      "INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, 'Batch 01', ?, '08:00 AM - 10:30 AM IST', ?, 120, 0)",
-      cRes.lastInsertRowid,
-      nextWeek,
-      mode
-    );
-    logAudit(req, "COURSE_CREATED", "Course", cRes.lastInsertRowid);
+    const createdCourseId = await db.transaction(async () => {
+      const cRes = await db.run(
+        "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, poster, is_featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        slug,
+        title,
+        req.body.stage || "Foundation",
+        mode,
+        req.body.medium || "English",
+        req.body.duration || "6 Months",
+        fee,
+        (req.body.description || "Structured UPSC CSE batch.").trim(),
+        posterRel,
+        req.body.is_featured === "on" ? 1 : 0
+      );
+      await db.run(
+        "INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, 'Batch 01', ?, '08:00 AM - 10:30 AM IST', ?, 120, 0)",
+        cRes.lastInsertRowid,
+        nextWeek,
+        mode
+      );
+      return cRes.lastInsertRowid;
+    });
+    logAudit(req, "COURSE_CREATED", "Course", createdCourseId);
     setFlash(req, "success", `Course '${title}' created!`);
   }
   return res.redirect("/manage/courses/create");
@@ -177,7 +182,7 @@ router.post("/batches/create", adminRequired, async (req, res) => {
     const bid = Number(req.body.batch_id);
     const batch = await db.get("SELECT * FROM batches WHERE id = ?", bid);
     if (batch) {
-      const seats = Math.max(1, Math.min(5000, Number(req.body.seats_total || batch.seats_total) || batch.seats_total));
+      const seats = Math.max(1, Number(batch.seats_filled || 0), Math.min(5000, Number(req.body.seats_total || batch.seats_total) || batch.seats_total));
       await db.run(
         "UPDATE batches SET name = ?, start_date = ?, timing = ?, mode = ?, seats_total = ? WHERE id = ?",
         (req.body.name || batch.name).trim(),
@@ -250,7 +255,7 @@ router.post("/coupons/create", adminRequired, async (req, res) => {
     const pct = Math.max(1, Math.min(100, Number(req.body.discount_percent || 15) || 15));
     const maxD = Math.max(1, Number(req.body.max_discount || 5000) || 5000);
     await db.run(
-      "INSERT INTO coupons (code, discount_percent, max_discount, is_active) VALUES (?, ?, ?, 1) ON CONFLICT(code) DO UPDATE SET discount_percent = excluded.discount_percent, max_discount = excluded.max_discount, is_active = 1",
+      "INSERT INTO coupons (code, discount_percent, max_discount, is_active) VALUES (?, ?, ?, 1) ON CONFLICT(code) DO UPDATE SET discount_percent = excluded.discount_percent, max_discount = excluded.max_discount, is_active = 1, times_used = 0, expires_at = NULL",
       code,
       pct,
       maxD
@@ -276,22 +281,26 @@ router.post("/refunds/process", adminRequired, async (req, res) => {
     setFlash(req, "error", "Payment not eligible for refund.");
     return res.redirect("/manage/refunds/process");
   }
-  const claimed = await db.run("UPDATE payments SET status = 'Refunded' WHERE id = ? AND status = 'Paid'", pay.id);
-  if (!claimed.changes) {
+  const processed = await db.transaction(async () => {
+    const claimed = await db.run("UPDATE payments SET status = 'Refunded' WHERE id = ? AND status = 'Paid'", pay.id);
+    if (!claimed.changes) return false;
+    const enr = await db.get("SELECT * FROM enrollments WHERE id = ?", pay.enrollment_id);
+    await db.run(
+      "INSERT INTO refunds (payment_id, reason, amount, status, processed_by) VALUES (?, ?, ?, 'Processed', ?)",
+      pay.id,
+      (req.body.reason || "Admin approved refund").trim(),
+      pay.amount,
+      req.user.id
+    );
+    await db.run("UPDATE enrollments SET status = 'Cancelled' WHERE id = ?", enr.id);
+    if (enr.status === "Active") {
+      await db.run("UPDATE batches SET seats_filled = MAX(0, seats_filled - 1) WHERE id = ?", enr.batch_id);
+    }
+    return true;
+  });
+  if (!processed) {
     setFlash(req, "error", "Payment has already been refunded.");
     return res.redirect("/manage/refunds/process");
-  }
-  const enr = await db.get("SELECT * FROM enrollments WHERE id = ?", pay.enrollment_id);
-  await db.run(
-    "INSERT INTO refunds (payment_id, reason, amount, status, processed_by) VALUES (?, ?, ?, 'Processed', ?)",
-    pay.id,
-    (req.body.reason || "Admin approved refund").trim(),
-    pay.amount,
-    req.user.id
-  );
-  await db.run("UPDATE enrollments SET status = 'Cancelled' WHERE id = ?", enr.id);
-  if (enr.status === "Active") {
-    await db.run("UPDATE batches SET seats_filled = MAX(0, seats_filled - 1) WHERE id = ?", enr.batch_id);
   }
   logAudit(req, "REFUND_PROCESSED", "Payment", pay.id, { amount: pay.amount });
   setFlash(req, "success", `Refund processed for ${pay.invoice_number}.`);
@@ -304,19 +313,7 @@ router.get("/articles/publish", adminRequired, async (req, res) => {
 });
 
 router.post("/articles/publish", adminRequired, async (req, res) => {
-  const title = (req.body.title || "").trim();
-  const summary = (req.body.summary || "").trim();
-  if (title && summary) {
-    const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50)}-${Date.now().toString(36)}`;
-    await db.run(
-      "INSERT INTO current_affairs_articles (slug, title, category, summary, content, published_date, is_published) VALUES (?, ?, ?, ?, ?, ?, 1)",
-      slug,
-      title,
-      req.body.category || "Polity",
-      summary,
-      req.body.content || summary,
-      istDateString()
-    );
+  if (await publishCurrentAffairsArticle(req.body || {})) {
     setFlash(req, "success", "Article published!");
   }
   return res.redirect("/manage/articles/publish");
@@ -342,32 +339,39 @@ router.post("/roles/update", adminRequired, async (req, res) => {
   }
   let newRole = (req.body.role || "student").trim().toLowerCase();
   if (action === "approve_request") newRole = ["faculty", "admin"].includes(target.requested_role) ? target.requested_role : "faculty";
+  if (uid === req.user.id && (action === "reject_request" || newRole !== "admin")) {
+    setFlash(req, "error", "You cannot demote your own admin account.");
+    return res.redirect("/manage/roles/update");
+  }
   if (action === "reject_request") {
-    await db.run("UPDATE users SET approval_status = 'Rejected', role = 'student', is_staff = 0 WHERE id = ?", uid);
-    await revokeAllUserSessions(uid);
+    await db.transaction(async () => {
+      await db.run("UPDATE users SET approval_status = 'Rejected', role = 'student', is_staff = 0 WHERE id = ?", uid);
+      await db.run("UPDATE faculty SET user_id = NULL WHERE user_id = ?", uid);
+      await revokeAllUserSessions(uid);
+    });
     logAudit(req, "ROLE_REQUEST_REJECTED", "User", uid);
     setFlash(req, "info", "Role request rejected.");
     return res.redirect("/manage/roles/update");
   }
   if (!["student", "faculty", "admin"].includes(newRole)) return res.redirect("/manage/roles/update");
-  if (uid === req.user.id && newRole !== "admin") {
-    setFlash(req, "error", "You cannot demote your own admin account.");
-    return res.redirect("/manage/roles/update");
-  }
-  await db.run(
-    "UPDATE users SET role = ?, is_staff = ?, approval_status = 'Approved' WHERE id = ?",
-    newRole,
-    newRole === "admin" ? 1 : 0,
-    uid
-  );
-  await revokeAllUserSessions(uid);
-  if (newRole === "faculty" && !(await db.get("SELECT 1 FROM faculty WHERE user_id = ?", uid))) {
+  await db.transaction(async () => {
     await db.run(
-      "INSERT INTO faculty (user_id, name, designation, subjects) VALUES (?, ?, 'Faculty Mentor', 'General Studies')",
-      uid,
-      target.full_name || target.username
+      "UPDATE users SET role = ?, is_staff = ?, approval_status = 'Approved' WHERE id = ?",
+      newRole,
+      newRole === "admin" ? 1 : 0,
+      uid
     );
-  }
+    await revokeAllUserSessions(uid);
+    if (newRole === "faculty" && !(await db.get("SELECT 1 FROM faculty WHERE user_id = ?", uid))) {
+      await db.run(
+        "INSERT INTO faculty (user_id, name, designation, subjects) VALUES (?, ?, 'Faculty Mentor', 'General Studies')",
+        uid,
+        target.full_name || target.username
+      );
+    } else if (newRole === "student") {
+      await db.run("UPDATE faculty SET user_id = NULL WHERE user_id = ?", uid);
+    }
+  });
   logAudit(req, "USER_ROLE_UPDATED", "User", uid, { role: newRole });
   setFlash(req, "success", `Updated role for ${target.username} -> ${newRole}.`);
   return res.redirect("/manage/roles/update");
@@ -422,7 +426,11 @@ router.post("/testimonials", adminRequired, upload.single("photo"), verifyMultip
   }
   if (action === "delete_testimonial") {
     const tid = Number(req.body.testimonial_id);
-    if (tid) await db.run("DELETE FROM testimonials WHERE id = ?", tid);
+    if (tid) {
+      const existing = await db.get("SELECT photo FROM testimonials WHERE id = ?", tid);
+      await db.run("DELETE FROM testimonials WHERE id = ?", tid);
+      if (existing?.photo) removeMediaFile(existing.photo);
+    }
     return res.redirect("/manage/testimonials");
   }
   const name = (req.body.name || "").trim();
@@ -469,9 +477,12 @@ router.post("/change-password", adminRequired, async (req, res) => {
     setFlash(req, "error", newPass !== confirmPass ? "New Admin password and confirmation must match." : (pwCheck.error || "This password has appeared in a known data breach."));
     return res.redirect("/manage/change-password");
   }
-  await db.run("UPDATE users SET password_hash = ? WHERE id = ?", await hashPasswordArgon2(newPass), row.id);
-  await revokeAllUserSessions(row.id);
-  await issueAuthSession(req, res, row, "password_change");
+  const nextHash = await hashPasswordArgon2(newPass);
+  await db.transaction(async () => {
+    await db.run("UPDATE users SET password_hash = ? WHERE id = ?", nextHash, row.id);
+    await revokeAllUserSessions(row.id);
+    await issueAuthSession(req, res, row, "password_change");
+  });
   logAudit(req, "ADMIN_PASSWORD_CHANGED", "User", row.id);
   setFlash(req, "success", "Admin password updated and all other sessions revoked.");
   return res.redirect("/manage/dashboard");

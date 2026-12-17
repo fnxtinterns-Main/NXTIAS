@@ -2,6 +2,7 @@
 
 const path = require("path");
 const fs = require("fs");
+const { AsyncLocalStorage } = require("async_hooks");
 const mysql = require("mysql2/promise");
 
 const MYSQL_URL =
@@ -59,14 +60,22 @@ if (USE_MYSQL) {
   sqliteDb.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 }
 
+const _txStore = new AsyncLocalStorage();
+let _sqliteTxQueue = Promise.resolve();
+let _sqliteTxActive = false;
+
 const db = {
   isMySQL: USE_MYSQL,
 
   async get(sql, ...args) {
     const params = normalizeParams(args);
     if (USE_MYSQL) {
-      const [rows] = await mysqlPool.query(translateSqlForMySQL(sql), params);
+      const target = _txStore.getStore()?.conn || mysqlPool;
+      const [rows] = await target.query(translateSqlForMySQL(sql), params);
       return rows[0];
+    }
+    while (!_txStore.getStore() && _sqliteTxActive) {
+      await _sqliteTxQueue;
     }
     return sqliteDb.prepare(sql).get(...params);
   },
@@ -74,8 +83,12 @@ const db = {
   async all(sql, ...args) {
     const params = normalizeParams(args);
     if (USE_MYSQL) {
-      const [rows] = await mysqlPool.query(translateSqlForMySQL(sql), params);
+      const target = _txStore.getStore()?.conn || mysqlPool;
+      const [rows] = await target.query(translateSqlForMySQL(sql), params);
       return rows;
+    }
+    while (!_txStore.getStore() && _sqliteTxActive) {
+      await _sqliteTxQueue;
     }
     return sqliteDb.prepare(sql).all(...params);
   },
@@ -83,11 +96,15 @@ const db = {
   async run(sql, ...args) {
     const params = normalizeParams(args);
     if (USE_MYSQL) {
-      const [res] = await mysqlPool.query(translateSqlForMySQL(sql), params);
+      const target = _txStore.getStore()?.conn || mysqlPool;
+      const [res] = await target.query(translateSqlForMySQL(sql), params);
       return {
         lastInsertRowid: Number(res.insertId || 0),
         changes: Number(res.affectedRows || 0),
       };
+    }
+    while (!_txStore.getStore() && _sqliteTxActive) {
+      await _sqliteTxQueue;
     }
     const res = sqliteDb.prepare(sql).run(...params);
     return {
@@ -96,10 +113,55 @@ const db = {
     };
   },
 
+  async transaction(fn) {
+    if (_txStore.getStore()) return fn(db);
+    if (USE_MYSQL) {
+      const conn = await mysqlPool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const out = await _txStore.run({ conn }, () => fn(db));
+        await conn.commit();
+        return out;
+      } catch (err) {
+        try {
+          await conn.rollback();
+        } catch (_) {}
+        throw err;
+      } finally {
+        conn.release();
+      }
+    }
+    let release;
+    const prev = _sqliteTxQueue;
+    _sqliteTxQueue = new Promise((r) => {
+      release = r;
+    });
+    await prev;
+    _sqliteTxActive = true;
+    sqliteDb.exec("BEGIN IMMEDIATE");
+    try {
+      const out = await _txStore.run({ sqliteTx: true }, () => fn(db));
+      sqliteDb.exec("COMMIT");
+      return out;
+    } catch (err) {
+      try {
+        sqliteDb.exec("ROLLBACK");
+      } catch (_) {}
+      throw err;
+    } finally {
+      _sqliteTxActive = false;
+      release();
+    }
+  },
+
   async exec(sql) {
     if (USE_MYSQL) {
-      await mysqlPool.query(sql);
+      const target = _txStore.getStore()?.conn || mysqlPool;
+      await target.query(sql);
       return;
+    }
+    while (!_txStore.getStore() && _sqliteTxActive) {
+      await _sqliteTxQueue;
     }
     sqliteDb.exec(sql);
   },
@@ -117,7 +179,7 @@ const MYSQL_TABLES = [
   `CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(191) UNIQUE NOT NULL,
-    email VARCHAR(255) DEFAULT '',
+    email VARCHAR(255) NULL DEFAULT NULL,
     password_hash TEXT NOT NULL,
     full_name VARCHAR(255) DEFAULT '',
     role VARCHAR(32) DEFAULT 'student',
@@ -323,6 +385,7 @@ const MYSQL_TABLES = [
     test_id INT NOT NULL,
     question_id INT NOT NULL,
     q_order INT DEFAULT 1,
+    UNIQUE KEY uq_tq_test_q (test_id, question_id),
     CONSTRAINT fk_tq_test FOREIGN KEY (test_id) REFERENCES tests(id) ON DELETE CASCADE,
     CONSTRAINT fk_tq_q FOREIGN KEY (question_id) REFERENCES prelims_questions(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
@@ -362,13 +425,15 @@ const MYSQL_TABLES = [
     word_count INT DEFAULT 0,
     transcription LONGTEXT NOT NULL,
     ai_report_json LONGTEXT,
+    mentor_faculty_id INT NULL,
     mentor_name VARCHAR(255) DEFAULT '',
     mentor_notes TEXT,
     answer_file VARCHAR(512) DEFAULT '',
     checked_pdf VARCHAR(512) DEFAULT '',
     status VARCHAR(32) DEFAULT 'Pending',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT fk_es_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+    CONSTRAINT fk_es_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    CONSTRAINT fk_es_fac FOREIGN KEY (mentor_faculty_id) REFERENCES faculty(id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS mentor_feedback (
@@ -524,7 +589,17 @@ async function initSchema() {
       } catch (_) {}
     }
     try {
+      await mysqlPool.query("ALTER TABLE users MODIFY COLUMN email VARCHAR(255) NULL DEFAULT NULL");
+      await mysqlPool.query("UPDATE users SET email = NULL WHERE email = ''");
+    } catch (_) {}
+    try {
       await mysqlPool.query("CREATE UNIQUE INDEX idx_users_email_unique ON users(email)");
+    } catch (_) {}
+    try {
+      await mysqlPool.query("ALTER TABLE essay_submissions ADD COLUMN mentor_faculty_id INT NULL");
+    } catch (_) {}
+    try {
+      await mysqlPool.query("CREATE UNIQUE INDEX uq_tq_test_q ON test_questions(test_id, question_id)");
     } catch (_) {}
     return;
   }
@@ -715,7 +790,8 @@ async function initSchema() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       test_id INTEGER NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
       question_id INTEGER NOT NULL REFERENCES prelims_questions(id) ON DELETE CASCADE,
-      q_order INTEGER DEFAULT 1
+      q_order INTEGER DEFAULT 1,
+      UNIQUE (test_id, question_id)
     );
 
     CREATE TABLE IF NOT EXISTS test_attempts (
@@ -749,6 +825,7 @@ async function initSchema() {
       word_count INTEGER DEFAULT 0,
       transcription TEXT NOT NULL,
       ai_report_json TEXT DEFAULT '{}',
+      mentor_faculty_id INTEGER REFERENCES faculty(id) ON DELETE SET NULL,
       mentor_name TEXT DEFAULT '',
       mentor_notes TEXT DEFAULT '',
       answer_file TEXT DEFAULT '',
@@ -894,6 +971,12 @@ async function initSchema() {
     } catch (_) {}
   }
 
+  try {
+    sqliteDb.exec("ALTER TABLE essay_submissions ADD COLUMN mentor_faculty_id INTEGER REFERENCES faculty(id) ON DELETE SET NULL;");
+  } catch (_) {}
+  try {
+    sqliteDb.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tq_test_q ON test_questions(test_id, question_id);");
+  } catch (_) {}
   try {
     sqliteDb.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(lower(email)) WHERE email <> '';");
   } catch (_) {}

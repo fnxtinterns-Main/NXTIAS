@@ -42,21 +42,46 @@ function pruneOldBackups() {
   }
 }
 
+function resolveMysqlBackupConfig(env = process.env) {
+  const dbUrl = (env.DATABASE_URL || "").trim();
+  if (dbUrl && dbUrl.startsWith("mysql")) {
+    const u = new URL(dbUrl);
+    return {
+      host: u.hostname,
+      port: u.port || "3306",
+      user: decodeURIComponent(u.username || ""),
+      password: decodeURIComponent(u.password || ""),
+      database: decodeURIComponent(u.pathname.replace(/^\/+/, "")),
+    };
+  }
+  if ((env.MYSQL_HOST || "").trim()) {
+    return {
+      host: env.MYSQL_HOST.trim(),
+      port: String(env.MYSQL_PORT || 3306),
+      user: env.MYSQL_USER || "",
+      password: env.MYSQL_PASSWORD || "",
+      database: env.MYSQL_DATABASE || "",
+    };
+  }
+  return null;
+}
+
 function runBackup() {
-  if (process.env.MYSQL_HOST) {
+  const mysqlCfg = resolveMysqlBackupConfig(process.env);
+  if (mysqlCfg) {
     const outFile = path.join(BACKUP_DIR, `nxtias-mysql-${stamp}.sql`);
     const args = [
-      `-h${process.env.MYSQL_HOST}`,
-      `-P${process.env.MYSQL_PORT || 3306}`,
-      `-u${process.env.MYSQL_USER}`,
+      `-h${mysqlCfg.host}`,
+      `-P${mysqlCfg.port}`,
+      `-u${mysqlCfg.user}`,
       `--single-transaction`,
       `--routines`,
     ];
     if (process.env.MYSQL_SSL === "true") {
       args.push(process.env.MYSQL_SSL_CA ? `--ssl-ca=${process.env.MYSQL_SSL_CA}` : "--ssl");
     }
-    args.push(process.env.MYSQL_DATABASE);
-    const env = { ...process.env, MYSQL_PWD: process.env.MYSQL_PASSWORD || "" };
+    args.push(mysqlCfg.database);
+    const env = { ...process.env, MYSQL_PWD: mysqlCfg.password };
     const sqlDump = execFileSync("mysqldump", args, { env, maxBuffer: 64 * 1024 * 1024 });
     fs.writeFileSync(outFile, sqlDump);
     const finalFile = encryptBackupIfConfigured(outFile);
@@ -93,4 +118,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { runBackup };
+module.exports = { runBackup, resolveMysqlBackupConfig };

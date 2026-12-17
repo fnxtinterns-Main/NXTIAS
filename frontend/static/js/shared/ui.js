@@ -255,37 +255,136 @@
     startAuto();
   });
 
-  // Registration email validation & OTP resend cooldown
+  // Reusable Real-Time Email Validation (backed by shared /static/js/shared/email_validation.js) + OTP resend cooldown
+  const emailRules = window.NxtEmailRules || {
+    normalizeEmail: function (v) { return String(v || "").trim().toLowerCase(); },
+    isValidEmailFormat: function (v) { return /^[^\s@]+@[^\s@]+\.[a-z]{2,24}$/i.test(String(v || "").trim()); },
+    isDisposableEmail: function () { return false; },
+  };
+  const normalizeEmailValue = emailRules.normalizeEmail;
+  const isValidEmailFormat = emailRules.isValidEmailFormat;
+  const isDisposableEmailHint = emailRules.isDisposableEmail;
+
+  function validateEmailInput(raw, mode) {
+    const val = normalizeEmailValue(raw);
+    const checkMode = mode || "email";
+    if (checkMode === "login") {
+      if (!val) {
+        return { ok: false, showCheck: false, error: "Please enter your email or username." };
+      }
+      if (!val.includes("@")) {
+        return { ok: true, showCheck: false, error: "" };
+      }
+      if (!isValidEmailFormat(val)) {
+        return { ok: false, showCheck: false, error: "Please enter a valid email address." };
+      }
+      return { ok: true, showCheck: true, error: "" };
+    }
+    if (!isValidEmailFormat(val)) {
+      return { ok: false, showCheck: false, error: "Please enter a valid email address." };
+    }
+    if (checkMode === "register" && isDisposableEmailHint(val)) {
+      return { ok: false, showCheck: false, error: "Temporary or disposable email addresses are not allowed." };
+    }
+    return { ok: true, showCheck: true, error: "" };
+  }
+
+  window.NxtEmailValidation = {
+    normalizeEmailValue: normalizeEmailValue,
+    isValidEmailFormat: isValidEmailFormat,
+    isDisposableEmailHint: isDisposableEmailHint,
+    validateEmailInput: validateEmailInput,
+  };
+
   document.addEventListener("DOMContentLoaded", function () {
-    const disposableHints = new Set([
-      "mailinator.com", "tempmail.com", "temp-mail.org", "temp-mail.io",
-      "10minutemail.com", "guerrillamail.com", "yopmail.com", "trashmail.com",
-      "maildrop.cc", "getnada.com", "mohmal.com", "fakeinbox.com", "dispostable.com",
-      "throwawaymail.com", "throwaway.email", "burnermail.io", "sharklasers.com",
-    ]);
-    document.querySelectorAll("[data-reg-email-input]").forEach(function (input) {
+    const fieldControllers = [];
+
+    document.querySelectorAll("[data-email-field], [data-reg-email-input]").forEach(function (input) {
       const form = input.closest("form");
-      const errEl = form ? form.querySelector("[data-reg-email-error]") : null;
-      function checkEmail() {
-        const val = String(input.value || "").trim().toLowerCase();
-        let msg = "";
-        if (val) {
-          const atIdx = val.lastIndexOf("@");
-          const domain = atIdx > 0 ? val.slice(atIdx + 1) : "";
-          if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(val) || val.includes("..")) {
-            msg = "Please enter a valid email address.";
-          } else if (disposableHints.has(domain)) {
-            msg = "Temporary or disposable email addresses are not allowed.";
+      const wrapper = input.parentElement;
+      const mode = input.getAttribute("data-email-mode") || (input.hasAttribute("data-reg-email-input") ? "register" : "email");
+      const errEl =
+        (wrapper && wrapper.parentElement ? wrapper.parentElement.querySelector("[data-email-feedback]") : null) ||
+        (form ? form.querySelector("[data-email-feedback], [data-reg-email-error]") : null);
+      const validBadge =
+        (wrapper ? wrapper.querySelector("[data-email-valid-badge]") : null) ||
+        (form ? form.querySelector("[data-email-valid-badge]") : null);
+      let interacted = false;
+
+      function applyResult(forceShow) {
+        const shouldShow = interacted || Boolean(forceShow);
+        if (!shouldShow) {
+          input.classList.remove("email-input-valid", "email-input-invalid");
+          input.removeAttribute("aria-invalid");
+          if (errEl) {
+            errEl.textContent = "";
+            errEl.classList.add("hidden");
+          }
+          if (validBadge) validBadge.classList.add("hidden");
+          return { ok: true };
+        }
+        const res = validateEmailInput(input.value, mode);
+        input.setCustomValidity(res.ok ? "" : res.error);
+        input.classList.toggle("email-input-invalid", !res.ok);
+        input.classList.toggle("email-input-valid", res.ok && res.showCheck);
+        input.setAttribute("aria-invalid", res.ok ? "false" : "true");
+        if (errEl) {
+          errEl.textContent = res.ok ? "" : res.error;
+          errEl.classList.toggle("hidden", res.ok);
+          errEl.classList.toggle("text-error", !res.ok);
+        }
+        if (validBadge) {
+          validBadge.classList.toggle("hidden", !(res.ok && res.showCheck));
+        }
+        return res;
+      }
+
+      input.addEventListener("input", function () {
+        interacted = true;
+        applyResult(false);
+      });
+      input.addEventListener("blur", function () {
+        interacted = true;
+        applyResult(false);
+      });
+
+      fieldControllers.push({ input: input, form: form, validate: function () { interacted = true; return applyResult(true); } });
+    });
+
+    const handledForms = new Set();
+    fieldControllers.forEach(function (ctrl) {
+      if (!ctrl.form || handledForms.has(ctrl.form)) return;
+      handledForms.add(ctrl.form);
+
+      ctrl.form.querySelectorAll("[data-next-step]").forEach(function (btn) {
+        btn.addEventListener("click", function (e) {
+          const emailCtrls = fieldControllers.filter(function (c) { return c.form === ctrl.form; });
+          for (let i = 0; i < emailCtrls.length; i += 1) {
+            if (!emailCtrls[i].validate().ok) {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+              emailCtrls[i].input.focus();
+              return;
+            }
+          }
+        });
+      });
+
+      ctrl.form.addEventListener("submit", function (e) {
+        const emailCtrls = fieldControllers.filter(function (c) { return c.form === ctrl.form; });
+        for (let i = 0; i < emailCtrls.length; i += 1) {
+          const res = emailCtrls[i].validate();
+          if (!res.ok) {
+            e.preventDefault();
+            emailCtrls[i].input.focus();
+            return;
           }
         }
-        input.setCustomValidity(msg);
-        if (errEl) {
-          errEl.textContent = msg;
-          errEl.classList.toggle("hidden", !msg);
+        if (ctrl.form.hasAttribute("novalidate") && !ctrl.form.checkValidity()) {
+          e.preventDefault();
+          ctrl.form.reportValidity();
         }
-      }
-      input.addEventListener("input", checkEmail);
-      input.addEventListener("blur", checkEmail);
+      });
     });
 
     const resendBtn = document.querySelector("[data-otp-resend-btn]");
