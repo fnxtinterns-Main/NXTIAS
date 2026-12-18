@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const PDFDocument = require("pdfkit");
 const nodemailer = require("nodemailer");
+const { z } = require("zod");
 const { db } = require("./db");
 const { cacheDel, cacheGet, cacheSet } = require("./security");
 
@@ -306,6 +307,19 @@ async function issueAndSendVerificationOtp(user, req, res) {
   return { otpCode, verifyUrl, sent };
 }
 
+const geminiDimSchema = z.number().finite().min(0).max(25);
+const geminiEvalSchema = z.object({
+  grade: z.string().trim().min(1).max(40),
+  dimensionScores: z.object({
+    structureIntroConclusion: geminiDimSchema,
+    contentDepthAndDiversity: geminiDimSchema,
+    constitutionalAndFactualAccuracy: geminiDimSchema,
+    flowAndPresentation: geminiDimSchema,
+  }),
+  strengths: z.array(z.string()).max(20),
+  improvements: z.array(z.string()).max(20),
+});
+
 async function evaluateWithGemini(topic, paperType, essayText) {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
@@ -331,25 +345,28 @@ async function evaluateWithGemini(topic, paperType, essayText) {
     if (!resp.ok) return null;
     const data = await resp.json();
     const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    const parsed = JSON.parse(raw);
-    const d = parsed.dimensionScores || {};
+    if (typeof raw !== "string" || !raw || raw.length > 65536) return null;
+    const checked = geminiEvalSchema.safeParse(JSON.parse(raw));
+    if (!checked.success) return null;
+    const parsed = checked.data;
+    const d = parsed.dimensionScores;
     const sum =
-      Number(d.structureIntroConclusion || 0) +
-      Number(d.contentDepthAndDiversity || 0) +
-      Number(d.constitutionalAndFactualAccuracy || 0) +
-      Number(d.flowAndPresentation || 0);
+      d.structureIntroConclusion +
+      d.contentDepthAndDiversity +
+      d.constitutionalAndFactualAccuracy +
+      d.flowAndPresentation;
     return {
       overallScore: Number(((sum / 100) * 15).toFixed(2)),
       maxScore: 15,
-      grade: String(parsed.grade || "B+"),
+      grade: parsed.grade,
       dimensionScores: {
-        structureIntroConclusion: Number(d.structureIntroConclusion || 0),
-        contentDepthAndDiversity: Number(d.contentDepthAndDiversity || 0),
-        constitutionalAndFactualAccuracy: Number(d.constitutionalAndFactualAccuracy || 0),
-        flowAndPresentation: Number(d.flowAndPresentation || 0),
+        structureIntroConclusion: d.structureIntroConclusion,
+        contentDepthAndDiversity: d.contentDepthAndDiversity,
+        constitutionalAndFactualAccuracy: d.constitutionalAndFactualAccuracy,
+        flowAndPresentation: d.flowAndPresentation,
       },
-      strengths: Array.isArray(parsed.strengths) ? parsed.strengths.slice(0, 6) : ["Clear structure"],
-      improvements: Array.isArray(parsed.improvements) ? parsed.improvements.slice(0, 6) : ["Add more case citations"],
+      strengths: parsed.strengths.slice(0, 6),
+      improvements: parsed.improvements.slice(0, 6),
     };
   } catch {
     return null;

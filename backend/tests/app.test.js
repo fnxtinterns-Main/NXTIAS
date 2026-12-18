@@ -2752,5 +2752,40 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       }).toString(),
     });
     assert.equal((await db.get('SELECT email FROM users WHERE username = ?', `unv_lock_${ts}`)).email, unvEmail);
+
+    // 12. evaluateWithGemini rejects oversized (>65536) and invalid-schema JSON, accepts valid schema
+    const { evaluateWithGemini } = require('../src/services');
+    const origGemKey = process.env.GEMINI_API_KEY;
+    const prevFetch = global.fetch;
+    process.env.GEMINI_API_KEY = 'test_gem_key';
+    try {
+      global.fetch = async () => ({
+        ok: true,
+        json: async () => ({ candidates: [{ content: { parts: [{ text: 'x'.repeat(65537) }] } }] }),
+      });
+      assert.equal(await evaluateWithGemini('Federalism', 'GS-2', 'Sample essay text'), null);
+
+      global.fetch = async () => ({
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ grade: 'A', dimensionScores: { structureIntroConclusion: 30, contentDepthAndDiversity: 20, constitutionalAndFactualAccuracy: 20, flowAndPresentation: 20 }, strengths: ['Good'], improvements: ['More'] }) }] } }],
+        }),
+      });
+      assert.equal(await evaluateWithGemini('Federalism', 'GS-2', 'Sample essay text'), null);
+
+      global.fetch = async () => ({
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ grade: 'A', dimensionScores: { structureIntroConclusion: 20, contentDepthAndDiversity: 20, constitutionalAndFactualAccuracy: 20, flowAndPresentation: 20 }, strengths: ['Clear intro'], improvements: ['Cite SC cases'] }) }] } }],
+        }),
+      });
+      const validEval = await evaluateWithGemini('Federalism', 'GS-2', 'Sample essay text');
+      assert.equal(validEval.grade, 'A');
+      assert.equal(validEval.overallScore, 12);
+    } finally {
+      global.fetch = prevFetch;
+      if (origGemKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = origGemKey;
+    }
   });
 });
