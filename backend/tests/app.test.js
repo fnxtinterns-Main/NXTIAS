@@ -2782,6 +2782,28 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       const validEval = await evaluateWithGemini('Federalism', 'GS-2', 'Sample essay text');
       assert.equal(validEval.grade, 'A');
       assert.equal(validEval.overallScore, 12);
+
+      // Turnstile and Razorpay fetch timeouts fail gracefully with friendly errors
+      const { verifyTurnstile } = require('../src/validation');
+      const prevSite = process.env.TURNSTILE_SITE_KEY;
+      const prevSec = process.env.TURNSTILE_SECRET_KEY;
+      process.env.TURNSTILE_SITE_KEY = 'site_k';
+      process.env.TURNSTILE_SECRET_KEY = 'sec_k';
+      try {
+        global.fetch = async () => {
+          const e = new Error('The operation timed out');
+          e.name = 'TimeoutError';
+          throw e;
+        };
+        const tsTimeout = await verifyTurnstile('tok_123');
+        assert.equal(tsTimeout.ok, false);
+        assert.ok(tsTimeout.error.includes('timed out'));
+      } finally {
+        if (prevSite === undefined) delete process.env.TURNSTILE_SITE_KEY;
+        else process.env.TURNSTILE_SITE_KEY = prevSite;
+        if (prevSec === undefined) delete process.env.TURNSTILE_SECRET_KEY;
+        else process.env.TURNSTILE_SECRET_KEY = prevSec;
+      }
     } finally {
       global.fetch = prevFetch;
       if (origGemKey === undefined) delete process.env.GEMINI_API_KEY;

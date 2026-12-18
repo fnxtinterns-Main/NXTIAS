@@ -67,13 +67,15 @@ async function verifyTurnstile(token, remoteIp = "") {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: body.toString(),
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) return { ok: false, error: "Bot verification service unavailable." };
     const data = await res.json();
     if (!data.success) return { ok: false, error: "Bot verification failed. Please try again." };
     return { ok: true, bypassed: false };
-  } catch {
-    return { ok: false, error: "Bot verification failed. Please try again." };
+  } catch (err) {
+    const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
+    return { ok: false, error: timedOut ? "Bot verification timed out. Please try again." : "Bot verification failed. Please try again." };
   }
 }
 

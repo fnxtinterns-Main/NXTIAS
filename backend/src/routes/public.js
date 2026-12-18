@@ -383,14 +383,24 @@ router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res
     let rzpOrderId = "";
     if (keyId && keySecret) {
       const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-      const r = await fetch("https://api.razorpay.com/v1/orders", {
-        method: "POST",
-        headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: payable * 100, currency: "INR", payment_capture: 1 }),
-      });
-      if (!r.ok) return res.status(502).json({ error: "Payment gateway order creation failed." });
-      const data = await r.json();
-      rzpOrderId = data.id;
+      try {
+        const r = await fetch("https://api.razorpay.com/v1/orders", {
+          method: "POST",
+          headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ amount: payable * 100, currency: "INR", payment_capture: 1 }),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!r.ok) return res.status(502).json({ error: "Payment gateway order creation failed." });
+        const data = await r.json();
+        rzpOrderId = data.id;
+      } catch (err) {
+        const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
+        return res.status(timedOut ? 504 : 502).json({
+          error: timedOut
+            ? "Payment gateway timed out. Please try again shortly."
+            : "Payment gateway order creation failed. Please try again.",
+        });
+      }
     } else if (process.env.NODE_ENV !== "production") {
       rzpOrderId = `order_dev_${crypto.randomBytes(5).toString("hex")}`;
     } else {
@@ -1169,11 +1179,13 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
         redirect_uri: redirectUri,
         grant_type: "authorization_code",
       }).toString(),
+      signal: AbortSignal.timeout(10000),
     });
     if (!tokenRes.ok) throw new Error("Token exchange failed");
     const tokenJson = await tokenRes.json();
     const infoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
       headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+      signal: AbortSignal.timeout(10000),
     });
     if (!infoRes.ok) throw new Error("Userinfo fetch failed");
     const profile = await infoRes.json();
@@ -1244,8 +1256,13 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
 
     const bundle = await issueAuthSession(req, res, user, "oauth_google");
     return res.redirect(safeRedirectTarget(bundle.role, nextUrl));
-  } catch (_) {
-    setFlash(req, "error", "Google OAuth 2.0 authentication failed. Please try again.");
+  } catch (err) {
+    const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
+    setFlash(
+      req,
+      "error",
+      timedOut ? "Google OAuth 2.0 request timed out. Please try again." : "Google OAuth 2.0 authentication failed. Please try again."
+    );
     return res.redirect("/login");
   }
 });
