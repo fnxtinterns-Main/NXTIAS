@@ -29,7 +29,20 @@ function encryptBackupIfConfigured(filePath) {
   return encPath;
 }
 
+const BACKUP_STAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}$/;
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+
+function assertSafeSqliteBackupTarget(outFile, backupStamp = stamp) {
+  if (!BACKUP_STAMP_RE.test(String(backupStamp || ""))) {
+    throw new Error(`Invalid backup timestamp format: ${backupStamp}`);
+  }
+  const absDir = path.resolve(BACKUP_DIR);
+  const absOut = path.resolve(outFile);
+  if (!absOut.startsWith(absDir + path.sep)) {
+    throw new Error(`Refusing SQLite backup outside BACKUP_DIR: ${absOut}`);
+  }
+  return absOut;
+}
 const RETENTION_DAYS = Number(process.env.BACKUP_RETENTION_DAYS || 14);
 
 function pruneOldBackups() {
@@ -95,15 +108,16 @@ function runBackup() {
     throw new Error(`SQLite database not found at ${sqliteSrc}`);
   }
   const outFile = path.join(BACKUP_DIR, `nxtias-sqlite-${stamp}.sqlite3`);
-  if (fs.existsSync(outFile)) fs.unlinkSync(outFile);
+  const safeOutFile = assertSafeSqliteBackupTarget(outFile, stamp);
+  if (fs.existsSync(safeOutFile)) fs.unlinkSync(safeOutFile);
   const { DatabaseSync } = require("node:sqlite");
   const sqlDb = new DatabaseSync(sqliteSrc);
   try {
-    sqlDb.exec(`VACUUM INTO '${outFile.replace(/'/g, "''")}'`);
+    sqlDb.exec(`VACUUM INTO '${safeOutFile.replace(/'/g, "''")}'`);
   } finally {
     sqlDb.close();
   }
-  const finalFile = encryptBackupIfConfigured(outFile);
+  const finalFile = encryptBackupIfConfigured(safeOutFile);
   pruneOldBackups();
   console.log(`SQLite backup saved: ${finalFile}`);
   return finalFile;
@@ -118,4 +132,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { runBackup, resolveMysqlBackupConfig };
+module.exports = { runBackup, resolveMysqlBackupConfig, assertSafeSqliteBackupTarget };

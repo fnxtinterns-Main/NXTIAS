@@ -2837,5 +2837,29 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(last2faRes.status, 429);
     const rl2faHtml = await last2faRes.text();
     assert.ok(rl2faHtml.includes('Too many 2FA attempts. Please wait a minute.'));
+
+    // backup_db.js rejects path traversal and invalid timestamp before VACUUM INTO
+    const { assertSafeSqliteBackupTarget, runBackup } = require('../scripts/backup_db');
+    assert.throws(() => assertSafeSqliteBackupTarget('backend/backups/../evil.sqlite3', '2026-12-19T01-00-00'), /outside BACKUP_DIR/);
+    assert.throws(() => assertSafeSqliteBackupTarget('backend/backups/nxtias-sqlite-bad.sqlite3', '2026-12-19;DROP'), /Invalid backup timestamp/);
+    const prevSqlPath = process.env.SQLITE_PATH;
+    const prevMysqlHost = process.env.MYSQL_HOST;
+    const prevDbUrl = process.env.DATABASE_URL;
+    process.env.MYSQL_HOST = '';
+    process.env.DATABASE_URL = '';
+    process.env.SQLITE_PATH = TEST_DB_PATH;
+    let createdBackup = '';
+    try {
+      createdBackup = runBackup();
+      assert.ok(fs.existsSync(createdBackup));
+    } finally {
+      if (createdBackup && fs.existsSync(createdBackup)) fs.unlinkSync(createdBackup);
+      if (prevSqlPath === undefined) delete process.env.SQLITE_PATH;
+      else process.env.SQLITE_PATH = prevSqlPath;
+      if (prevMysqlHost === undefined) delete process.env.MYSQL_HOST;
+      else process.env.MYSQL_HOST = prevMysqlHost;
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+    }
   });
 });
