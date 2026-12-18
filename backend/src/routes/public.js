@@ -1197,6 +1197,16 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
         setFlash(req, "error", "This account is deactivated.");
         return res.redirect("/login");
       }
+      if (ADMIN_LOGIN_PATH && getUserRole(user) === "admin") {
+        logAudit(req, "ADMIN_OAUTH_BLOCKED_HIDDEN_PATH", "User", user.id);
+        setFlash(req, "error", "Please sign in using the authorized admin login portal.");
+        return res.redirect("/login");
+      }
+      const elig = checkLoginEligibility(user);
+      if (!elig.ok) {
+        setFlash(req, "error", elig.error);
+        return res.status(403).redirect("/login");
+      }
       await db.run(
         "UPDATE users SET oauth_provider = 'google', oauth_sub = ?, email_verified = 1 WHERE id = ?",
         String(profile.sub),
@@ -1206,16 +1216,6 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
         "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified, totp_enabled FROM users WHERE id = ?",
         user.id
       );
-      const elig = checkLoginEligibility(user);
-      if (!elig.ok) {
-        setFlash(req, "error", elig.error);
-        return res.status(403).redirect("/login");
-      }
-      if (ADMIN_LOGIN_PATH && getUserRole(user) === "admin") {
-        logAudit(req, "ADMIN_OAUTH_BLOCKED_HIDDEN_PATH", "User", user.id);
-        setFlash(req, "error", "Please sign in using the authorized admin login portal.");
-        return res.redirect("/login");
-      }
       if (getUserRole(user) === "admin" && user.totp_enabled) {
         if (req.session) {
           req.session.pending2faUserId = user.id;

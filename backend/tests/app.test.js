@@ -651,6 +651,9 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       if (expected.role === 'admin' && ADMIN_LOGIN_TEST_PATH) {
         assert.equal(cbRes.headers.get('location'), '/login');
         assert.equal(c.cookies.get('nxtias_session_key'), undefined);
+        const admDb = await db.get("SELECT oauth_provider, oauth_sub FROM users WHERE username = 'admin'");
+        assert.equal(admDb.oauth_provider || '', '');
+        assert.equal(admDb.oauth_sub || '', '');
         continue;
       }
       assert.equal(cbRes.headers.get('location'), expected.deck);
@@ -664,6 +667,32 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
 
       assert.equal((await c.request(expected.deck)).status, 200);
       assert.equal((await c.request(expected.denied)).status, 403);
+    }
+
+    // 1b. Blocked (Rejected / Unverified) account attempting Google OAuth must not mutate DB fields
+    for (const [tag, verified, apprStatus] of [['rejected', 1, 'Rejected'], ['unverified', 0, 'Approved']]) {
+      const bUname = `oauth_blk_${tag}_${Date.now()}`;
+      const bEmail = `${bUname}@nxtias.in`;
+      await db.run(
+        "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, is_active) VALUES (?, ?, ?, 'Blocked OAuth', 'student', 'faculty', ?, ?, 1)",
+        bUname,
+        bEmail,
+        hashPassword('BlockedOAuth!2026'),
+        apprStatus,
+        verified
+      );
+      mockGoogleProfile = { sub: `goog_blk_${tag}`, email: bEmail, email_verified: true, name: 'Blocked User' };
+      const bc = new Client();
+      const sRes = await bc.request('/auth/oauth/google');
+      const stateTok = new URL(sRes.headers.get('location')).searchParams.get('state');
+      const cbBlk = await bc.request(`/auth/oauth/google/callback?code=valid_code&state=${encodeURIComponent(stateTok)}`);
+      assert.equal(cbBlk.status, 302);
+      assert.equal(cbBlk.headers.get('location'), '/login');
+      assert.equal(bc.cookies.get('nxtias_session_key'), undefined);
+      const afterRow = await db.get('SELECT oauth_provider, oauth_sub, email_verified FROM users WHERE username = ?', bUname);
+      assert.equal(afterRow.oauth_provider || '', '');
+      assert.equal(afterRow.oauth_sub || '', '');
+      assert.equal(afterRow.email_verified, verified);
     }
 
     // 2. RFC 6749 /oauth/token password & refresh_token grants + /api/deck/* RBAC + Session Key header check + revocation
