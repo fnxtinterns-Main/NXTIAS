@@ -933,6 +933,7 @@ module.exports = {
   rotateRefreshSession,
   revokeAuthSession,
   revokeAllUserSessions,
+  clearAuthCookies,
   loadUserMiddleware,
   roleRequired,
   loginRequired,

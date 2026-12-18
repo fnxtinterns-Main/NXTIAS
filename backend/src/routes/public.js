@@ -9,6 +9,7 @@ const {
   cacheDel,
   cacheGet,
   cacheSet,
+  cleanStr,
   createDiskUpload,
   getClientIp,
   getDeckUrl,
@@ -21,6 +22,7 @@ const {
   validateAndSaveUpload,
   verifyMultipartCsrf,
 } = require("../security");
+const { logger } = require("../logger");
 const {
   authenticateIdentifierAsync,
   canResendEmailOtp,
@@ -110,15 +112,6 @@ router.get("/", async (req, res) => {
   );
   const featuredCourses = await db.all("SELECT * FROM courses WHERE is_featured = 1 ORDER BY id LIMIT 3");
   await attachNextBatches(featuredCourses);
-  const mentors = await db.all("SELECT * FROM faculty ORDER BY id LIMIT 4");
-  const prelimsQuestions = (await db.all("SELECT * FROM prelims_questions WHERE is_public = 1 ORDER BY id LIMIT 3")).map((q) => ({
-    ...q,
-    options: safeJsonParse(q.options_json, []),
-    ai: safeJsonParse(q.ai_analysis_json, {}),
-  }));
-  const latestAffairs = await db.all(
-    "SELECT * FROM current_affairs_articles WHERE is_published = 1 ORDER BY published_date DESC, id DESC LIMIT 3"
-  );
   const testimonials = await db.all("SELECT * FROM testimonials WHERE consent_confirmed = 1 ORDER BY id DESC LIMIT 6");
   const counts = {
     courses: (await db.get("SELECT COUNT(*) AS c FROM courses")).c,
@@ -130,7 +123,11 @@ router.get("/", async (req, res) => {
   if (req.query.format === "markdown" || acceptHeader.includes("text/markdown")) {
     const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
     const courseMd = featuredCourses
-      .map((c) => `- **${c.title}** — ₹${Number(c.fee || 0).toLocaleString("en-IN")} + 18% GST ([Enroll](${baseUrl}/courses/${c.slug}))`)
+      .map((c) => {
+        const feeNum = Number(c.fee || 0);
+        const price = feeNum > 0 ? `₹${feeNum.toLocaleString("en-IN")} + 18% GST` : "Free";
+        return `- **${c.title}** — ${price} ([Enroll](${baseUrl}/courses/${c.slug}))`;
+      })
       .join("\n");
     res.setHeader("Content-Type", "text/markdown; charset=utf-8");
     return res.send(
@@ -213,13 +210,13 @@ router.get("/", async (req, res) => {
     ],
   };
 
-  res.render("public/home", { featuredCourses, mentors, prelimsQuestions, latestAffairs, testimonials, counts, faqs: HOME_FAQS, pageJsonLd });
+  res.render("public/home", { featuredCourses, testimonials, counts, faqs: HOME_FAQS, pageJsonLd });
 });
 
 router.get("/courses", async (req, res) => {
-  const stage = (req.query.stage || "").trim();
-  const mode = (req.query.mode || "").trim();
-  const q = (req.query.q || "").trim();
+  const stage = cleanStr(req.query.stage);
+  const mode = cleanStr(req.query.mode);
+  const q = cleanStr(req.query.q);
   let sql = "SELECT * FROM courses WHERE 1=1";
   const params = [];
   if (stage) { sql += " AND stage = ?"; params.push(stage); }
@@ -235,11 +232,6 @@ router.get("/courses/:slug", async (req, res) => {
   const course = await db.get("SELECT * FROM courses WHERE slug = ?", req.params.slug);
   if (!course) return res.status(404).render("errors/404");
   const batches = await db.all("SELECT * FROM batches WHERE course_id = ? ORDER BY start_date", course.id);
-  const facultyList = await db.all(
-    "SELECT f.* FROM faculty f JOIN course_faculty cf ON cf.faculty_id = f.id WHERE cf.course_id = ?",
-    course.id
-  );
-  const related = await db.all("SELECT * FROM courses WHERE id != ? ORDER BY id LIMIT 3", course.id);
   const schemaJson = JSON.stringify({
     "@context": "https://schema.org",
     "@type": "Course",
@@ -247,7 +239,7 @@ router.get("/courses/:slug", async (req, res) => {
     description: course.description,
     provider: { "@type": "Organization", name: "NXT IAS Academy", sameAs: "https://nxtias.in" },
   }).replace(/<\//g, "<\\/");
-  res.render("public/course_detail", { course, batches, facultyList, related, schemaJson });
+  res.render("public/course_detail", { course, batches, schemaJson });
 });
 
 router.get("/courses/:slug/poster", async (req, res) => {
@@ -261,8 +253,9 @@ router.get("/courses/:slug/enroll", loginRequired, async (req, res) => {
   const course = await db.get("SELECT * FROM courses WHERE slug = ?", req.params.slug);
   if (!course) return res.status(404).render("errors/404");
   const batches = await db.all("SELECT * FROM batches WHERE course_id = ? ORDER BY start_date", course.id);
-  const couponCode = (req.query.coupon || "").trim();
-  const selectedBatchId = /^\d+$/.test(req.query.batch_id || "") ? Number(req.query.batch_id) : null;
+  const couponCode = cleanStr(req.query.coupon);
+  const rawBatchId = cleanStr(req.query.batch_id);
+  const selectedBatchId = /^\d+$/.test(rawBatchId) ? Number(rawBatchId) : null;
   const { discount, code, msg } = await calculateCouponDiscount(course.fee, couponCode, req.user.id);
   const { gstAmount, finalAmount } = computeCheckoutTotals(course.fee, discount);
   const hasOpenBatch = batches.some((b) => b.seats_total - b.seats_filled > 0);
@@ -310,9 +303,10 @@ router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res
       return res.status(400).json({ error: "This batch is full." });
     }
 
-    const couponCode = (req.body.coupon_code || "").trim();
-    const referralCode = (req.body.referral_code || "").trim().toUpperCase().slice(0, 40);
-    const { discount, code } = await calculateCouponDiscount(course.fee, couponCode, req.user.id);
+    const couponCode = cleanStr(req.body.coupon_code);
+    const referralCode = cleanStr(req.body.referral_code, 40).toUpperCase();
+    const { discount, code } =
+      course.fee > 0 ? await calculateCouponDiscount(course.fee, couponCode, req.user.id) : { discount: 0, code: "" };
     const { finalAmount } = computeCheckoutTotals(course.fee, discount);
     if (finalAmount === 0) {
       const txRes = await db.transaction(async () => {
@@ -424,6 +418,11 @@ router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res
               batch.id
             )
           ).lastInsertRowid;
+      // Supersede prior unpaid 'Created' orders for this same batch so old orders cannot replay single-use coupons
+      await db.run(
+        "UPDATE payments SET status = 'Cancelled' WHERE enrollment_id = ? AND status = 'Created'",
+        enrId
+      );
       const invNo = `NXTIAS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
       const payRes = await db.run(
         "INSERT INTO payments (enrollment_id, razorpay_order_id, amount, discount_amount, coupon_code, referral_code, status, invoice_number) VALUES (?, ?, ?, ?, ?, ?, 'Created', ?)",
@@ -445,15 +444,18 @@ router.post("/courses/:slug/enroll/create-order", loginRequired, async (req, res
 });
 
 router.post("/courses/:slug/enroll/verify", loginRequired, async (req, res) => {
-  const orderId = (req.body.razorpay_order_id || "").trim();
-  const paymentId = (req.body.razorpay_payment_id || "").trim();
-  const signature = (req.body.razorpay_signature || "").trim();
+  const orderId = cleanStr(req.body.razorpay_order_id);
+  const paymentId = cleanStr(req.body.razorpay_payment_id);
+  const signature = cleanStr(req.body.razorpay_signature);
   const pay = await db.get(
     "SELECT p.* FROM payments p JOIN enrollments e ON e.id = p.enrollment_id WHERE p.razorpay_order_id = ? AND e.user_id = ?",
     orderId,
     req.user.id
   );
   if (!pay) return res.status(404).json({ error: "Payment record not found." });
+  if (pay.status === "Refunded" || pay.status === "Cancelled") {
+    return res.status(400).json({ error: "This payment order has already been cancelled or refunded." });
+  }
 
   if (!verifyRazorpaySignature(orderId, paymentId, signature)) {
     await db.run("UPDATE payments SET status = 'Failed' WHERE id = ? AND status = 'Created'", pay.id);
@@ -495,9 +497,9 @@ async function getFreeCurrentAffairsIds() {
 
 router.get("/current-affairs", async (req, res) => {
   const hasAccess = await hasPaidBatchAccess(req.user);
-  const category = (req.query.category || "").trim();
-  const q = (req.query.q || "").trim();
-  const onlyBookmarked = req.query.bookmarked === "1";
+  const category = cleanStr(req.query.category);
+  const q = cleanStr(req.query.q);
+  const onlyBookmarked = cleanStr(req.query.bookmarked) === "1";
   let bookmarkedIds = new Set();
   if (req.user) {
     for (const r of await db.all("SELECT article_id FROM article_bookmarks WHERE user_id = ?", req.user.id)) {
@@ -547,13 +549,12 @@ router.get("/resources", (req, res) => res.render("public/resources"));
 
 router.get("/ai-pilot", async (req, res) => {
   const hasAccess = await hasPaidBatchAccess(req.user);
-  const subject = (req.query.subject || "").trim();
+  const subject = cleanStr(req.query.subject);
   const totalQuestions = (await db.get("SELECT COUNT(*) AS cnt FROM prelims_questions WHERE is_public = 1")).cnt;
   if (!hasAccess) {
     return res.render("public/ai_pilot", {
       questions: [],
       selectedSubject: subject,
-      publishedTests: [],
       hasAccess: false,
       totalQuestions,
     });
@@ -568,11 +569,7 @@ router.get("/ai-pilot", async (req, res) => {
     ai: safeJsonParse(q.ai_analysis_json, {}),
     isLocked: false,
   }));
-  const publishedTests = (await db.all("SELECT * FROM tests WHERE is_published = 1 ORDER BY id DESC LIMIT 4")).map((t) => ({
-    ...t,
-    isLocked: false,
-  }));
-  res.render("public/ai_pilot", { questions, selectedSubject: subject, publishedTests, hasAccess: true, totalQuestions });
+  res.render("public/ai_pilot", { questions, selectedSubject: subject, hasAccess: true, totalQuestions });
 });
 
 async function handleEssaySubmit(req, res, redirectTarget) {
@@ -589,9 +586,13 @@ async function handleEssaySubmit(req, res, redirectTarget) {
     }
     answerRel = up.relPath;
   }
-  const topic = (req.body.topic || "Digital Public Infrastructure & Inclusive Governance").trim();
-  const paperType = (req.body.paper_type || "GS-2").trim();
-  const essayText = (req.body.essay_text || "").trim();
+  const topic = cleanStr(req.body?.topic) || "Digital Public Infrastructure & Inclusive Governance";
+  const paperType = cleanStr(req.body?.paper_type) || "GS-2";
+  const essayText = cleanStr(req.body?.essay_text);
+  if (!essayText && !answerRel) {
+    setFlash(req, "error", "Please write your answer or upload an answer sheet PDF/image.");
+    return res.redirect(redirectTarget);
+  }
   const wordCount = essayText ? essayText.split(/\s+/).length : 0;
 
   const txOut = await db.transaction(async () => {
@@ -637,11 +638,16 @@ async function handleEssaySubmit(req, res, redirectTarget) {
     try {
       const report = essayText ? await evaluateWithGemini(topic, paperType, essayText) : null;
       if (report) {
-        await db.run("UPDATE essay_submissions SET ai_report_json = ?, status = 'Awaiting mentor review' WHERE id = ?", JSON.stringify(report), subId);
+        await db.run(
+          "UPDATE essay_submissions SET ai_report_json = ?, status = 'Awaiting mentor review' WHERE id = ? AND status = 'Pending'",
+          JSON.stringify(report),
+          subId
+        );
       } else {
-        await db.run("UPDATE essay_submissions SET status = 'Awaiting mentor review' WHERE id = ?", subId);
+        await db.run("UPDATE essay_submissions SET status = 'Awaiting mentor review' WHERE id = ? AND status = 'Pending'", subId);
       }
-    } catch (_) {
+    } catch (err) {
+      logger.error({ errName: err?.name, subId }, "Background Gemini evaluation failed");
       try {
         await db.run("UPDATE essay_submissions SET status = 'Awaiting mentor review' WHERE id = ? AND status = 'Pending'", subId);
       } catch (__) {}
@@ -669,7 +675,8 @@ router.get("/contact", async (req, res) => {
   res.render("public/contact", { courses });
 });
 router.post("/contact", async (req, res) => {
-  if ((req.body.website || "").trim()) {
+  const body = req.body || {};
+  if (cleanStr(body.website)) {
     setFlash(req, "success", "Thank you! Our academic counsellor will contact you within 24 hours.");
     return res.redirect("/contact");
   }
@@ -678,17 +685,22 @@ router.post("/contact", async (req, res) => {
     setFlash(req, "error", "Too many requests from this network. Please try again shortly.");
     return res.redirect("/contact");
   }
-  const ts = await verifyTurnstile(req.body["cf-turnstile-response"], ip);
+  const ts = await verifyTurnstile(body["cf-turnstile-response"], ip);
   if (!ts.ok) {
     setFlash(req, "error", ts.error);
     return res.redirect("/contact");
   }
-  const parsedContact = parseWithSchema(contactSchema, req.body);
-  const fullName = sanitizePlainText(req.body.full_name || "", 140);
-  const phone = (req.body.phone || "").trim();
-  const email = (req.body.email || "").trim();
-  const courseId = /^\d+$/.test(req.body.course_id || "") ? Number(req.body.course_id) : null;
-  const mode = sanitizePlainText(req.body.preferred_mode || "Online", 30) || "Online";
+  const parsedContact = parseWithSchema(contactSchema, body);
+  const fullName = sanitizePlainText(cleanStr(body.full_name), 140);
+  const phone = cleanStr(body.phone);
+  const email = cleanStr(body.email);
+  const rawCourseId = cleanStr(body.course_id);
+  const courseId = /^\d+$/.test(rawCourseId) ? Number(rawCourseId) : null;
+  if (courseId && !(await db.get("SELECT 1 FROM courses WHERE id = ?", courseId))) {
+    setFlash(req, "error", "Selected course does not exist.");
+    return res.redirect("/contact");
+  }
+  const mode = sanitizePlainText(cleanStr(body.preferred_mode) || "Online", 30) || "Online";
   if (!parsedContact.ok || fullName.length < 2 || phone.replace(/\D/g, "").length < 10) {
     setFlash(req, "error", parsedContact.error || "Please enter your full name and a valid 10-digit phone number.");
     return res.redirect("/contact");
@@ -730,7 +742,6 @@ router.get("/verify-email", async (req, res) => {
   const wasUnverified = !existing.email_verified;
   await db.run("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = lower(?)", verified.userId, verified.email);
   await db.run("UPDATE email_otps SET consumed = 1 WHERE user_id = ? AND consumed = 0", verified.userId);
-  cacheDel(`reg_otp:${verified.email.toLowerCase()}`);
   if (wasUnverified) {
     const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
     sendWelcomeEmail({ to: existing.email, name: existing.full_name || existing.username, siteUrl: baseOrigin });
@@ -752,8 +763,8 @@ router.get("/verify-otp", async (req, res) => {
 });
 
 router.post("/verify-otp", async (req, res) => {
-  const email = normalizeEmail(req.body.email || "");
-  const otp = String(req.body.otp || "").trim();
+  const email = normalizeEmail(cleanStr(req.body?.email));
+  const otp = cleanStr(req.body?.otp);
   const ip = getClientIp(req);
   const cooldown = email ? await canResendEmailOtp(email) : { ok: true, waitSeconds: 0 };
   if (isRateLimited(`rl:otp:${ip}`, 10, 60)) {
@@ -766,7 +777,6 @@ router.post("/verify-otp", async (req, res) => {
     res.locals.flashes = [{ type: "error", text: result.error }];
     return res.status(result.status).render("public/verify_otp", { email, cooldownSeconds: cooldown.waitSeconds || 0 });
   }
-  cacheDel(`reg_otp:${email}`);
   const uRow = await db.get("SELECT id, username, email, full_name, requested_role FROM users WHERE id = ?", result.userId);
   if (uRow) {
     const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
@@ -825,12 +835,19 @@ router.post("/verify-otp/change-email", async (req, res) => {
   }
   const newEmail = emailCheck.email;
   const uRow = await db.get(
-    "SELECT id, username, email, full_name, password_hash, email_verified FROM users WHERE lower(email) = lower(?)",
+    "SELECT id, username, email, full_name, password_hash, email_verified FROM users WHERE lower(email) = lower(?) AND is_active = 1",
     currentEmail
   );
   if (!uRow || uRow.email_verified) {
     setFlash(req, "error", "Invalid current email, password, or account is already verified.");
     return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
+  }
+  if (newEmail === normalizeEmail(uRow.email)) {
+    const cd = await canResendEmailOtp(currentEmail);
+    if (!cd.ok) {
+      setFlash(req, "error", `Please wait ${cd.waitSeconds}s before requesting another OTP.`);
+      return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
+    }
   }
   const lockId = `u:${uRow.id}`;
   const lockKey = `auth_lock:${lockId}`;
@@ -855,14 +872,21 @@ router.post("/verify-otp/change-email", async (req, res) => {
   }
   clearAuthLockout([lockId, uRow.username, uRow.email], ip);
   const txRes = await db.transaction(async () => {
+    const fresh = await db.get("SELECT email_verified FROM users WHERE id = ? AND is_active = 1", uRow.id);
+    if (!fresh || fresh.email_verified) return { alreadyVerified: true };
     if (newEmail !== normalizeEmail(uRow.email)) {
       const dup = await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?) AND id <> ?", newEmail, uRow.id);
       if (dup) return { dup: true };
-      await db.run("UPDATE users SET email = ? WHERE id = ? AND email_verified = 0", newEmail, uRow.id);
+      const upd = await db.run("UPDATE users SET email = ? WHERE id = ? AND email_verified = 0", newEmail, uRow.id);
+      if (!upd.changes) return { alreadyVerified: true };
     }
     const { otpCode } = await createEmailOtp(uRow.id, newEmail);
     return { dup: false, otpCode };
   });
+  if (txRes.alreadyVerified) {
+    setFlash(req, "info", "Your email is already verified. Please sign in.");
+    return res.redirect("/login");
+  }
   if (txRes.dup) {
     setFlash(req, "error", "Unable to update email address. Please use a different valid email.");
     return res.redirect(`/verify-otp?email=${encodeURIComponent(currentEmail)}`);
@@ -870,9 +894,15 @@ router.post("/verify-otp/change-email", async (req, res) => {
   const updatedUser = { ...uRow, email: newEmail };
   const baseOrigin = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
   const verifyUrl = `${baseOrigin}/verify-email?token=${encodeURIComponent(createEmailVerifyToken(updatedUser))}`;
-  sendOtpEmail({ to: newEmail, name: uRow.full_name || uRow.username, otpCode: txRes.otpCode, verifyUrl });
+  const sent = await sendOtpEmail({ to: newEmail, name: uRow.full_name || uRow.username, otpCode: txRes.otpCode, verifyUrl });
   logAudit(req, "REGISTRATION_EMAIL_UPDATED", "User", uRow.id);
-  setFlash(req, "success", `Email updated to ${newEmail}. A fresh 6-digit OTP has been sent.`);
+  setFlash(
+    req,
+    sent ? "success" : "warning",
+    sent
+      ? `Email updated to ${newEmail}. A fresh 6-digit OTP has been sent.`
+      : `Email updated to ${newEmail}, but OTP delivery failed. Click Resend OTP shortly.`
+  );
   return res.redirect(`/verify-otp?email=${encodeURIComponent(newEmail)}`);
 });
 
@@ -901,9 +931,9 @@ function renderLoginPage(req, res, adminLoginOnly = false) {
 async function handleLogin(req, res, adminLoginOnly = false) {
   if (adminLoginOnly) {
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
-    if ((req.body.action || "login").trim() !== "login") return res.sendStatus(404);
+    if ((cleanStr(req.body?.action) || "login") !== "login") return res.sendStatus(404);
   }
-  const action = (req.body.action || "login").trim();
+  const action = cleanStr(req.body?.action) || "login";
   const oauthGoogleEnabled = Boolean((process.env.GOOGLE_CLIENT_ID || "").trim() && (process.env.GOOGLE_CLIENT_SECRET || "").trim());
 
   let user = null;
@@ -927,12 +957,12 @@ async function handleLogin(req, res, adminLoginOnly = false) {
         loginAction: "/login",
       });
     }
-    const username = (req.body.username || "").trim();
-    const emailCheck = validateRegistrationEmail(req.body.email || "");
+    const username = cleanStr(req.body?.username);
+    const emailCheck = validateRegistrationEmail(cleanStr(req.body?.email));
     const email = emailCheck.email;
-    const password = String(req.body.password || "");
-    const fullName = sanitizePlainText(req.body.full_name || "", 120);
-    const rawRole = (req.body.requested_role || "").trim().toLowerCase();
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    const fullName = sanitizePlainText(cleanStr(req.body?.full_name), 120);
+    const rawRole = cleanStr(req.body?.requested_role).toLowerCase();
     if (!emailCheck.ok) {
       setFlash(req, "error", emailCheck.error);
       return res.redirect("/login");
@@ -1035,9 +1065,9 @@ async function handleLogin(req, res, adminLoginOnly = false) {
   }
 
   if (adminLoginOnly && getUserRole(user) !== "admin") {
-    setFlash(req, "error", "Invalid credentials or account temporarily locked.");
+    res.locals.flashes = [{ type: "error", text: "Invalid credentials or account temporarily locked." }];
     return res.status(200).render("public/login", {
-      nextUrl: req.body.next || "",
+      nextUrl: cleanStr(req.body?.next),
       oauthGoogleEnabled: false,
       adminLoginOnly: true,
       loginAction: ADMIN_LOGIN_PATH,
@@ -1141,14 +1171,19 @@ router.get("/auth/oauth/google", (req, res) => {
   return req.session.save(() => res.redirect(targetUrl));
 });
 
+function flashRedirect(req, res, target, type, text) {
+  setFlash(req, type, text);
+  if (req.session) return req.session.save(() => res.redirect(302, target));
+  return res.redirect(302, target);
+}
+
 router.get("/auth/oauth/google/callback", async (req, res) => {
   const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
   const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || "").trim();
   if (!clientId || !clientSecret) {
-    setFlash(req, "error", "Google OAuth 2.0 is not configured.");
-    return res.redirect("/login");
+    return flashRedirect(req, res, "/login", "error", "Google OAuth 2.0 is not configured.");
   }
-  const state = String(req.query.state || "").trim();
+  const state = cleanStr(req.query.state);
   const expectedState = req.session?.oauthState || "";
   const nextUrl = req.session?.oauthNext || "";
   if (req.session) {
@@ -1158,16 +1193,14 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
   if (!state || !expectedState || state !== expectedState) {
     return res.status(403).send("OAuth 2.0 state verification failed.");
   }
-  const code = String(req.query.code || "").trim();
+  const code = cleanStr(req.query.code);
   if (!code) {
-    setFlash(req, "error", "OAuth 2.0 authorization cancelled or missing code.");
-    return res.redirect("/login");
+    return flashRedirect(req, res, "/login", "error", "OAuth 2.0 authorization cancelled or missing code.");
   }
   try {
     const redirectUri = getOAuthRedirectUri(req, res);
     if (!redirectUri) {
-      setFlash(req, "error", "Google OAuth 2.0 callback URL is not configured on this server.");
-      return res.redirect("/login");
+      return flashRedirect(req, res, "/login", "error", "Google OAuth 2.0 callback URL is not configured on this server.");
     }
     const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
@@ -1189,11 +1222,11 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
     });
     if (!infoRes.ok) throw new Error("Userinfo fetch failed");
     const profile = await infoRes.json();
-    if (!profile.sub || !profile.email || profile.email_verified === false) {
-      setFlash(req, "error", "Verified Google email is required to sign in.");
-      return res.redirect("/login");
+    if (!profile.sub || !profile.email || profile.email_verified !== true) {
+      return flashRedirect(req, res, "/login", "error", "Verified Google email is required to sign in.");
     }
 
+    const normProfileEmail = normalizeEmail(profile.email);
     let user =
       (await db.get(
         "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified, totp_enabled FROM users WHERE oauth_provider = 'google' AND oauth_sub = ?",
@@ -1201,24 +1234,20 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
       )) ||
       (await db.get(
         "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified, totp_enabled FROM users WHERE lower(email) = lower(?)",
-        normalizeEmail(profile.email)
+        normProfileEmail
       ));
 
     if (user) {
       if (!user.is_active) {
-        setFlash(req, "error", "This account is deactivated.");
-        return res.redirect("/login");
+        return flashRedirect(req, res, "/login", "error", "This account is deactivated.");
       }
       if (ADMIN_LOGIN_PATH && getUserRole(user) === "admin") {
         logAudit(req, "ADMIN_OAUTH_BLOCKED_HIDDEN_PATH", "User", user.id);
-        setFlash(req, "error", "Please sign in using the authorized admin login portal.");
-        return res.redirect("/login");
+        return flashRedirect(req, res, "/login", "error", "Please sign in using the authorized admin login portal.");
       }
       const elig = checkLoginEligibility(user);
       if (!elig.ok) {
-        setFlash(req, "error", elig.error);
-        if (req.session) return req.session.save(() => res.redirect(302, "/login"));
-        return res.redirect(302, "/login");
+        return flashRedirect(req, res, "/login", "error", elig.error);
       }
       await db.run(
         "UPDATE users SET oauth_provider = 'google', oauth_sub = ?, email_verified = 1 WHERE id = ?",
@@ -1239,32 +1268,53 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
       }
     } else {
       const baseUname = String(profile.email).split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").slice(0, 20) || "aspirant";
-      const uname = `${baseUname}_${crypto.randomBytes(2).toString("hex")}`;
-      const r = await db.run(
-        "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, dpdpa_consent, dpdpa_consent_at, oauth_provider, oauth_sub) VALUES (?, ?, ?, ?, 'student', 'student', 'Approved', 1, 1, ?, 'google', ?)",
-        uname,
-        normalizeEmail(profile.email),
-        await hashPasswordArgon2(crypto.randomBytes(24).toString("hex")),
-        String(profile.name || uname).trim(),
-        new Date().toISOString(),
-        String(profile.sub)
-      );
-      user = await db.get(
-        "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?",
-        r.lastInsertRowid
-      );
+      const pwPlaceholder = await hashPasswordArgon2(crypto.randomBytes(24).toString("hex"));
+      const fullName = String(profile.name || baseUname).trim();
+      const nowIso = new Date().toISOString();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const uname = `${baseUname}_${crypto.randomBytes(4).toString("hex")}`;
+        try {
+          const r = await db.run(
+            "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, dpdpa_consent, dpdpa_consent_at, oauth_provider, oauth_sub) VALUES (?, ?, ?, ?, 'student', 'student', 'Approved', 1, 1, ?, 'google', ?)",
+            uname,
+            normProfileEmail,
+            pwPlaceholder,
+            fullName,
+            nowIso,
+            String(profile.sub)
+          );
+          user = await db.get(
+            "SELECT id, username, email, full_name, role, is_staff, is_active, email_verified FROM users WHERE id = ?",
+            r.lastInsertRowid
+          );
+          break;
+        } catch (insErr) {
+          const existingRace = await db.get(
+            "SELECT id, username, email, full_name, role, requested_role, approval_status, is_staff, is_active, email_verified FROM users WHERE lower(email) = lower(?)",
+            normProfileEmail
+          );
+          if (existingRace) {
+            if (!existingRace.is_active) return flashRedirect(req, res, "/login", "error", "This account is deactivated.");
+            user = existingRace;
+            break;
+          }
+          if (attempt === 1) throw insErr;
+        }
+      }
     }
 
     const bundle = await issueAuthSession(req, res, user, "oauth_google");
     return res.redirect(safeRedirectTarget(bundle.role, nextUrl));
   } catch (err) {
+    logger.warn({ errName: err?.name, errMsg: err?.message }, "Google OAuth callback error");
     const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
-    setFlash(
+    return flashRedirect(
       req,
+      res,
+      "/login",
       "error",
       timedOut ? "Google OAuth 2.0 request timed out. Please try again." : "Google OAuth 2.0 authentication failed. Please try again."
     );
-    return res.redirect("/login");
   }
 });
 

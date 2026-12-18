@@ -5,7 +5,7 @@ const path = require("path");
 const express = require("express");
 const { db } = require("../db");
 const { getTeacherFaculty, teacherRequired } = require("../auth");
-const { ALLOWED_DOC_EXT, ALLOWED_VIDEO_EXT, createDiskUpload, removeMediaFile, safeJsonParse, serveProtectedMedia, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
+const { ALLOWED_DOC_EXT, ALLOWED_VIDEO_EXT, cleanStr, createDiskUpload, removeMediaFile, safeJsonParse, serveProtectedMedia, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
 const { publishCurrentAffairsArticle, sendEmail } = require("../services");
 
 const router = express.Router();
@@ -54,40 +54,43 @@ router.post("/go-live", teacherRequired, async (req, res) => {
   const session = await db.get("SELECT * FROM class_sessions WHERE id = ?", Number(req.body.session_id));
   if (!session) return res.status(404).send("Not found");
   if (!fac || session.faculty_id !== fac.id) return res.status(403).send("You can only manage your own class sessions.");
-  const liveUrl = (req.body.live_url || "").trim();
+  const liveUrl = cleanStr(req.body?.live_url);
   if (!/^https?:\/\/.+/.test(liveUrl)) {
     setFlash(req, "error", "Live URL must be a valid https:// or http:// link.");
     return res.redirect("/teacher/go-live");
   }
+  const wasLive = Boolean(session.is_live_now);
   await db.run("UPDATE class_sessions SET mode = 'Live', is_live_now = 1, live_url = ? WHERE id = ?", liveUrl, session.id);
 
-  const enrolled = await db.all(
-    "SELECT u.id, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id = ? AND e.status = 'Active'",
-    session.batch_id
-  );
-  const emails = [];
-  if (enrolled.length) {
-    const notifTitle = `Live Class Started: ${session.title}`;
-    const notifMsg = "Join now from your Student Dashboard.";
-    for (let i = 0; i < enrolled.length; i += 200) {
-      const chunk = enrolled.slice(i, i + 200);
-      const placeholders = chunk.map(() => "(?, ?, ?)").join(", ");
-      const params = [];
-      for (const stu of chunk) {
-        params.push(stu.id, notifTitle, notifMsg);
-        if (stu.email) emails.push(stu.email);
+  if (!wasLive) {
+    const enrolled = await db.all(
+      "SELECT u.id, u.email FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id = ? AND e.status = 'Active'",
+      session.batch_id
+    );
+    const emails = [];
+    if (enrolled.length) {
+      const notifTitle = `Live Class Started: ${session.title}`;
+      const notifMsg = "Join now from your Student Dashboard.";
+      for (let i = 0; i < enrolled.length; i += 200) {
+        const chunk = enrolled.slice(i, i + 200);
+        const placeholders = chunk.map(() => "(?, ?, ?)").join(", ");
+        const params = [];
+        for (const stu of chunk) {
+          params.push(stu.id, notifTitle, notifMsg);
+          if (stu.email) emails.push(stu.email);
+        }
+        await db.run(`INSERT INTO notifications (user_id, title, message) VALUES ${placeholders}`, ...params);
       }
-      await db.run(`INSERT INTO notifications (user_id, title, message) VALUES ${placeholders}`, ...params);
     }
-  }
-  if (emails.length) {
-    for (let i = 0; i < emails.length; i += 45) {
-      sendEmail({
-        to: process.env.DEFAULT_FROM_EMAIL || "NXT IAS <noreply@nxtias.in>",
-        bcc: emails.slice(i, i + 45),
-        subject: `Live Now: ${session.title} — NXT IAS`,
-        text: `Your live class '${session.title}' has started. Log in to your Student Dashboard to join.`,
-      });
+    if (emails.length) {
+      for (let i = 0; i < emails.length; i += 45) {
+        await sendEmail({
+          to: process.env.DEFAULT_FROM_EMAIL || "NXT IAS <noreply@nxtias.in>",
+          bcc: emails.slice(i, i + 45),
+          subject: `Live Now: ${session.title} — NXT IAS`,
+          text: `Your live class '${session.title}' has started. Log in to your Student Dashboard to join.`,
+        });
+      }
     }
   }
   setFlash(req, "success", `LIVE STARTED: '${session.title}'!`);
@@ -117,12 +120,16 @@ router.post("/recordings", teacherRequired, videoUpload.single("video_file"), ve
   const session = await db.get("SELECT * FROM class_sessions WHERE id = ?", Number(req.body.session_id));
   if (!session) return res.status(404).send("Not found");
   if (!fac || session.faculty_id !== fac.id) return res.status(403).send("Forbidden");
-  const videoUrl = (req.body.video_url || "").trim();
+  const videoUrl = cleanStr(req.body?.video_url);
   if (videoUrl && !/^https?:\/\/.+/i.test(videoUrl)) {
     setFlash(req, "error", "Recording URL must start with https:// or http://.");
     return res.redirect("/teacher/recordings");
   }
-  const duration = Math.max(1, Number(req.body.duration_minutes || 120) || 120);
+  if (!videoUrl && !req.file) {
+    setFlash(req, "error", "Please enter a Recording URL or upload a video file.");
+    return res.redirect("/teacher/recordings");
+  }
+  const duration = Math.max(1, Number(req.body?.duration_minutes || 120) || 120);
   const existingRec = await db.get("SELECT video_file FROM recordings WHERE session_id = ?", session.id);
   let videoRel = "";
   if (req.file) {
@@ -134,13 +141,13 @@ router.post("/recordings", teacherRequired, videoUpload.single("video_file"), ve
     videoRel = up.relPath;
   }
   await db.run(
-    "INSERT INTO recordings (session_id, video_url, video_file, duration_minutes) VALUES (?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET video_url = excluded.video_url, video_file = CASE WHEN excluded.video_file != '' THEN excluded.video_file ELSE recordings.video_file END, duration_minutes = excluded.duration_minutes",
+    "INSERT INTO recordings (session_id, video_url, video_file, duration_minutes) VALUES (?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET video_url = excluded.video_url, video_file = excluded.video_file, duration_minutes = excluded.duration_minutes",
     session.id,
     videoUrl,
     videoRel,
     duration
   );
-  if (videoRel && existingRec?.video_file && existingRec.video_file !== videoRel) {
+  if (existingRec?.video_file && existingRec.video_file !== videoRel) {
     removeMediaFile(existingRec.video_file);
   }
   setFlash(req, "success", `Recording saved for '${session.title}'.`);
@@ -171,7 +178,8 @@ router.post("/notes", teacherRequired, docUpload.single("notes_file"), verifyMul
     oldNotesToRemove = session.notes_file || "";
     notesRel = up.relPath;
   }
-  const notesUrl = req.body.notes_url !== undefined ? String(req.body.notes_url).trim() : String(session.notes_url || "").trim();
+  const rawNotesUrl = cleanStr(req.body?.notes_url);
+  const notesUrl = rawNotesUrl || (req.file ? String(session.notes_url || "").trim() : "");
   if (notesUrl && !/^https?:\/\/.+/i.test(notesUrl)) {
     if (notesRel && notesRel !== session.notes_file) removeMediaFile(notesRel);
     setFlash(req, "error", "Notes URL must start with https:// or http://.");
@@ -188,7 +196,7 @@ router.get("/attendance", teacherRequired, async (req, res) => {
   const sessions = fac
     ? await db.all("SELECT s.*, b.name AS batch_name FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.faculty_id = ? ORDER BY s.session_date DESC LIMIT 25", fac.id)
     : [];
-  const rawSid = (req.query.session_id || "").trim();
+  const rawSid = cleanStr(req.query.session_id);
   const selectedSession = (/^\d+$/.test(rawSid) ? sessions.find((s) => String(s.id) === rawSid) : sessions[0]) || null;
   const sessionStudents = selectedSession
     ? await db.all(
@@ -197,14 +205,7 @@ router.get("/attendance", teacherRequired, async (req, res) => {
         selectedSession.batch_id
       )
     : [];
-  const batchIds = [...new Set(sessions.map((s) => s.batch_id))];
-  const students = batchIds.length
-    ? await db.all(
-        `SELECT DISTINCT u.id, u.username, u.full_name FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.batch_id IN (${batchIds.map(() => "?").join(",")}) AND e.status = 'Active' ORDER BY u.full_name, u.username LIMIT 50`,
-        ...batchIds
-      )
-    : [];
-  res.render("teacher/attendance", { sessions, selectedSession, sessionStudents, students });
+  res.render("teacher/attendance", { sessions, selectedSession, sessionStudents });
 });
 
 router.post("/attendance", teacherRequired, async (req, res) => {
@@ -485,18 +486,21 @@ router.post("/test-builder", teacherRequired, bulkUpload.single("bulk_file"), ve
     if (testRow && !(await canTeacherManageCourse(fac, testRow.course_id))) {
       return res.status(403).send("You can only modify CBT tests for your assigned courses.");
     }
-    const questionText = (req.body.question || "").trim();
-    const optA = (req.body.option_a || "").trim();
-    const optB = (req.body.option_b || "").trim();
-    const optC = (req.body.option_c || "").trim();
-    const optD = (req.body.option_d || "").trim();
-    const correct = ["A", "B", "C", "D"].includes((req.body.correct_answer || "").trim().toUpperCase())
-      ? req.body.correct_answer.trim().toUpperCase()
-      : "A";
-    const explanation = (req.body.explanation || "").trim();
-    const isPublic = req.body.is_public === "on" ? 1 : 0;
-    const subject = (req.body.q_subject || testRow?.subject || "General Studies").trim();
+    const questionText = cleanStr(req.body?.question);
+    const optA = cleanStr(req.body?.option_a);
+    const optB = cleanStr(req.body?.option_b);
+    const optC = cleanStr(req.body?.option_c);
+    const optD = cleanStr(req.body?.option_d);
+    const rawAns = cleanStr(req.body?.correct_answer).toUpperCase();
+    const correct = ["A", "B", "C", "D"].includes(rawAns) ? rawAns : "A";
+    const explanation = cleanStr(req.body?.explanation);
+    const isPublic = req.body?.is_public === "on" ? 1 : 0;
+    const subject = cleanStr(req.body?.q_subject) || testRow?.subject || "General Studies";
 
+    if (!testRow && !isPublic) {
+      setFlash(req, "error", "Please select a Target CBT Test or enable 'publish to Student Prelims Practice'.");
+      return res.redirect("/teacher/test-builder");
+    }
     if (!questionText || !optA || !optB) {
       setFlash(req, "error", "Question text and at least Options A & B are required.");
       return res.redirect("/teacher/test-builder");

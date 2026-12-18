@@ -1,8 +1,6 @@
 "use strict";
 
 const crypto = require("crypto");
-const fs = require("fs");
-const path = require("path");
 const express = require("express");
 const { db } = require("../db");
 const { adminRequired, generateTotpSecret, generateTotpUri, hashPasswordArgon2, isPasswordCompromised, issueAuthSession, revokeAllUserSessions, validatePasswordStrength, verifyPasswordAsync, verifyTotpCode } = require("../auth");
@@ -199,9 +197,13 @@ router.post("/batches/create", adminRequired, async (req, res) => {
     }
     return res.redirect("/manage/batches/create");
   }
-  const courseId = Number(req.body.course_id);
-  const name = (req.body.name || "").trim();
+  const courseId = Number(req.body?.course_id);
+  const name = cleanStr(req.body?.name);
   if (courseId && name) {
+    if (!(await db.get("SELECT 1 FROM courses WHERE id = ?", courseId))) {
+      setFlash(req, "error", "Selected course does not exist.");
+      return res.redirect("/manage/batches/create");
+    }
     const seats = Math.max(1, Math.min(5000, Number(req.body.seats_total || 120) || 120));
     const bRes = await db.run(
       "INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, ?, ?, ?, ?, ?, 0)",
@@ -226,10 +228,19 @@ router.get("/sessions/create", adminRequired, async (req, res) => {
 });
 
 router.post("/sessions/create", adminRequired, async (req, res) => {
-  const title = (req.body.title || "").trim();
-  const batchId = Number(req.body.batch_id);
-  const facultyId = /^\d+$/.test(req.body.faculty_id || "") ? Number(req.body.faculty_id) : null;
+  const title = cleanStr(req.body?.title);
+  const batchId = Number(req.body?.batch_id);
+  const rawFacId = cleanStr(req.body?.faculty_id);
+  const facultyId = /^\d+$/.test(rawFacId) ? Number(rawFacId) : null;
   if (title && batchId) {
+    if (!(await db.get("SELECT 1 FROM batches WHERE id = ?", batchId))) {
+      setFlash(req, "error", "Selected batch does not exist.");
+      return res.redirect("/manage/sessions/create");
+    }
+    if (facultyId && !(await db.get("SELECT 1 FROM faculty WHERE id = ?", facultyId))) {
+      setFlash(req, "error", "Selected faculty mentor does not exist.");
+      return res.redirect("/manage/sessions/create");
+    }
     await db.run(
       "INSERT INTO class_sessions (batch_id, faculty_id, title, subject, session_date, start_time, end_time, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       batchId,
@@ -252,10 +263,14 @@ router.get("/coupons/create", adminRequired, async (req, res) => {
 });
 
 router.post("/coupons/create", adminRequired, async (req, res) => {
-  const code = (req.body.code || "").trim().toUpperCase();
+  const code = cleanStr(req.body?.code).toUpperCase();
   if (code) {
-    const pct = Math.max(1, Math.min(100, Number(req.body.discount_percent || 15) || 15));
-    const maxD = Math.max(1, Number(req.body.max_discount || 5000) || 5000);
+    const rawPct = cleanStr(req.body?.discount_percent);
+    const pctNum = rawPct === "" ? 15 : Number(rawPct);
+    const pct = Number.isFinite(pctNum) ? Math.max(1, Math.min(100, pctNum)) : 15;
+    const rawMax = cleanStr(req.body?.max_discount);
+    const maxNum = rawMax === "" ? 5000 : Number(rawMax);
+    const maxD = Number.isFinite(maxNum) ? Math.max(0, maxNum) : 5000;
     await db.run(
       "INSERT INTO coupons (code, discount_percent, max_discount, is_active) VALUES (?, ?, ?, 1) ON CONFLICT(code) DO UPDATE SET discount_percent = excluded.discount_percent, max_discount = excluded.max_discount, is_active = 1, times_used = 0, expires_at = NULL",
       code,
@@ -329,18 +344,24 @@ router.get("/roles/update", adminRequired, async (req, res) => {
 });
 
 router.post("/roles/update", adminRequired, async (req, res) => {
-  const uid = Number(req.body.user_id);
-  const target = await db.get("SELECT id, username, full_name, requested_role FROM users WHERE id = ?", uid);
+  const uid = Number(req.body?.user_id);
+  const target = await db.get("SELECT id, username, full_name, requested_role, approval_status FROM users WHERE id = ?", uid);
   if (!target) return res.status(404).send("User not found");
-  const action = (req.body.action || "update_role").trim();
+  const action = cleanStr(req.body?.action) || "update_role";
   if (action === "revoke_sessions") {
     await revokeAllUserSessions(uid);
     logAudit(req, "USER_SESSIONS_REVOKED", "User", uid);
     setFlash(req, "success", `Revoked all active sessions for ${target.username}.`);
     return res.redirect("/manage/roles/update");
   }
-  let newRole = (req.body.role || "student").trim().toLowerCase();
-  if (action === "approve_request") newRole = ["faculty", "admin"].includes(target.requested_role) ? target.requested_role : "faculty";
+  let newRole = (cleanStr(req.body?.role) || "student").toLowerCase();
+  if (action === "approve_request") {
+    if (target.approval_status !== "Pending") {
+      setFlash(req, "error", "Only pending role requests can be approved.");
+      return res.redirect("/manage/roles/update");
+    }
+    newRole = ["faculty", "admin"].includes(target.requested_role) ? target.requested_role : "faculty";
+  }
   if (uid === req.user.id && (action === "reject_request" || newRole !== "admin")) {
     setFlash(req, "error", "You cannot demote your own admin account.");
     return res.redirect("/manage/roles/update");
@@ -370,7 +391,7 @@ router.post("/roles/update", adminRequired, async (req, res) => {
         uid,
         target.full_name || target.username
       );
-    } else if (newRole === "student") {
+    } else {
       await db.run("UPDATE faculty SET user_id = NULL WHERE user_id = ?", uid);
     }
   });
@@ -421,17 +442,21 @@ router.get("/testimonials", adminRequired, async (req, res) => {
 router.post("/testimonials", adminRequired, upload.single("photo"), verifyMultipartCsrf, async (req, res) => {
   const action = (req.body.action || "create_testimonial").trim();
   if (action === "toggle_consent") {
-    const tid = Number(req.body.testimonial_id);
+    const tid = Number(req.body?.testimonial_id);
     const t = await db.get("SELECT consent_confirmed FROM testimonials WHERE id = ?", tid);
-    if (t) await db.run("UPDATE testimonials SET consent_confirmed = ? WHERE id = ?", t.consent_confirmed ? 0 : 1, tid);
+    if (t) {
+      await db.run("UPDATE testimonials SET consent_confirmed = ? WHERE id = ?", t.consent_confirmed ? 0 : 1, tid);
+      logAudit(req, "TESTIMONIAL_CONSENT_TOGGLED", "Testimonial", tid);
+    }
     return res.redirect("/manage/testimonials");
   }
   if (action === "delete_testimonial") {
-    const tid = Number(req.body.testimonial_id);
+    const tid = Number(req.body?.testimonial_id);
     if (tid) {
       const existing = await db.get("SELECT photo FROM testimonials WHERE id = ?", tid);
       await db.run("DELETE FROM testimonials WHERE id = ?", tid);
       if (existing?.photo) removeMediaFile(existing.photo);
+      logAudit(req, "TESTIMONIAL_DELETED", "Testimonial", tid);
     }
     return res.redirect("/manage/testimonials");
   }

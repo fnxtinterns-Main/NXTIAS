@@ -65,7 +65,11 @@ router.get("/sitemap.xml", async (req, res) => {
 router.get("/llms.txt", async (req, res) => {
   const baseUrl = res.locals.baseUrl || `${req.protocol}://${req.get("host")}`;
   const courses = await db.all("SELECT title, slug, fee FROM courses ORDER BY id LIMIT 10");
-  const courseLines = courses.map((c) => `- [${c.title}](${baseUrl}/courses/${c.slug}): ₹${Number(c.fee || 0).toLocaleString("en-IN")} + 18% GST`);
+  const courseLines = courses.map((c) => {
+    const fee = Number(c.fee || 0);
+    const price = fee > 0 ? `₹${fee.toLocaleString("en-IN")} + 18% GST` : "Free";
+    return `- [${c.title}](${baseUrl}/courses/${c.slug}): ${price}`;
+  });
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   return res.send(
     [

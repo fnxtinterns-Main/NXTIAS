@@ -2,9 +2,24 @@
 
 const express = require("express");
 const { db } = require("../db");
-const { revokeAllUserSessions, studentRequired, validateRegistrationEmail } = require("../auth");
-const { createDiskUpload, logAudit, safeJsonParse, serveProtectedMedia, setFlash, verifyMultipartCsrf } = require("../security");
-const { buildLiveEmbedUrl, generateInvoicePdfBuffer, hasPaidBatchAccess, issueAndSendVerificationOtp, istDateString } = require("../services");
+const {
+  canResendEmailOtp,
+  clearAuthCookies,
+  revokeAllUserSessions,
+  studentRequired,
+  validateRegistrationEmail,
+} = require("../auth");
+const {
+  cleanStr,
+  createDiskUpload,
+  isRateLimited,
+  logAudit,
+  safeJsonParse,
+  serveProtectedMedia,
+  setFlash,
+  verifyMultipartCsrf,
+} = require("../security");
+const { buildLiveEmbedUrl, generateInvoicePdfBuffer, issueAndSendVerificationOtp, istDateString } = require("../services");
 const { handleEssaySubmit } = require("./public");
 
 const router = express.Router();
@@ -52,17 +67,8 @@ router.get("/dashboard", studentRequired, async (req, res) => {
     ? Math.round(recordings.reduce((s, r) => s + r.my_progress_percent, 0) / recordings.length)
     : 0;
 
-  const payments = await db.all(
-    "SELECT p.*, c.title AS course_title FROM payments p JOIN enrollments e ON e.id = p.enrollment_id JOIN courses c ON c.id = e.course_id WHERE e.user_id = ? ORDER BY p.id DESC LIMIT 6",
-    req.user.id
-  );
   const testAttempts = await db.all(
     "SELECT a.*, t.title AS test_title FROM test_attempts a JOIN tests t ON t.id = a.test_id WHERE a.user_id = ? ORDER BY a.id DESC LIMIT 6",
-    req.user.id
-  );
-  const notifications = await db.all("SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 5", req.user.id);
-  const doubts = await db.all(
-    "SELECT d.*, c.title AS course_title FROM doubts d JOIN courses c ON c.id = d.course_id WHERE d.user_id = ? ORDER BY d.id DESC LIMIT 5",
     req.user.id
   );
 
@@ -72,25 +78,32 @@ router.get("/dashboard", studentRequired, async (req, res) => {
     recordings,
     attendancePct,
     recordingsWatchedPct,
-    payments,
     testAttempts,
     chartLabelsJson: JSON.stringify([...testAttempts].reverse().map((a) => a.test_title.slice(0, 16))),
     chartValuesJson: JSON.stringify([...testAttempts].reverse().map((a) => Number(a.score))),
-    notifications,
-    doubts,
   });
 });
 
 router.get("/profile", studentRequired, (req, res) => res.render("student/profile"));
 
 router.post("/profile", studentRequired, async (req, res) => {
-  if (req.body.action === "send_verification") {
+  const action = cleanStr(req.body?.action);
+  if (action === "send_verification") {
     if (!req.user.email) {
       setFlash(req, "error", "Please add a valid email address first.");
       return res.redirect("/student/profile");
     }
     if (req.user.email_verified) {
       setFlash(req, "info", "Your email address is already verified.");
+      return res.redirect("/student/profile");
+    }
+    if (isRateLimited(`rl:stu_verify:${req.user.id}`, 3, 60)) {
+      setFlash(req, "error", "Too many verification email requests. Please wait a minute.");
+      return res.redirect("/student/profile");
+    }
+    const cd = await canResendEmailOtp(req.user.email);
+    if (!cd.ok) {
+      setFlash(req, "error", `Please wait ${cd.waitSeconds}s before requesting a new verification OTP.`);
       return res.redirect("/student/profile");
     }
     const { sent } = await issueAndSendVerificationOtp(req.user, req, res);
@@ -103,13 +116,13 @@ router.post("/profile", studentRequired, async (req, res) => {
     );
     return res.redirect(`/verify-otp?email=${encodeURIComponent(req.user.email)}`);
   }
-  if (req.body.action === "request_erasure") {
+  if (action === "request_erasure") {
     await db.run("UPDATE users SET erasure_requested_at = ? WHERE id = ?", new Date().toISOString(), req.user.id);
     logAudit(req, "DPDPA_ERASURE_REQUESTED", "User", req.user.id);
     setFlash(req, "success", "DPDPA Section 12 data erasure request logged (72-hour SLA).");
     return res.redirect("/student/profile");
   }
-  const emailCheck = validateRegistrationEmail(req.body.email !== undefined ? req.body.email : req.user.email || "");
+  const emailCheck = validateRegistrationEmail(req.body?.email !== undefined ? cleanStr(req.body.email) : req.user.email || "");
   if (!emailCheck.ok) {
     setFlash(req, "error", emailCheck.error);
     return res.redirect("/student/profile");
@@ -120,26 +133,32 @@ router.post("/profile", studentRequired, async (req, res) => {
     return res.redirect("/student/profile");
   }
   const emailChanged = newEmail !== String(req.user.email || "").trim().toLowerCase();
-  const fullName = (req.body.full_name || req.user.full_name || "").trim();
-  const phone = (req.body.phone || "").trim();
-  const medium = (req.body.medium || "English").trim();
-  const targetYear = Number(req.body.target_year || 2026) || 2026;
-  const opt = (req.body.optional_subject || "").trim();
+  const fullName = cleanStr(req.body?.full_name) || req.user.full_name || "";
+  const phone = cleanStr(req.body?.phone);
+  const medium = cleanStr(req.body?.medium) || "English";
+  const targetYear = Number(cleanStr(req.body?.target_year) || 2026) || 2026;
+  const opt = req.body?.optional_subject !== undefined ? cleanStr(req.body.optional_subject) : (req.user.optional_subject || "");
 
-  await db.run(
-    "UPDATE users SET full_name = ?, email = ?, phone = ?, medium = ?, target_year = ?, optional_subject = ?, email_verified = ? WHERE id = ?",
-    fullName,
-    newEmail,
-    phone,
-    medium,
-    targetYear,
-    opt,
-    emailChanged ? 0 : req.user.email_verified,
-    req.user.id
-  );
+  try {
+    await db.run(
+      "UPDATE users SET full_name = ?, email = ?, phone = ?, medium = ?, target_year = ?, optional_subject = ?, email_verified = ? WHERE id = ?",
+      fullName,
+      newEmail,
+      phone,
+      medium,
+      targetYear,
+      opt,
+      emailChanged ? 0 : req.user.email_verified,
+      req.user.id
+    );
+  } catch (_) {
+    setFlash(req, "error", "This email address is already registered to another account.");
+    return res.redirect("/student/profile");
+  }
 
   if (emailChanged) {
     await revokeAllUserSessions(req.user.id);
+    clearAuthCookies(res);
     const updatedUser = await db.get("SELECT id, username, full_name, email FROM users WHERE id = ?", req.user.id);
     await issueAndSendVerificationOtp(updatedUser, req, res);
     logAudit(req, "STUDENT_EMAIL_CHANGED_UNVERIFIED", "User", req.user.id);
@@ -164,11 +183,15 @@ router.get("/doubts", studentRequired, async (req, res) => {
 });
 
 router.post("/doubts", studentRequired, async (req, res) => {
-  const courseId = Number(req.body.course_id);
-  const q = (req.body.question_text || "").trim();
+  const courseId = Number(req.body?.course_id);
+  const q = cleanStr(req.body?.question_text);
   const enrolled = await db.get("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ? AND status = 'Active'", req.user.id, courseId);
   if (!enrolled) return res.status(403).send("Active enrollment required to ask course doubts.");
-  if (q) await db.run("INSERT INTO doubts (user_id, course_id, question_text, status) VALUES (?, ?, ?, 'Open')", req.user.id, courseId, q);
+  if (!q) {
+    setFlash(req, "error", "Please enter your doubt question.");
+    return res.redirect("/student/doubts");
+  }
+  await db.run("INSERT INTO doubts (user_id, course_id, question_text, status) VALUES (?, ?, ?, 'Open')", req.user.id, courseId, q);
   setFlash(req, "success", "Doubt submitted to faculty!");
   return res.redirect("/student/doubts");
 });
@@ -315,7 +338,8 @@ router.get("/tests/attempt/:id", studentRequired, async (req, res) => {
     )
   ).map((a) => ({ ...a, ai: safeJsonParse(a.ai_analysis_json, {}) }));
   const stats = await db.get(
-    "SELECT COUNT(*) AS total, MAX(best_score) AS topper, AVG(best_score) AS avg, SUM(CASE WHEN best_score > ? THEN 1 ELSE 0 END) AS higher FROM (SELECT user_id, MAX(score) AS best_score FROM test_attempts WHERE test_id = ? GROUP BY user_id) u_scores",
+    "SELECT COUNT(*) AS total, MAX(best_score) AS topper, AVG(best_score) AS avg, SUM(CASE WHEN user_id <> ? AND best_score > ? THEN 1 ELSE 0 END) AS higher FROM (SELECT user_id, MAX(score) AS best_score FROM test_attempts WHERE test_id = ? GROUP BY user_id) u_scores",
+    attempt.user_id,
     attempt.score,
     attempt.test_id
   );
@@ -330,7 +354,7 @@ router.get("/tests/attempt/:id", studentRequired, async (req, res) => {
 });
 
 router.get("/mistakes", studentRequired, async (req, res) => {
-  const statusFilter = (req.query.status || "all").trim();
+  const statusFilter = cleanStr(req.query.status) || "all";
   let extra = "";
   if (statusFilter === "pending") extra = " AND ta.revised = 0";
   else if (statusFilter === "revised") extra = " AND ta.revised = 1";
@@ -351,17 +375,18 @@ router.get("/mistakes", studentRequired, async (req, res) => {
 });
 
 router.post("/mistakes", studentRequired, async (req, res) => {
-  const qid = Number(req.body.question_id);
-  const statusParam = (req.body.status_filter || "all").trim();
+  const qid = Number(req.body?.question_id);
+  const statusParam = cleanStr(req.body?.status_filter) || "all";
   if (qid) {
-    const cur = await db.get(
-      "SELECT 1 FROM test_answers ta JOIN test_attempts a ON a.id = ta.attempt_id WHERE a.user_id = ? AND ta.question_id = ? AND ta.is_correct = 0 AND ta.revised = 1 LIMIT 1",
+    const latest = await db.get(
+      "SELECT ta.revised FROM test_answers ta JOIN test_attempts a ON a.id = ta.attempt_id WHERE a.user_id = ? AND ta.question_id = ? AND ta.is_correct = 0 AND ta.selected_option != '' ORDER BY ta.id DESC LIMIT 1",
       req.user.id,
       qid
     );
+    const nextRevised = latest && latest.revised ? 0 : 1;
     await db.run(
       "UPDATE test_answers SET revised = ? WHERE question_id = ? AND is_correct = 0 AND attempt_id IN (SELECT id FROM test_attempts WHERE user_id = ?)",
-      cur ? 0 : 1,
+      nextRevised,
       qid,
       req.user.id
     );
