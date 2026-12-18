@@ -693,6 +693,9 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       assert.equal(afterRow.oauth_provider || '', '');
       assert.equal(afterRow.oauth_sub || '', '');
       assert.equal(afterRow.email_verified, verified);
+      const loginFlashPage = await bc.getText('/login');
+      assert.equal(loginFlashPage.res.status, 200);
+      assert.ok(/not approved|verify your email/i.test(loginFlashPage.text));
     }
 
     // 2. RFC 6749 /oauth/token password & refresh_token grants + /api/deck/* RBAC + Session Key header check + revocation
@@ -2818,5 +2821,21 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       if (origGemKey === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = origGemKey;
     }
+
+    // POST /manage/2fa rate limit returns true HTTP 429 with rendered error flash
+    const rlAdm = new Client();
+    await rlAdm.login('admin', 'NewAdminStrong!2026', ADMIN_LOGIN_TEST_PATH);
+    const csrf2faRl = await rlAdm.getCsrfToken('/manage/2fa');
+    let last2faRes = null;
+    for (let i = 0; i < 6; i++) {
+      last2faRes = await rlAdm.request('/manage/2fa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ csrfmiddlewaretoken: csrf2faRl, action: 'enable', totp_code: '000000' }).toString(),
+      });
+    }
+    assert.equal(last2faRes.status, 429);
+    const rl2faHtml = await last2faRes.text();
+    assert.ok(rl2faHtml.includes('Too many 2FA attempts. Please wait a minute.'));
   });
 });

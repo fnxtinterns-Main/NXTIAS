@@ -1217,7 +1217,8 @@ router.get("/auth/oauth/google/callback", async (req, res) => {
       const elig = checkLoginEligibility(user);
       if (!elig.ok) {
         setFlash(req, "error", elig.error);
-        return res.status(403).redirect("/login");
+        if (req.session) return req.session.save(() => res.redirect(302, "/login"));
+        return res.redirect(302, "/login");
       }
       await db.run(
         "UPDATE users SET oauth_provider = 'google', oauth_sub = ?, email_verified = 1 WHERE id = ?",

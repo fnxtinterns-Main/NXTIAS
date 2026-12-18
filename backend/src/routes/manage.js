@@ -488,7 +488,7 @@ router.post("/change-password", adminRequired, async (req, res) => {
   return res.redirect("/manage/dashboard");
 });
 
-router.get("/2fa", adminRequired, async (req, res) => {
+async function buildTwoFactorViewModel(req) {
   const row = await db.get("SELECT id, username, email, totp_secret, totp_enabled FROM users WHERE id = ?", req.user.id);
   let pendingSecret = req.session?.pendingTotpSecret || "";
   if (!row?.totp_enabled && !pendingSecret) {
@@ -496,17 +496,21 @@ router.get("/2fa", adminRequired, async (req, res) => {
     if (req.session) req.session.pendingTotpSecret = pendingSecret;
   }
   const otpauthUri = pendingSecret ? generateTotpUri(row?.email || row?.username || "admin", pendingSecret) : "";
-  res.render("manage/two_factor", {
+  return {
     totpEnabled: Boolean(row?.totp_enabled),
     pendingSecret,
     otpauthUri,
-  });
+  };
+}
+
+router.get("/2fa", adminRequired, async (req, res) => {
+  res.render("manage/two_factor", await buildTwoFactorViewModel(req));
 });
 
 router.post("/2fa", adminRequired, async (req, res) => {
   if (isRateLimited(`rl:manage_2fa:${req.user.id}`, 5, 60)) {
-    setFlash(req, "error", "Too many 2FA attempts. Please wait a minute.");
-    return res.status(429).redirect("/manage/2fa");
+    res.locals.flashes = [{ type: "error", text: "Too many 2FA attempts. Please wait a minute." }];
+    return res.status(429).render("manage/two_factor", await buildTwoFactorViewModel(req));
   }
   const action = String(req.body.action || "").trim();
   const code = String(req.body.totp_code || "").trim();
