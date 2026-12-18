@@ -1,3 +1,4 @@
+# Optional hardening: pin a verified SHA256 digest (FROM node:22-slim@sha256:<digest>) before production builds
 FROM node:22-slim
 
 WORKDIR /app
