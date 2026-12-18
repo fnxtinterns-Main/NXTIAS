@@ -13,10 +13,15 @@
 
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || "{}");
-    Object.keys(saved).forEach(function (name) {
-      const radio = cbtForm.querySelector('input[name="' + name + '"][value="' + saved[name] + '"]');
-      if (radio) radio.checked = true;
-    });
+    if (saved && typeof saved === "object" && !Array.isArray(saved) && Object.getPrototypeOf(saved) === Object.prototype) {
+      const esc = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape.bind(CSS) : function (s) { return String(s); };
+      Object.keys(saved).forEach(function (name) {
+        const val = saved[name];
+        if (!/^q_\d+$/.test(name) || typeof val !== "string" || !/^[A-D]$/.test(val)) return;
+        const radio = cbtForm.querySelector('input[name="' + esc(name) + '"][value="' + esc(val) + '"]');
+        if (radio) radio.checked = true;
+      });
+    }
   } catch (_) {}
 
   function updatePalette() {

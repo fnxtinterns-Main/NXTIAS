@@ -103,6 +103,23 @@ test.describe("NXT IAS 19-Test Playwright Suite", () => {
     await registerStudentBrowser(page, uname, "198.51.100.16");
     await page.goto("/student/tests");
     await expect(page.locator("body")).toContainText(/Mock Test|CBT/i);
+    // Verify take_test.js localStorage guard restores only valid q_<id>:[A-D] and ignores malformed/injected entries
+    await page.setContent(`
+      <form data-cbt-form data-test-id="999" data-duration-min="30">
+        <input type="radio" name="q_1" value="A" />
+        <input type="radio" name="q_1" value="B" />
+        <input type="radio" name="q_2" value="C" />
+        <input type="radio" name="bad][x" value="A" />
+      </form>
+      <div id="cbt-timer">30:00</div>
+    `);
+    await page.evaluate(() => {
+      localStorage.setItem("nxtias_cbt_999", JSON.stringify({ q_1: "B", q_2: "Z", "bad][x": "A", extra: "C" }));
+    });
+    await page.addScriptTag({ url: "/static/js/student/take_test.js" });
+    await expect(page.locator('input[name="q_1"][value="B"]')).toBeChecked();
+    await expect(page.locator('input[name="q_2"][value="C"]')).not.toBeChecked();
+    await expect(page.locator('input[name="bad][x"]')).not.toBeChecked();
     await page.goto("/student/mistakes");
     await expect(page.locator("body")).toContainText(/Mistake/i);
   });
