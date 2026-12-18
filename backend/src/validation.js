@@ -2,6 +2,7 @@
 
 const { z } = require("zod");
 const DOMPurify = require("isomorphic-dompurify");
+const { isValidEmailFormat } = require("./email_validation");
 
 function sanitizeHtml(input) {
   return DOMPurify.sanitize(String(input || ""), {
@@ -11,8 +12,13 @@ function sanitizeHtml(input) {
 }
 
 function sanitizePlainText(input, maxLen = 5000) {
-  const clean = DOMPurify.sanitize(String(input || ""), { ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
-  return clean.replace(/\s+/g, " ").trim().slice(0, maxLen);
+  const clean = DOMPurify.sanitize(String(input || ""), { ALLOWED_TAGS: [], ALLOWED_ATTR: [] })
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+  return clean.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLen);
 }
 
 const registerSchema = z.object({
@@ -24,7 +30,7 @@ const registerSchema = z.object({
     .max(60)
     .regex(/^[A-Za-z0-9_.-]+$/, "Username may contain only letters, numbers, underscores, dots, and hyphens."),
   email: z.string().trim().email("Please enter a valid email address.").max(254),
-  password: z.string().min(8, "Password must be at least 8 characters.").max(200),
+  password: z.string().min(8, "Password must be at least 8 characters.").max(128),
   requested_role: z.enum(["student", "faculty", "admin"]).optional().default("student"),
 });
 
@@ -38,7 +44,7 @@ const contactSchema = z.object({
     .string()
     .trim()
     .max(254)
-    .refine((v) => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "Please enter a valid email address.")
+    .refine((v) => !v || isValidEmailFormat(v), "Please enter a valid email address.")
     .optional()
     .default(""),
   preferred_mode: z.string().trim().max(30).optional().default("Online"),

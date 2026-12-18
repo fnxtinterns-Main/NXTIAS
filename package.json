@@ -5,7 +5,7 @@
   "description": "NXT IAS — UPSC CSE Hybrid Coaching & LMS Platform (Node.js Backend + Frontend)",
   "main": "backend/server.js",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "start": "node backend/server.js",

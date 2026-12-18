@@ -15,20 +15,27 @@ async function seedIfEmpty() {
   const stuHash = await hashPasswordArgon2(crypto.randomBytes(32).toString("hex"));
   const facHash = await hashPasswordArgon2(crypto.randomBytes(32).toString("hex"));
 
-  const stuRes = await db.run(
-    "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, ?, 'student', 0, 1, 1)",
-    "aarav_ias",
-    "aarav@nxtias.in",
-    stuHash,
-    "Aarav Sharma"
-  );
-  const facRes = await db.run(
-    "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, ?, 'faculty', 0, 1, 1)",
-    "faculty_ramanathan",
-    "ramanathan@nxtias.in",
-    facHash,
-    "Dr. V. K. Ramanathan (Faculty)"
-  );
+  let stuRes;
+  let facRes;
+  try {
+    stuRes = await db.run(
+      "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, ?, 'student', 0, 1, 1)",
+      "aarav_ias",
+      "aarav@nxtias.in",
+      stuHash,
+      "Aarav Sharma"
+    );
+    facRes = await db.run(
+      "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, ?, 'faculty', 0, 1, 1)",
+      "faculty_ramanathan",
+      "ramanathan@nxtias.in",
+      facHash,
+      "Dr. V. K. Ramanathan (Faculty)"
+    );
+  } catch (err) {
+    if (/UNIQUE|Duplicate entry|ER_DUP_ENTRY/i.test(err?.message || "")) return;
+    throw err;
+  }
   const f1 = (
     await db.run(
       "INSERT INTO faculty (user_id, name, designation, subjects, experience, bio) VALUES (?, ?, ?, ?, ?, ?)",
@@ -59,8 +66,9 @@ async function seedIfEmpty() {
   ];
 
   const today = new Date();
-  const nextWeek = new Date(today.getTime() + 7 * 86400000).toISOString().slice(0, 10);
-  const todayStr = today.toISOString().slice(0, 10);
+  const fmtIst = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
+  const nextWeek = fmtIst(new Date(today.getTime() + 7 * 86400000));
+  const todayStr = fmtIst(today);
 
   let firstCourseId = null;
   let firstBatchId = null;
@@ -225,13 +233,18 @@ async function bootstrapAdmin() {
 
     const passwordHash = await hashPasswordArgon2(initialPassword);
     initialPassword = "";
-    await db.run(
-      "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, 'NXT IAS Admin', 'admin', 1, 1, 1)",
-      username,
-      email || (db.isMySQL ? null : ""),
-      passwordHash
-    );
-    return true;
+    try {
+      await db.run(
+        "INSERT INTO users (username, email, password_hash, full_name, role, is_staff, email_verified, dpdpa_consent) VALUES (?, ?, ?, 'NXT IAS Admin', 'admin', 1, 1, 1)",
+        username,
+        email || (db.isMySQL ? null : ""),
+        passwordHash
+      );
+      return true;
+    } catch (err) {
+      if (/UNIQUE|Duplicate entry|ER_DUP_ENTRY/i.test(err?.message || "")) return false;
+      throw err;
+    }
   } finally {
     initialPassword = "";
     delete process.env.ADMIN_INITIAL_PASSWORD;

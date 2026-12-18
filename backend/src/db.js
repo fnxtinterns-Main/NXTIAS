@@ -37,7 +37,7 @@ if (USE_MYSQL) {
         }
       : undefined;
   if (MYSQL_URL) {
-    mysqlPool = mysql.createPool({ uri: MYSQL_URL, multipleStatements: false, ...(mysqlSsl ? { ssl: mysqlSsl } : {}) });
+    mysqlPool = mysql.createPool({ uri: MYSQL_URL, multipleStatements: false, timezone: "Z", ...(mysqlSsl ? { ssl: mysqlSsl } : {}) });
   } else {
     mysqlPool = mysql.createPool({
       host: process.env.MYSQL_HOST,
@@ -47,6 +47,7 @@ if (USE_MYSQL) {
       database: process.env.MYSQL_DATABASE,
       waitForConnections: true,
       connectionLimit: 10,
+      timezone: "Z",
       ssl: mysqlSsl,
       multipleStatements: false,
     });
@@ -57,7 +58,7 @@ if (USE_MYSQL) {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   const DB_PATH = process.env.SQLITE_PATH || path.join(DATA_DIR, "nxtias.sqlite3");
   sqliteDb = new DatabaseSync(DB_PATH);
-  sqliteDb.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  sqliteDb.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
 }
 
 const _txStore = new AsyncLocalStorage();
@@ -137,33 +138,25 @@ const db = {
       release = r;
     });
     await prev;
-    _sqliteTxActive = true;
-    sqliteDb.exec("BEGIN IMMEDIATE");
+    let begun = false;
     try {
+      _sqliteTxActive = true;
+      sqliteDb.exec("BEGIN IMMEDIATE");
+      begun = true;
       const out = await _txStore.run({ sqliteTx: true }, () => fn(db));
       sqliteDb.exec("COMMIT");
       return out;
     } catch (err) {
-      try {
-        sqliteDb.exec("ROLLBACK");
-      } catch (_) {}
+      if (begun) {
+        try {
+          sqliteDb.exec("ROLLBACK");
+        } catch (_) {}
+      }
       throw err;
     } finally {
       _sqliteTxActive = false;
       release();
     }
-  },
-
-  async exec(sql) {
-    if (USE_MYSQL) {
-      const target = _txStore.getStore()?.conn || mysqlPool;
-      await target.query(sql);
-      return;
-    }
-    while (!_txStore.getStore() && _sqliteTxActive) {
-      await _sqliteTxQueue;
-    }
-    sqliteDb.exec(sql);
   },
 
   async close() {

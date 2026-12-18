@@ -2,6 +2,7 @@
 
 const crypto = require("crypto");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
 require("dotenv").config({ path: path.join(__dirname, "..", "..", ".env") });
@@ -20,33 +21,51 @@ function encryptBackupIfConfigured(filePath) {
   const key = crypto.createHash("sha256").update(rawKey).digest();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
-  const plain = fs.readFileSync(filePath);
-  const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
-  const tag = cipher.getAuthTag();
   const encPath = `${filePath}.enc`;
-  fs.writeFileSync(encPath, Buffer.concat([iv, tag, encrypted]));
+  const inFd = fs.openSync(filePath, "r");
+  const outFd = fs.openSync(encPath, "w", 0o600);
+  try {
+    // Write 28-byte header slot ([12-byte iv][16-byte tag]) and stream ciphertext in 1 MB chunks
+    fs.writeSync(outFd, iv);
+    fs.writeSync(outFd, Buffer.alloc(16));
+    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    let bytesRead;
+    while ((bytesRead = fs.readSync(inFd, chunk, 0, chunk.length, null)) > 0) {
+      const encChunk = cipher.update(chunk.subarray(0, bytesRead));
+      if (encChunk.length) fs.writeSync(outFd, encChunk);
+    }
+    const fin = cipher.final();
+    if (fin.length) fs.writeSync(outFd, fin);
+    fs.writeSync(outFd, cipher.getAuthTag(), 0, 16, 12);
+  } finally {
+    fs.closeSync(inFd);
+    fs.closeSync(outFd);
+  }
   fs.unlinkSync(filePath);
   return encPath;
 }
 
 const BACKUP_STAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}$/;
-const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 
-function assertSafeSqliteBackupTarget(outFile, backupStamp = stamp) {
+function makeBackupStamp(dateObj = new Date()) {
+  return dateObj.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+}
+
+function assertSafeBackupTarget(outFile, backupStamp = makeBackupStamp()) {
   if (!BACKUP_STAMP_RE.test(String(backupStamp || ""))) {
     throw new Error(`Invalid backup timestamp format: ${backupStamp}`);
   }
   const absDir = path.resolve(BACKUP_DIR);
   const absOut = path.resolve(outFile);
   if (!absOut.startsWith(absDir + path.sep)) {
-    throw new Error(`Refusing SQLite backup outside BACKUP_DIR: ${absOut}`);
+    throw new Error(`Refusing database backup outside BACKUP_DIR: ${absOut}`);
   }
   return absOut;
 }
-const RETENTION_DAYS = Number(process.env.BACKUP_RETENTION_DAYS || 14);
 
 function pruneOldBackups() {
-  const cutoff = Date.now() - RETENTION_DAYS * 86400000;
+  const retentionDays = Math.max(1, Number(process.env.BACKUP_RETENTION_DAYS) || 14);
+  const cutoff = Date.now() - retentionDays * 86400000;
   for (const name of fs.readdirSync(BACKUP_DIR)) {
     const full = path.join(BACKUP_DIR, name);
     try {
@@ -80,9 +99,10 @@ function resolveMysqlBackupConfig(env = process.env) {
 }
 
 function runBackup() {
+  const stamp = makeBackupStamp();
   const mysqlCfg = resolveMysqlBackupConfig(process.env);
   if (mysqlCfg) {
-    const outFile = path.join(BACKUP_DIR, `nxtias-mysql-${stamp}.sql`);
+    const safeOutFile = assertSafeBackupTarget(path.join(BACKUP_DIR, `nxtias-mysql-${stamp}.sql`), stamp);
     const args = [
       `-h${mysqlCfg.host}`,
       `-P${mysqlCfg.port}`,
@@ -90,14 +110,27 @@ function runBackup() {
       `--single-transaction`,
       `--routines`,
     ];
+    let tempCaPath = "";
     if (process.env.MYSQL_SSL === "true") {
-      args.push(process.env.MYSQL_SSL_CA ? `--ssl-ca=${process.env.MYSQL_SSL_CA}` : "--ssl");
+      const caVal = (process.env.MYSQL_SSL_CA || "").trim();
+      if (caVal.includes("BEGIN CERTIFICATE")) {
+        tempCaPath = path.join(os.tmpdir(), `nxtias_ca_${crypto.randomBytes(8).toString("hex")}.pem`);
+        fs.writeFileSync(tempCaPath, caVal, { mode: 0o600 });
+        args.push(`--ssl-ca=${tempCaPath}`);
+      } else {
+        args.push(caVal ? `--ssl-ca=${caVal}` : "--ssl");
+      }
     }
     args.push(mysqlCfg.database);
     const env = { ...process.env, MYSQL_PWD: mysqlCfg.password };
-    const sqlDump = execFileSync("mysqldump", args, { env, maxBuffer: 64 * 1024 * 1024 });
-    fs.writeFileSync(outFile, sqlDump);
-    const finalFile = encryptBackupIfConfigured(outFile);
+    const outFd = fs.openSync(safeOutFile, "w", 0o600);
+    try {
+      execFileSync("mysqldump", args, { env, stdio: ["ignore", outFd, "pipe"] });
+    } finally {
+      fs.closeSync(outFd);
+      if (tempCaPath && fs.existsSync(tempCaPath)) fs.unlinkSync(tempCaPath);
+    }
+    const finalFile = encryptBackupIfConfigured(safeOutFile);
     pruneOldBackups();
     console.log(`MySQL backup saved: ${finalFile}`);
     return finalFile;
@@ -107,8 +140,7 @@ function runBackup() {
   if (!fs.existsSync(sqliteSrc)) {
     throw new Error(`SQLite database not found at ${sqliteSrc}`);
   }
-  const outFile = path.join(BACKUP_DIR, `nxtias-sqlite-${stamp}.sqlite3`);
-  const safeOutFile = assertSafeSqliteBackupTarget(outFile, stamp);
+  const safeOutFile = assertSafeBackupTarget(path.join(BACKUP_DIR, `nxtias-sqlite-${stamp}.sqlite3`), stamp);
   if (fs.existsSync(safeOutFile)) fs.unlinkSync(safeOutFile);
   const { DatabaseSync } = require("node:sqlite");
   const sqlDb = new DatabaseSync(sqliteSrc);
@@ -132,4 +164,8 @@ if (require.main === module) {
   }
 }
 
-module.exports = { runBackup, resolveMysqlBackupConfig, assertSafeSqliteBackupTarget };
+module.exports = {
+  runBackup,
+  resolveMysqlBackupConfig,
+  assertSafeSqliteBackupTarget: assertSafeBackupTarget,
+};

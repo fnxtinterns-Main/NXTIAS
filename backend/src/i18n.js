@@ -14,6 +14,8 @@ const HI_MAP = {
   "Login": "लॉगिन",
   "Logout": "लॉगआउट",
   "Explore Courses": "कोर्स देखें",
+  "Explore": "देखें",
+  "Join": "शामिल हों",
   "Book Demo": "डेमो बुक करें",
   "Enroll Now": "अभी नामांकन करें",
   "Learn • Lead • Serve": "सीखें • नेतृत्व करें • सेवा करें",

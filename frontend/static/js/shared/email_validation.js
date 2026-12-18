@@ -193,7 +193,7 @@
       }
     }
     const tld = labels[labels.length - 1];
-    return /^[a-z]{2,24}$/.test(tld);
+    return /^(?:[a-z]{2,24}|xn--[a-z0-9]{1,59})$/.test(tld);
   }
 
   function isDisposableEmail(email) {
