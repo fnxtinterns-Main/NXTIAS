@@ -98,12 +98,25 @@ test.describe("NXT IAS 19-Test Playwright Suite", () => {
     await expect(page.locator("body")).toContainText(/IAS2026/i);
   });
 
-  test("TC-06: Student Prelims CBT tests list & Mistake Bank", async ({ page }) => {
+  test("TC-06: Student Prelims CBT tests list, live /take autosave, & Mistake Bank", async ({ page }) => {
     const uname = "pw_tc06_" + Date.now();
     await registerStudentBrowser(page, uname, "198.51.100.16");
     await page.goto("/student/tests");
     await expect(page.locator("body")).toContainText(/Mock Test|CBT/i);
-    // Verify take_test.js localStorage guard restores only valid q_<id>:[A-D] and ignores malformed/injected entries
+    // Open a real unlocked CBT exam page and verify take_test.js binds, saves to localStorage, and restores on reload
+    const takeHref = await page.locator('a[href*="/student/tests/"][href*="/take"]').first().getAttribute("href");
+    expect(takeHref).toBeTruthy();
+    await page.goto(takeHref);
+    await expect(page.locator("#cbt-form[data-cbt-form]")).toBeVisible();
+    await expect(page.locator("#cbt-timer")).toBeVisible();
+    const firstRadio = page.locator('#cbt-form input[type="radio"]').first();
+    if ((await firstRadio.count()) > 0) {
+      await firstRadio.check();
+      await expect(firstRadio).toBeChecked();
+      await page.reload();
+      await expect(page.locator('#cbt-form input[type="radio"]').first()).toBeChecked();
+    }
+    // Verify take_test.js localStorage guard rejects malformed/injected entries
     await page.setContent(`
       <form data-cbt-form data-test-id="999" data-duration-min="30">
         <input type="radio" name="q_1" value="A" />

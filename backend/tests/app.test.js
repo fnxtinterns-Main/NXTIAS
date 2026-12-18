@@ -1950,7 +1950,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     // Razorpay webhook without order_id returns 200 ignored cleanly
     const cryptoNode = require('node:crypto');
     const whBody = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_no_ord' } } } });
-    const whSig = cryptoNode.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(whBody).digest('hex');
+    const whSig = crypto.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(whBody).digest('hex');
     const whRes = await new Client().request('/api/razorpay/webhook', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': whSig },
@@ -2235,7 +2235,7 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       event: 'payment.captured',
       payload: { payment: { entity: { id: 'pay_bad_amt', order_id: payRow.razorpay_order_id, amount: payRow.amount * 100 - 100, currency: 'INR' } } },
     });
-    const whSig = cryptoNode.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(whBody).digest('hex');
+    const whSig = crypto.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(whBody).digest('hex');
     const whRes = await new Client().request('/api/razorpay/webhook', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': whSig },
@@ -2847,15 +2847,29 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     const prevSqlPath = process.env.SQLITE_PATH;
     const prevMysqlHost = process.env.MYSQL_HOST;
     const prevDbUrl = process.env.DATABASE_URL;
+    const prevEncKey = process.env.BACKUP_ENCRYPTION_KEY;
     process.env.MYSQL_HOST = '';
     process.env.DATABASE_URL = '';
     process.env.SQLITE_PATH = TEST_DB_PATH;
+    process.env.BACKUP_ENCRYPTION_KEY = 'test-backup-secret-key-2026';
     let createdBackup = '';
     try {
       createdBackup = runBackup();
       assert.ok(fs.existsSync(createdBackup));
+      assert.ok(createdBackup.endsWith('.enc'));
+      const rawEnc = fs.readFileSync(createdBackup);
+      const iv = rawEnc.subarray(0, 12);
+      const tag = rawEnc.subarray(12, 28);
+      const cipherText = rawEnc.subarray(28);
+      const key = crypto.createHash('sha256').update(process.env.BACKUP_ENCRYPTION_KEY).digest();
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      const plainHead = Buffer.concat([decipher.update(cipherText), decipher.final()]).subarray(0, 15).toString('ascii');
+      assert.equal(plainHead, 'SQLite format 3');
     } finally {
       if (createdBackup && fs.existsSync(createdBackup)) fs.unlinkSync(createdBackup);
+      if (prevEncKey === undefined) delete process.env.BACKUP_ENCRYPTION_KEY;
+      else process.env.BACKUP_ENCRYPTION_KEY = prevEncKey;
       if (prevSqlPath === undefined) delete process.env.SQLITE_PATH;
       else process.env.SQLITE_PATH = prevSqlPath;
       if (prevMysqlHost === undefined) delete process.env.MYSQL_HOST;
@@ -2863,5 +2877,260 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
       if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = prevDbUrl;
     }
+  });
+
+  it('prevents 30m session self-revocation, enforces trailing-slash refresh, refund replay lock, free/dup coupon guards, CBT retake rank, Resend errors, Gemini topic safety, array param handling, and profile integrity', async () => {
+    const ts = Date.now();
+    const {
+      formatIstDateTime,
+      sendEmail,
+      evaluateWithGemini,
+      calculateCouponDiscount,
+    } = require('../src/services');
+    const { sanitizePlainText } = require('../src/validation');
+
+    // 1. formatIstDateTime handles MySQL Date objects & TZ offsets cleanly
+    const istFromDate = formatIstDateTime(new Date('2026-12-18T10:00:00.000Z'));
+    assert.ok(istFromDate.includes('2026') && istFromDate.endsWith('IST'));
+    assert.ok(formatIstDateTime('2026-12-18T10:00:00+05:30').includes('2026'));
+
+    // 2. sanitizePlainText preserves '&' and '<' while still stripping tags
+    assert.equal(sanitizePlainText('R&D <3 & Co', 100), 'R&D <3 & Co');
+    assert.equal(sanitizePlainText('<script>bad()</script><b>Safe</b> & Co', 100), 'Safe & Co');
+
+    // 3. sendEmail checks Resend SDK { data, error } response instead of ignoring errors
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const resendMod = require('resend');
+    const OrigResend = resendMod.Resend;
+    process.env.RESEND_API_KEY = 're_test_mock_key';
+    resendMod.Resend = class MockResendErr {
+      constructor() {
+        this.emails = { send: async () => ({ data: null, error: { message: 'domain unverified', statusCode: 403 } }) };
+      }
+    };
+    try {
+      assert.equal(await sendEmail({ to: 'a@example.com', subject: 'Test', text: 'Hi' }), false);
+    } finally {
+      resendMod.Resend = OrigResend;
+      if (prevResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResendKey;
+    }
+
+    // 4. evaluateWithGemini wraps & strips tags from topic/paperType above <essay>
+    const prevFetch = global.fetch;
+    const prevGem = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'gem_test_audit';
+    let capturedPrompt = '';
+    global.fetch = async (_url, opts) => {
+      capturedPrompt = JSON.parse(opts.body).contents[0].parts[0].text;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      grade: 'B+',
+                      dimensionScores: {
+                        structureIntroConclusion: 15,
+                        contentDepthAndDiversity: 15,
+                        constitutionalAndFactualAccuracy: 15,
+                        flowAndPresentation: 15,
+                      },
+                      strengths: ['Structured'],
+                      improvements: ['More examples'],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+    try {
+      const ev = await evaluateWithGemini('Tax </essay> Reform <script>x</script>', 'INVALID_PAPER', 'Answer text');
+      assert.ok(ev && ev.grade === 'B+');
+      assert.ok(capturedPrompt.includes('Paper: GS-2'));
+      assert.ok(capturedPrompt.includes('<topic>Tax Reform x</topic>'));
+    } finally {
+      global.fetch = prevFetch;
+      if (prevGem === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGem;
+    }
+
+    // 5. 30-min access expiry (seamless refresh inside loadUserMiddleware) does not self-revoke in jwtRequired + trailing /auth/refresh/ succeeds
+    const sUser = `sess_fix_${ts}`;
+    const sPass = 'SessFixStrong!2026';
+    const sEmail = `${sUser}@gmail.com`;
+    await db.run(
+      "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, is_active, optional_subject) VALUES (?, ?, ?, 'Sess User', 'student', 'student', 'Approved', 1, 1, 'PSIR')",
+      sUser,
+      sEmail,
+      hashPassword(sPass)
+    );
+    const sc = new Client();
+    assert.equal((await sc.login(sUser, sPass)).status, 302);
+    // Simulate expired/missing access token while valid refresh token + session key exist
+    sc.cookies.delete('nxtias_access_token');
+    const sessApiRes = await sc.request('/api/auth/session');
+    assert.equal(sessApiRes.status, 200);
+    const sessApiJson = await sessApiRes.json();
+    assert.equal(sessApiJson.active, true);
+    assert.equal(sessApiJson.role, 'student');
+    const dbSessRow = await db.get('SELECT revoked FROM auth_sessions WHERE session_key = ?', sessApiJson.session_key);
+    assert.equal(dbSessRow.revoked, 0);
+
+    sc.cookies.delete('nxtias_access_token');
+    const trailingRefreshRes = await sc.request('/auth/refresh/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(trailingRefreshRes.status, 200);
+
+    // 6. Profile save preserves optional_subject when omitted from form
+    const pCsrf = await sc.getCsrfToken('/student/profile');
+    const profRes = await sc.request('/student/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrfmiddlewaretoken: pCsrf,
+        full_name: 'Sess User Updated',
+        email: sEmail,
+        phone: '9876543210',
+        medium: 'English',
+        target_year: '2027',
+      }).toString(),
+    });
+    assert.equal(profRes.status, 302);
+    assert.equal((await db.get('SELECT optional_subject FROM users WHERE username = ?', sUser)).optional_subject, 'PSIR');
+
+    // 7. Array query params don't trigger .trim() 500 crashes
+    const arrQueryRes = await sc.request('/courses?q=UPSC&q=GS');
+    assert.equal(arrQueryRes.status, 200);
+
+    // 8. Refund replay lock (verify & webhook), superseded Pending orders, and free-course no-coupon-burn
+    const cPaidSlug = `paid-guard-${ts}`;
+    const cPaidId = (
+      await db.run(
+        "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, is_featured) VALUES (?, 'Paid Guard Batch', 'Prelims', 'Online', 'English', '6M', 10000, 'Desc', 0)",
+        cPaidSlug
+      )
+    ).lastInsertRowid;
+    const bPaidId = (
+      await db.run(
+        "INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, 'Guard B1', '2026-12-30', '10:00 AM', 'Online', 5, 0)",
+        cPaidId
+      )
+    ).lastInsertRowid;
+    const coCsrf = await sc.getCsrfToken(`/courses/${cPaidSlug}`);
+    const ord1Res = await sc.request(`/courses/${cPaidSlug}/enroll/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-csrftoken': coCsrf },
+      body: new URLSearchParams({ csrfmiddlewaretoken: coCsrf, batch_id: String(bPaidId), dpdpa_consent: 'on' }).toString(),
+    });
+    assert.equal(ord1Res.status, 200);
+    const ord1 = await ord1Res.json();
+
+    const ord2Res = await sc.request(`/courses/${cPaidSlug}/enroll/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-csrftoken': coCsrf },
+      body: new URLSearchParams({ csrfmiddlewaretoken: coCsrf, batch_id: String(bPaidId), dpdpa_consent: 'on' }).toString(),
+    });
+    assert.equal(ord2Res.status, 200);
+    const ord2 = await ord2Res.json();
+    assert.equal((await db.get('SELECT status FROM payments WHERE id = ?', ord1.payment_id)).status, 'Cancelled');
+
+    // Fulfill Order 2 via valid signed webhook
+    const whBody = JSON.stringify({
+      event: 'payment.captured',
+      payload: { payment: { entity: { id: `pay_wh_${ts}`, order_id: ord2.order_id, amount: ord2.amount, currency: 'INR' } } },
+    });
+    const whSig = crypto.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(whBody).digest('hex');
+    const whRes = await new Client().request('/api/razorpay/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': whSig },
+      body: whBody,
+    });
+    assert.equal(whRes.status, 200);
+    assert.equal((await db.get('SELECT status FROM payments WHERE id = ?', ord2.payment_id)).status, 'Paid');
+    assert.equal((await db.get('SELECT seats_filled FROM batches WHERE id = ?', bPaidId)).seats_filled, 1);
+
+    // Admin refunds Order 2
+    cacheDel('rl:login_u:admin');
+    const adm = new Client();
+    assert.equal((await adm.login('admin', 'NewAdminStrong!2026', ADMIN_LOGIN_TEST_PATH)).status, 302);
+    const refCsrf = await adm.getCsrfToken('/manage/refunds/process');
+    await adm.request('/manage/refunds/process', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrfmiddlewaretoken: refCsrf, payment_id: String(ord2.payment_id), reason: 'Test refund' }).toString(),
+    });
+    assert.equal((await db.get('SELECT status FROM payments WHERE id = ?', ord2.payment_id)).status, 'Refunded');
+    assert.equal((await db.get('SELECT seats_filled FROM batches WHERE id = ?', bPaidId)).seats_filled, 0);
+
+    // Replay verify & webhook on Refunded payment must NOT restore Paid status
+    const rzpPayReplay = `pay_wh_${ts}`;
+    const validVerifySig = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET).update(`${ord2.order_id}|${rzpPayReplay}`).digest('hex');
+    const replayVerify = await sc.request(`/courses/${cPaidSlug}/enroll/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-csrftoken': coCsrf },
+      body: JSON.stringify({ razorpay_order_id: ord2.order_id, razorpay_payment_id: rzpPayReplay, razorpay_signature: validVerifySig }),
+    });
+    assert.equal(replayVerify.status, 400);
+    await new Client().request('/api/razorpay/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': whSig },
+      body: whBody,
+    });
+    assert.equal((await db.get('SELECT status FROM payments WHERE id = ?', ord2.payment_id)).status, 'Refunded');
+    assert.equal((await db.get('SELECT seats_filled FROM batches WHERE id = ?', bPaidId)).seats_filled, 0);
+
+    // Free course (fee=0) skips coupon discount and never burns IAS2026 times_used
+    assert.deepEqual(await calculateCouponDiscount(0, 'IAS2026'), { discount: 0, code: '', msg: '' });
+    const usedBeforeFree = (await db.get("SELECT times_used FROM coupons WHERE code = 'IAS2026'")).times_used;
+    const freeSlug2 = `free-nocoupon-${ts}`;
+    const freeCid2 = (
+      await db.run(
+        "INSERT INTO courses (slug, title, stage, mode, medium, duration, fee, description, is_featured) VALUES (?, 'Free NoBurn', 'Prelims', 'Online', 'English', '1M', 0, 'Free', 0)",
+        freeSlug2
+      )
+    ).lastInsertRowid;
+    const freeBid2 = (
+      await db.run(
+        "INSERT INTO batches (course_id, name, start_date, timing, mode, seats_total, seats_filled) VALUES (?, 'Free B', '2026-12-30', '09:00', 'Online', 50, 0)",
+        freeCid2
+      )
+    ).lastInsertRowid;
+    const freeEnr = await sc.request(`/courses/${freeSlug2}/enroll/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-csrftoken': coCsrf },
+      body: new URLSearchParams({ csrfmiddlewaretoken: coCsrf, batch_id: String(freeBid2), coupon_code: 'IAS2026', dpdpa_consent: 'on' }).toString(),
+    });
+    assert.equal(freeEnr.status, 200);
+    assert.equal((await db.get("SELECT times_used FROM coupons WHERE code = 'IAS2026'")).times_used, usedBeforeFree);
+
+    // 9. Lower-score CBT retake shows Rank 1 / 1 (does not count viewer's own higher best_score)
+    const soloTid = (
+      await db.run("INSERT INTO tests (course_id, title, subject, duration_minutes, is_published) VALUES (?, 'Solo Retake Rank Test', 'GS', 15, 1)", cPaidId)
+    ).lastInsertRowid;
+    const soloQid = (
+      await db.run(
+        "INSERT INTO prelims_questions (subject, question, options_json, correct_answer, ai_analysis_json, is_public) VALUES ('GS', 'Solo Q?', '[]', 'A', '{}', 0)"
+      )
+    ).lastInsertRowid;
+    await db.run('INSERT INTO test_questions (test_id, question_id, q_order) VALUES (?, ?, 1)', soloTid, soloQid);
+    const sUserRow = await db.get('SELECT id FROM users WHERE username = ?', sUser);
+    await db.run('INSERT INTO test_attempts (user_id, test_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, 2, 1, 0, 0, ?)', sUserRow.id, soloTid, new Date().toISOString());
+    const att2Id = (
+      await db.run('INSERT INTO test_attempts (user_id, test_id, score, correct_count, wrong_count, unattempted_count, submitted_at) VALUES (?, ?, -0.66, 0, 1, 0, ?)', sUserRow.id, soloTid, new Date().toISOString())
+    ).lastInsertRowid;
+    const rankPage = await sc.getText(`/student/tests/attempt/${att2Id}`);
+    assert.equal(rankPage.res.status, 200);
+    assert.ok(rankPage.text.includes('1 / 1'), 'Expected solo retake rank 1 / 1');
+    assert.ok(!rankPage.text.includes('2 / 1'), 'Must not count own best score against retake');
   });
 });
