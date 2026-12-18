@@ -294,8 +294,10 @@ router.get("/api/auth/admin-stats", jwtRequired(["admin"]), async (req, res) => 
 
 router.post("/api/razorpay/webhook", async (req, res) => {
   const sig = req.headers["x-razorpay-signature"] || "";
-  const raw = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
-  if (!verifyRazorpayWebhookSignature(raw, sig)) {
+  if (!Buffer.isBuffer(req.rawBody) || req.rawBody.length === 0) {
+    return res.status(400).json({ error: "Raw JSON request body is required." });
+  }
+  if (!verifyRazorpayWebhookSignature(req.rawBody, sig)) {
     return res.status(400).json({ error: "Invalid webhook signature." });
   }
   const event = req.body?.event || "";

@@ -1956,6 +1956,15 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     assert.equal(whRes.status, 200);
     assert.equal((await whRes.json()).status, 'ignored');
 
+    // Non-JSON / missing rawBody webhook request rejected with 400 even if signature matches re-serialized form body
+    const formSig = cryptoNode.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(JSON.stringify({ event: 'payment.captured' })).digest('hex');
+    const missingRawWh = await new Client().request('/api/razorpay/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-razorpay-signature': formSig },
+      body: new URLSearchParams({ event: 'payment.captured' }).toString(),
+    });
+    assert.equal(missingRawWh.status, 400);
+
     // Admin creating free course (fee=0) and editing with blank fee keeps expected fee
     cacheDel('rl:login_u:admin');
     const admFee = new Client();
