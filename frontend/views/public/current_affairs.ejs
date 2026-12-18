@@ -28,7 +28,7 @@
           <div class="flex items-center gap-2">
             <span class="text-muted"><%= art.published_date %></span>
             <% if (art.isLocked) { %>
-              <span class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-bold">🔒 Locked</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-crimson text-on-secondary font-bold">🔒 Locked</span>
             <% } else if (user) { %>
               <form method="post" action="/current-affairs/<%= art.id %>/bookmark">
                 <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />

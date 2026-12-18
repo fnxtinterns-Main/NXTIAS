@@ -43,6 +43,16 @@
         },
         body: toUrlEncoded(fd),
       });
+      if (res.redirected) {
+        window.location.href = res.url;
+        return;
+      }
+      const ctype = String(res.headers.get("content-type") || "").toLowerCase();
+      if (!ctype.includes("application/json")) {
+        showToast("Checkout error (" + res.status + "). Please refresh and try again.");
+        payBtn.disabled = false;
+        return;
+      }
       const order = await res.json();
       if (!res.ok) {
         showToast(order.error || "Could not create payment order.");
@@ -72,18 +82,23 @@
             razorpay_payment_id: response.razorpay_payment_id,
             razorpay_signature: response.razorpay_signature,
           });
-          const vres = await fetch(verifyUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/x-www-form-urlencoded",
-              "X-CSRFToken": csrfToken,
-            },
-            body: verifyBody.toString(),
-          });
-          if (vres.ok) {
-            window.location.href = successUrl;
-          } else {
-            showToast("Payment verification failed.");
+          try {
+            const vres = await fetch(verifyUrl, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-CSRFToken": csrfToken,
+              },
+              body: verifyBody.toString(),
+            });
+            if (vres.ok) {
+              window.location.href = successUrl;
+            } else {
+              showToast("Payment verification failed.");
+              payBtn.disabled = false;
+            }
+          } catch (_) {
+            showToast("Network error while verifying payment. Please check Invoices or refresh.");
             payBtn.disabled = false;
           }
         },

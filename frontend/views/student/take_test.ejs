@@ -4,7 +4,7 @@
     <div><h1 class="text-xl font-extrabold text-highlight"><%= testObj.title %></h1><p class="text-xs text-muted"><%= testObj.subject %> • +<%= testObj.positive_marks %> / -<%= testObj.negative_marks %></p></div>
     <div class="px-4 py-2 rounded-lg bg-accent text-canvas font-mono font-bold text-sm" id="cbt-timer" data-duration-minutes="<%= testObj.duration_minutes %>" data-test-id="<%= testObj.id %>"><%= testObj.duration_minutes %>:00</div>
   </div>
-  <form method="post" id="cbt-form" class="space-y-4">
+  <form method="post" id="cbt-form" data-cbt-form data-test-id="<%= testObj.id %>" data-duration-min="<%= testObj.duration_minutes %>" class="space-y-4">
     <input type="hidden" name="csrfmiddlewaretoken" value="<%= csrfToken %>" />
     <% questions.forEach((q, idx) => { %>
       <div class="bg-background rounded-xl border border-line p-5 space-y-3 text-xs">

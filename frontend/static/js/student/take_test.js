@@ -2,13 +2,16 @@
 (function () {
   "use strict";
 
-  const cbtForm = document.querySelector("[data-cbt-form]");
+  const cbtForm = document.querySelector("[data-cbt-form]") || document.getElementById("cbt-form");
   if (!cbtForm) return;
 
-  const testId = cbtForm.getAttribute("data-test-id") || "default";
-  const storageKey = "nxtias_cbt_" + testId;
-  const durationMin = parseInt(cbtForm.getAttribute("data-duration-min") || "30", 10);
   const timerEl = document.getElementById("cbt-timer");
+  const testId = cbtForm.getAttribute("data-test-id") || (timerEl && timerEl.getAttribute("data-test-id")) || "default";
+  const storageKey = "nxtias_cbt_" + testId;
+  const durationMin = parseInt(
+    cbtForm.getAttribute("data-duration-min") || (timerEl && timerEl.getAttribute("data-duration-minutes")) || "30",
+    10
+  );
   let remaining = durationMin * 60;
 
   try {
@@ -28,11 +31,6 @@
     const saved = {};
     cbtForm.querySelectorAll('input[type="radio"]:checked').forEach(function (r) {
       saved[r.name] = r.value;
-      const badge = document.querySelector('[data-palette-q="' + r.name + '"]');
-      if (badge) {
-        badge.classList.add("bg-secondary", "text-on-secondary");
-        badge.classList.remove("bg-background", "text-highlight");
-      }
     });
     try {
       localStorage.setItem(storageKey, JSON.stringify(saved));

@@ -117,8 +117,12 @@
 
     const closeBtn = e.target.closest("[data-drawer-close]");
     if (closeBtn) {
-      const drawer = document.getElementById(closeBtn.getAttribute("data-drawer-close"));
+      const targetId = closeBtn.getAttribute("data-drawer-close");
+      const drawer = document.getElementById(targetId);
       if (drawer) drawer.classList.add("hidden");
+      document.querySelectorAll('[data-drawer-toggle="' + targetId + '"]').forEach(function (b) {
+        b.setAttribute("aria-expanded", "false");
+      });
       return;
     }
 
@@ -130,6 +134,9 @@
         document.querySelectorAll("[data-dropdown-menu]").forEach(function (m) {
           m.classList.add("hidden");
         });
+        document.querySelectorAll("[data-dropdown-toggle]").forEach(function (b) {
+          b.setAttribute("aria-expanded", "false");
+        });
         menu.classList.toggle("hidden", !open);
         ddBtn.setAttribute("aria-expanded", String(open));
       }
@@ -140,24 +147,9 @@
       document.querySelectorAll("[data-dropdown-menu]").forEach(function (m) {
         m.classList.add("hidden");
       });
-    }
-
-    const openModalBtn = e.target.closest("[data-modal-open]");
-    if (openModalBtn) {
-      const modal = document.getElementById(openModalBtn.getAttribute("data-modal-open"));
-      if (modal) {
-        modal.classList.remove("hidden");
-        const firstFocus = modal.querySelector("button, a, input, select, textarea");
-        if (firstFocus) firstFocus.focus();
-      }
-      return;
-    }
-
-    const closeModalBtn = e.target.closest("[data-modal-close]");
-    if (closeModalBtn) {
-      const modal = document.getElementById(closeModalBtn.getAttribute("data-modal-close"));
-      if (modal) modal.classList.add("hidden");
-      return;
+      document.querySelectorAll("[data-dropdown-toggle]").forEach(function (b) {
+        b.setAttribute("aria-expanded", "false");
+      });
     }
 
     const accBtn = e.target.closest("[data-accordion-btn]");
@@ -188,6 +180,11 @@
     if (e.key === "Escape") {
       document.querySelectorAll("[data-esc-close]").forEach(function (el) {
         el.classList.add("hidden");
+        if (el.id) {
+          document.querySelectorAll('[aria-controls="' + el.id + '"], [data-drawer-toggle="' + el.id + '"], [data-dropdown-toggle="' + el.id + '"]').forEach(function (b) {
+            b.setAttribute("aria-expanded", "false");
+          });
+        }
       });
     }
   });
@@ -289,13 +286,6 @@
     return { ok: true, showCheck: true, error: "" };
   }
 
-  window.NxtEmailValidation = {
-    normalizeEmailValue: normalizeEmailValue,
-    isValidEmailFormat: isValidEmailFormat,
-    isDisposableEmailHint: isDisposableEmailHint,
-    validateEmailInput: validateEmailInput,
-  };
-
   document.addEventListener("DOMContentLoaded", function () {
     const fieldControllers = [];
 
@@ -355,20 +345,6 @@
     fieldControllers.forEach(function (ctrl) {
       if (!ctrl.form || handledForms.has(ctrl.form)) return;
       handledForms.add(ctrl.form);
-
-      ctrl.form.querySelectorAll("[data-next-step]").forEach(function (btn) {
-        btn.addEventListener("click", function (e) {
-          const emailCtrls = fieldControllers.filter(function (c) { return c.form === ctrl.form; });
-          for (let i = 0; i < emailCtrls.length; i += 1) {
-            if (!emailCtrls[i].validate().ok) {
-              e.preventDefault();
-              e.stopImmediatePropagation();
-              emailCtrls[i].input.focus();
-              return;
-            }
-          }
-        });
-      });
 
       ctrl.form.addEventListener("submit", function (e) {
         const emailCtrls = fieldControllers.filter(function (c) { return c.form === ctrl.form; });

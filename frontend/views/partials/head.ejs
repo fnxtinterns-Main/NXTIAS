@@ -11,6 +11,8 @@
   <link rel="alternate" type="text/markdown" title="Markdown" href="/?format=markdown" />
   <script type="application/ld+json"><%- JSON.stringify(typeof pageJsonLd !== 'undefined' && pageJsonLd ? pageJsonLd : defaultJsonLd).replace(/</g, '\\u003c') %></script>
   <link rel="icon" type="image/x-icon" href="/static/images/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/images/favicon-32x32.png" />
+  <link rel="apple-touch-icon" href="/static/images/apple-touch-icon.png" />
   <% if (typeof preloadHeroImage !== 'undefined' && preloadHeroImage) { %>
     <link rel="preload" as="image" href="<%= preloadHeroImage %>" fetchpriority="high" />
   <% } %>

@@ -3,7 +3,7 @@
   "use strict";
 
   const styles = getComputedStyle(document.documentElement);
-  const secondary = styles.getPropertyValue("--color-secondary").trim() || "#121212";
+  const crimson = styles.getPropertyValue("--color-crimson").trim() || "#8B1E1E";
   const accent = styles.getPropertyValue("--color-accent").trim() || "#D4AF37";
   const highlight = styles.getPropertyValue("--color-highlight").trim() || "#D4AF37";
   const text = styles.getPropertyValue("--color-text").trim() || "#F5F2EB";
@@ -19,7 +19,7 @@
     } catch (_) {
       return;
     }
-    if (!labels.length) {
+    if (!Array.isArray(labels) || !Array.isArray(values) || !labels.length) {
       if (canvas.hasAttribute("data-chart-canvas")) {
         ctx.fillStyle = text;
         ctx.font = "13px Inter, sans-serif";
@@ -33,7 +33,7 @@
     const w = canvas.width;
     const h = canvas.height;
     const pad = 32;
-    const maxVal = Math.max.apply(null, values.concat([1]));
+    const maxVal = Math.max.apply(null, values.map(function (v) { return Math.max(0, Number(v) || 0); }).concat([1]));
     const gap = isAdmin ? 14 : 16;
     const barW = Math.max(isAdmin ? 18 : 20, (w - pad * 2) / labels.length - gap);
     const offset = isAdmin ? 7 : 8;
@@ -42,11 +42,11 @@
     ctx.font = "11px Inter, sans-serif";
     labels.forEach(function (lbl, i) {
       const raw = Number(values[i] || 0);
-      const val = isAdmin ? raw : Math.max(0, raw);
+      const val = Math.max(0, Number.isFinite(raw) ? raw : 0);
       const x = pad + i * ((w - pad * 2) / labels.length) + offset;
       const barH = Math.round((val / maxVal) * (h - pad * 2));
       const y = h - pad - barH;
-      ctx.fillStyle = i % 2 === 0 ? secondary : accent;
+      ctx.fillStyle = i % 2 === 0 ? crimson : accent;
       ctx.fillRect(x, y, barW, barH);
       ctx.fillStyle = highlight;
       ctx.fillText(String(raw) + unit, x + 2, Math.max(12, y - 4));

@@ -14,7 +14,7 @@
     <div class="bg-background rounded-xl border border-line p-5 space-y-2 text-xs">
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-base font-bold text-highlight"><%= t.title %></h2>
-        <% if (t.isLocked) { %><span class="px-2 py-0.5 rounded-full bg-primary text-on-primary font-bold">🔒 Locked</span><% } %>
+        <% if (t.isLocked) { %><span class="px-2 py-0.5 rounded-full bg-crimson text-on-secondary font-bold">🔒 Locked</span><% } %>
       </div>
       <p class="text-muted"><%= t.subject %> • <%= t.duration_minutes %> mins</p>
       <% if (t.isLocked) { %>
