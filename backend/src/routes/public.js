@@ -73,7 +73,7 @@ if (ADMIN_LOGIN_PATH && (!/^\/[A-Za-z0-9][A-Za-z0-9_-]{0,100}$/.test(ADMIN_LOGIN
 router.get("/lang/toggle", (req, res) => {
   const cur = req.cookies?.nxtias_lang === "hi" ? "hi" : "en";
   const nextLang = cur === "en" ? "hi" : "en";
-  res.cookie("nxtias_lang", nextLang, { httpOnly: false, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
+  res.cookie("nxtias_lang", nextLang, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
   const ref = req.get("Referer") || "/";
   try {
     const u = new URL(ref, `${req.protocol}://${req.get("host")}`);

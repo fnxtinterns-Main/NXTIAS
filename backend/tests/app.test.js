@@ -2215,6 +2215,8 @@ describe('NXT IAS Node.js Full-Stack Suite', () => {
     });
     assert.equal(langRes.status, 302);
     assert.equal(langRes.headers.get('location'), '/');
+    const langCookie = langRes.headers.get('set-cookie') || '';
+    assert.ok(/nxtias_lang=/.test(langCookie) && /HttpOnly/i.test(langCookie));
 
     // 3. 100% discount coupon yields 0 payable
     assert.deepEqual(computeCheckoutTotals(10000, 10000), { subtotal: 0, gstAmount: 0, finalAmount: 0 });
