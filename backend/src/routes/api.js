@@ -7,8 +7,6 @@ const {
   authenticateIdentifierAsync,
   canResendEmailOtp,
   checkLoginEligibility,
-  createEmailOtp,
-  createEmailVerifyToken,
   getUserRole,
   hashPasswordArgon2,
   isPasswordCompromised,
@@ -22,7 +20,8 @@ const {
   validateRegistrationEmail,
   verifyEmailOtp,
 } = require("../auth");
-const { getClientIp, getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
+const { cleanStr, getClientIp, getDeckUrl, logAudit, rateLimitMiddleware } = require("../security");
+const { parseWithSchema, registerSchema, sanitizePlainText } = require("../validation");
 const {
   finalizePaidEnrollment,
   issueAndSendVerificationOtp,
@@ -45,12 +44,12 @@ router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Pl
   const { username, email: rawEmail, password, full_name, dpdpa_consent, requested_role } = req.body || {};
   const emailCheck = validateRegistrationEmail(typeof rawEmail === "string" ? rawEmail : "");
   const email = emailCheck.email;
+  const cleanUsername = cleanStr(username);
+  const cleanName = sanitizePlainText(typeof full_name === "string" ? full_name : "", 120);
   if (
-    typeof username !== "string" ||
-    !username.trim() ||
+    !cleanUsername ||
     !email ||
-    typeof full_name !== "string" ||
-    !full_name.trim() ||
+    !cleanName ||
     typeof password !== "string" ||
     !password ||
     password.length > 128 ||
@@ -61,27 +60,31 @@ router.post("/api/auth/register", rateLimitMiddleware("api_register", 2, 60, "Pl
   if (!emailCheck.ok) {
     return res.status(400).json({ error: emailCheck.error });
   }
+  const rawRole = cleanStr(requested_role || "student").toLowerCase();
+  const reqRole = ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student";
+  const regCheck = parseWithSchema(registerSchema, { full_name: cleanName, username: cleanUsername, email, password, requested_role: reqRole });
+  if (!regCheck.ok) {
+    return res.status(400).json({ error: regCheck.error });
+  }
   const pwCheck = validatePasswordStrength(password, 8);
   if (!pwCheck.ok || (await isPasswordCompromised(password))) {
     return res.status(400).json({ error: pwCheck.error || "This password has appeared in a known data breach. Please choose a different password." });
   }
-  if (await db.get("SELECT 1 FROM users WHERE lower(username) = lower(?)", String(username).trim())) {
+  if (await db.get("SELECT 1 FROM users WHERE lower(username) = lower(?)", cleanUsername)) {
     return res.status(409).json({ error: "Username already exists." });
   }
   if (await db.get("SELECT 1 FROM users WHERE lower(email) = lower(?)", email)) {
     return res.status(409).json({ error: "This email is already registered." });
   }
-  const rawRole = String(requested_role || "student").trim().toLowerCase();
-  const reqRole = ["student", "faculty", "admin"].includes(rawRole) ? rawRole : "student";
   const argonHash = await hashPasswordArgon2(password);
   let r;
   try {
     r = await db.run(
       "INSERT INTO users (username, email, password_hash, full_name, role, requested_role, approval_status, email_verified, dpdpa_consent, dpdpa_consent_at) VALUES (?, ?, ?, ?, 'student', ?, ?, 0, 1, ?)",
-      String(username).trim(),
+      cleanUsername,
       email,
       argonHash,
-      String(full_name || "").trim(),
+      cleanName,
       reqRole,
       reqRole === "student" ? "Approved" : "Pending",
       new Date().toISOString()
@@ -164,8 +167,12 @@ router.post("/api/auth/resend-otp", rateLimitMiddleware("api_resend_otp", 5, 60)
 
 router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please login after some time."), async (req, res) => {
   const { username, email, password } = req.body || {};
-  const identifier = String(username || email || "").trim();
-  if ((email && !isValidEmail(email)) || (identifier.includes("@") && !isValidEmail(identifier))) {
+  if ((username !== undefined && typeof username !== "string") || (email !== undefined && typeof email !== "string") || typeof password !== "string") {
+    return res.status(401).json({ error: "Invalid credentials or account temporarily locked." });
+  }
+  const cleanEmail = cleanStr(email);
+  const identifier = cleanStr(username) || cleanEmail;
+  if ((cleanEmail && !isValidEmail(cleanEmail)) || (identifier.includes("@") && !isValidEmail(identifier))) {
     return res.status(400).json({ error: "Please enter a valid email address." });
   }
   const { user, locked } = await authenticateIdentifierAsync(identifier, password, getClientIp(req));
@@ -185,14 +192,22 @@ router.post("/api/auth/login", rateLimitMiddleware("api_login", 2, 60, "Please l
 
 // RFC 6749 OAuth 2.0 Token Endpoint (password & refresh_token grants)
 router.post("/oauth/token", rateLimitMiddleware("oauth_token", 10, 60), async (req, res) => {
-  const grantType = String(req.body?.grant_type || "").trim();
+  const grantType = cleanStr(req.body?.grant_type);
   if (grantType === "password") {
-    const rawEmail = String(req.body?.email || "").trim();
-    const identifier = String(req.body?.username || rawEmail || "").trim();
+    const rawUser = req.body?.username;
+    const rawEmailVal = req.body?.email;
+    const password = req.body?.password;
+    if ((rawUser !== undefined && typeof rawUser !== "string") || (rawEmailVal !== undefined && typeof rawEmailVal !== "string") || typeof password !== "string") {
+      return res.status(401).json({
+        error: "invalid_grant",
+        error_description: "Invalid credentials or account temporarily locked.",
+      });
+    }
+    const rawEmail = cleanStr(rawEmailVal);
+    const identifier = cleanStr(rawUser) || rawEmail;
     if ((rawEmail && !isValidEmail(rawEmail)) || (identifier.includes("@") && !isValidEmail(identifier))) {
       return res.status(400).json({ error: "invalid_request", error_description: "Please enter a valid email address." });
     }
-    const password = req.body?.password || "";
     const { user, locked } = await authenticateIdentifierAsync(identifier, password, getClientIp(req));
     if (!user) {
       return res.status(locked ? 429 : 401).json({
@@ -305,8 +320,8 @@ router.post("/api/razorpay/webhook", async (req, res) => {
     const payEntity = req.body?.payload?.payment?.entity || {};
     const orderId = String(payEntity.order_id || "").trim();
     if (!orderId) return res.json({ status: "ignored" });
-    const pay = await db.get("SELECT id, amount FROM payments WHERE razorpay_order_id = ?", orderId);
-    if (pay) {
+    const pay = await db.get("SELECT id, amount, status FROM payments WHERE razorpay_order_id = ?", orderId);
+    if (pay && pay.status !== "Refunded") {
       const entityAmount = Number(payEntity.amount);
       const entityCurr = String(payEntity.currency || "INR").toUpperCase();
       if (!Number.isFinite(entityAmount) || entityAmount !== pay.amount * 100 || entityCurr !== "INR") {

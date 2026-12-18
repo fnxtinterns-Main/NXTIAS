@@ -105,11 +105,21 @@ function getClientIp(req) {
   return req?.socket?.remoteAddress || "127.0.0.1";
 }
 
+function cleanStr(val, maxLen = 0) {
+  if (typeof val !== "string") return "";
+  const trimmed = val.trim();
+  return maxLen > 0 ? trimmed.slice(0, maxLen) : trimmed;
+}
+
 function isRateLimited(scopeKey, limit = 30, windowSeconds = 60) {
-  const existing = cacheGet(scopeKey);
-  const count = (typeof existing === "number" ? existing : 0) + 1;
-  cacheSet(scopeKey, count, windowSeconds);
-  return count > limit;
+  const now = Date.now();
+  const entry = _memStore.get(scopeKey);
+  if (entry && (!entry.exp || now <= entry.exp)) {
+    entry.val = (typeof entry.val === "number" ? entry.val : 0) + 1;
+    return entry.val > limit;
+  }
+  cacheSet(scopeKey, 1, windowSeconds);
+  return 1 > limit;
 }
 
 function rateLimitMiddleware(scope, limit = 5, windowSeconds = 60, message = "Too many requests. Please try again shortly.") {
@@ -158,7 +168,7 @@ function unlinkTempFile(filePath) {
   } catch (_) {}
 }
 
-function validateAndSaveUpload(file, subdir, allowedExts, maxMb = 15) {
+async function validateAndSaveUpload(file, subdir, allowedExts, maxMb = 15) {
   if (!file) return { ok: false, error: "No file provided." };
   try {
     const ext = path.extname(file.originalname || "").toLowerCase();
@@ -172,27 +182,27 @@ function validateAndSaveUpload(file, subdir, allowedExts, maxMb = 15) {
     if (file.buffer) {
       headerBuf = file.buffer.subarray(0, 32);
     } else if (file.path) {
-      const fd = fs.openSync(file.path, "r");
+      const fh = await fs.promises.open(file.path, "r");
       try {
         const tmp = Buffer.alloc(32);
-        const bytesRead = fs.readSync(fd, tmp, 0, 32, 0);
+        const { bytesRead } = await fh.read(tmp, 0, 32, 0);
         headerBuf = tmp.subarray(0, bytesRead);
       } finally {
-        fs.closeSync(fd);
+        await fh.close();
       }
     }
     if (!matchesSignature(ext, headerBuf)) {
       return { ok: false, error: `File content does not match declared type '${ext}'.` };
     }
     const destDir = path.join(MEDIA_ROOT, subdir);
-    if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
+    await fs.promises.mkdir(destDir, { recursive: true });
     const fname = `${crypto.randomUUID().replace(/-/g, "")}${ext}`;
     const relPath = `${subdir}/${fname}`.replace(/\\/g, "/");
     const destPath = path.join(MEDIA_ROOT, relPath);
     if (file.buffer) {
-      fs.writeFileSync(destPath, file.buffer);
+      await fs.promises.writeFile(destPath, file.buffer);
     } else if (file.path) {
-      fs.copyFileSync(file.path, destPath);
+      await fs.promises.copyFile(file.path, destPath);
     }
     return { ok: true, relPath };
   } finally {
@@ -371,6 +381,7 @@ module.exports = {
   cacheGet,
   cacheSet,
   cacheDel,
+  cleanStr,
   getClientIp,
   isRateLimited,
   rateLimitMiddleware,

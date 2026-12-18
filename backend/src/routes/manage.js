@@ -6,7 +6,7 @@ const path = require("path");
 const express = require("express");
 const { db } = require("../db");
 const { adminRequired, generateTotpSecret, generateTotpUri, hashPasswordArgon2, isPasswordCompromised, issueAuthSession, revokeAllUserSessions, validatePasswordStrength, verifyPasswordAsync, verifyTotpCode } = require("../auth");
-const { ALLOWED_IMAGE_EXT, cacheDel, createDiskUpload, isRateLimited, logAudit, removeMediaFile, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
+const { ALLOWED_IMAGE_EXT, cacheDel, cleanStr, createDiskUpload, isRateLimited, logAudit, removeMediaFile, setFlash, validateAndSaveUpload, verifyMultipartCsrf } = require("../security");
 const { istDateString, publishCurrentAffairsArticle } = require("../services");
 
 function parseCourseFee(raw) {
@@ -85,18 +85,20 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
     if (course) {
       let posterRel = course.poster || "";
       let oldPosterToRemove = "";
+      let newPosterSaved = false;
       if (req.file) {
-        const up = validateAndSaveUpload(req.file, "courses/posters", ALLOWED_IMAGE_EXT, 20);
+        const up = await validateAndSaveUpload(req.file, "courses/posters", ALLOWED_IMAGE_EXT, 20);
         if (!up.ok) {
           setFlash(req, "error", up.error);
           return res.redirect("/manage/courses/create");
         }
         oldPosterToRemove = course.poster || "";
         posterRel = up.relPath;
+        newPosterSaved = true;
       }
       const feeParsed = parseCourseFee(req.body.fee);
       if (!feeParsed.ok) {
-        if (oldPosterToRemove) removeMediaFile(posterRel);
+        if (newPosterSaved) removeMediaFile(posterRel);
         setFlash(req, "error", "Please enter a valid non-negative course fee.");
         return res.redirect("/manage/courses/create");
       }
@@ -125,7 +127,7 @@ router.post("/courses/create", adminRequired, upload.single("poster"), verifyMul
   if (title) {
     let posterRel = "";
     if (req.file) {
-      const up = validateAndSaveUpload(req.file, "courses/posters", ALLOWED_IMAGE_EXT, 20);
+      const up = await validateAndSaveUpload(req.file, "courses/posters", ALLOWED_IMAGE_EXT, 20);
       if (!up.ok) {
         setFlash(req, "error", up.error);
         return res.redirect("/manage/courses/create");
@@ -439,7 +441,7 @@ router.post("/testimonials", adminRequired, upload.single("photo"), verifyMultip
   if (name && course && quote) {
     let photoRel = "";
     if (req.file) {
-      const up = validateAndSaveUpload(req.file, "testimonials", ALLOWED_IMAGE_EXT, 20);
+      const up = await validateAndSaveUpload(req.file, "testimonials", ALLOWED_IMAGE_EXT, 20);
       if (!up.ok) {
         setFlash(req, "error", up.error);
         return res.redirect("/manage/testimonials");
@@ -464,9 +466,13 @@ router.get("/change-password", adminRequired, (_req, res) => {
 });
 
 router.post("/change-password", adminRequired, async (req, res) => {
-  const currentPass = String(req.body.current_password || "");
-  const newPass = String(req.body.new_password || "");
-  const confirmPass = String(req.body.confirm_password || "");
+  if (isRateLimited(`rl:admin_pw:${req.user.id}`, 5, 60)) {
+    setFlash(req, "error", "Too many password change attempts. Please wait a minute.");
+    return res.redirect("/manage/change-password");
+  }
+  const currentPass = typeof req.body.current_password === "string" ? req.body.current_password : "";
+  const newPass = typeof req.body.new_password === "string" ? req.body.new_password : "";
+  const confirmPass = typeof req.body.confirm_password === "string" ? req.body.confirm_password : "";
   const row = await db.get("SELECT id, username, email, full_name, role, is_staff, password_hash FROM users WHERE id = ?", req.user.id);
   if (!row || !(await verifyPasswordAsync(currentPass, row.password_hash))) {
     setFlash(req, "error", "Current password is incorrect.");
@@ -481,8 +487,8 @@ router.post("/change-password", adminRequired, async (req, res) => {
   await db.transaction(async () => {
     await db.run("UPDATE users SET password_hash = ? WHERE id = ?", nextHash, row.id);
     await revokeAllUserSessions(row.id);
-    await issueAuthSession(req, res, row, "password_change");
   });
+  await issueAuthSession(req, res, row, "password_change");
   logAudit(req, "ADMIN_PASSWORD_CHANGED", "User", row.id);
   setFlash(req, "success", "Admin password updated and all other sessions revoked.");
   return res.redirect("/manage/dashboard");

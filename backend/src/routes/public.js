@@ -582,7 +582,7 @@ async function handleEssaySubmit(req, res, redirectTarget) {
   const toSqlUtc = (d) => d.toISOString().slice(0, 19).replace("T", " ");
   let answerRel = "";
   if (req.file) {
-    const up = validateAndSaveUpload(req.file, "essays/submissions", new Set([...ALLOWED_IMAGE_EXT, ...ALLOWED_DOC_EXT]), 10);
+    const up = await validateAndSaveUpload(req.file, "essays/submissions", new Set([...ALLOWED_IMAGE_EXT, ...ALLOWED_DOC_EXT]), 10);
     if (!up.ok) {
       setFlash(req, "error", up.error);
       return res.redirect(redirectTarget);

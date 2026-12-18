@@ -126,7 +126,7 @@ router.post("/recordings", teacherRequired, videoUpload.single("video_file"), ve
   const existingRec = await db.get("SELECT video_file FROM recordings WHERE session_id = ?", session.id);
   let videoRel = "";
   if (req.file) {
-    const up = validateAndSaveUpload(req.file, "sessions/recordings", ALLOWED_VIDEO_EXT, 100);
+    const up = await validateAndSaveUpload(req.file, "sessions/recordings", ALLOWED_VIDEO_EXT, 100);
     if (!up.ok) {
       setFlash(req, "error", up.error);
       return res.redirect("/teacher/recordings");
@@ -163,7 +163,7 @@ router.post("/notes", teacherRequired, docUpload.single("notes_file"), verifyMul
   let notesRel = session.notes_file || "";
   let oldNotesToRemove = "";
   if (req.file) {
-    const up = validateAndSaveUpload(req.file, "sessions/notes", ALLOWED_DOC_EXT, 20);
+    const up = await validateAndSaveUpload(req.file, "sessions/notes", ALLOWED_DOC_EXT, 20);
     if (!up.ok) {
       setFlash(req, "error", up.error);
       return res.redirect("/teacher/notes");
@@ -306,7 +306,7 @@ router.post("/mains-review", teacherRequired, docUpload.single("checked_pdf"), v
   let checkedRel = sub.checked_pdf || "";
   let oldCheckedToRemove = "";
   if (req.file) {
-    const up = validateAndSaveUpload(req.file, "essays/checked", new Set([".pdf"]), 15);
+    const up = await validateAndSaveUpload(req.file, "essays/checked", new Set([".pdf"]), 15);
     if (!up.ok) {
       setFlash(req, "error", up.error);
       return res.redirect("/teacher/mains-review");

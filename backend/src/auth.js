@@ -1,7 +1,9 @@
 "use strict";
 
 const crypto = require("crypto");
+const util = require("util");
 const bcrypt = require("bcryptjs");
+const scryptAsync = util.promisify(crypto.scrypt);
 let argon2 = null;
 try {
   argon2 = require("argon2");
@@ -16,7 +18,6 @@ const { logger } = require("./logger");
 const {
   normalizeEmail,
   isValidEmailFormat,
-  isDisposableEmail,
   validateRegistrationEmail,
 } = require("./email_validation");
 
@@ -52,6 +53,12 @@ function applyPepper(plain) {
 function hashWithScrypt(plain) {
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = crypto.scryptSync(applyPepper(plain), salt, 64).toString("hex");
+  return `$scrypt$v1$${salt}$${derived}`;
+}
+
+async function hashWithScryptAsync(plain) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = (await scryptAsync(applyPepper(plain), salt, 64)).toString("hex");
   return `$scrypt$v1$${salt}$${derived}`;
 }
 
@@ -133,7 +140,7 @@ async function hashPasswordArgon2(plain) {
       return await argon2.hash(applyPepper(plain), ARGON2_OPTS);
     } catch (_) {}
   }
-  return hashWithScrypt(plain);
+  return hashWithScryptAsync(plain);
 }
 
 async function verifyPasswordAsync(plain, hashed) {
@@ -145,7 +152,22 @@ async function verifyPasswordAsync(plain, hashed) {
       if (getPasswordPepper() && (await argon2.verify(hashed, String(plain)))) return true;
       return false;
     }
-    return verifyPassword(plain, hashed);
+    if (hashed.startsWith("$scrypt$v1$")) {
+      const parts = hashed.split("$");
+      if (parts.length !== 5) return false;
+      const salt = parts[3];
+      const expectedBuf = Buffer.from(parts[4], "hex");
+      const checkInput = async (val) => {
+        const derived = await scryptAsync(val, salt, 64);
+        return derived.length === expectedBuf.length && crypto.timingSafeEqual(derived, expectedBuf);
+      };
+      if (await checkInput(applyPepper(plain))) return true;
+      if (getPasswordPepper() && (await checkInput(String(plain)))) return true;
+      return false;
+    }
+    if (await bcrypt.compare(applyPepper(plain), hashed)) return true;
+    if (getPasswordPepper() && (await bcrypt.compare(String(plain), hashed))) return true;
+    return false;
   } catch {
     return false;
   }
@@ -198,7 +220,7 @@ function _pumpRotationQueue() {
     _activeRotations += 1;
     setImmediate(async () => {
       try {
-        const nextHash = argon2 && ARGON2_OPTS ? await argon2.hash(job.peppered, ARGON2_OPTS) : hashWithScrypt(job.plain);
+        const nextHash = argon2 && ARGON2_OPTS ? await argon2.hash(job.peppered, ARGON2_OPTS) : await hashWithScryptAsync(job.plain);
         await db.run(
           "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
           nextHash,
@@ -218,7 +240,7 @@ function _pumpRotationQueue() {
 function rotatePasswordHashOnLogin(user, plain) {
   if (!user || !plain) return;
   const userId = user.id;
-  if (_rotatingUserIds.has(userId)) return;
+  if (_rotatingUserIds.has(userId) || _rotationQueue.length >= 200) return;
   _rotatingUserIds.add(userId);
   _rotationQueue.push({
     userId,
@@ -477,8 +499,9 @@ async function revokeAuthSession(req, res) {
     } catch (_) {}
   }
 
-  for (const sk of candidates) {
-    if (sk) await db.run("UPDATE auth_sessions SET revoked = 1 WHERE session_key = ?", sk);
+  const keys = [...candidates].filter(Boolean);
+  if (keys.length) {
+    await db.run(`UPDATE auth_sessions SET revoked = 1 WHERE session_key IN (${keys.map(() => "?").join(",")})`, ...keys);
   }
   clearAuthCookies(res);
 }
@@ -524,9 +547,7 @@ async function resolveAuthenticatedContext(req, res) {
       if (payload.sid !== sessionKey) {
         return { user: null, role: "anonymous", error: "OAuth token session binding mismatch." };
       }
-      const checked = await verifyPayloadAgainstSession(payload);
-      if (checked.user) return checked;
-      return checked;
+      return verifyPayloadAgainstSession(payload);
     }
     if (!expired) {
       return { user: null, role: "anonymous", error: error || "Invalid access token." };
@@ -584,7 +605,8 @@ async function verifyPayloadAgainstSession(payload) {
 
 async function loadUserMiddleware(req, res, next) {
   try {
-    const isTokenRefreshRoute = req.path === "/auth/refresh" || req.path === "/api/auth/refresh" || req.path === "/oauth/token";
+    const cleanPath = req.path.length > 1 ? req.path.replace(/\/+$/, "") : req.path;
+    const isTokenRefreshRoute = cleanPath === "/auth/refresh" || cleanPath === "/api/auth/refresh" || cleanPath === "/oauth/token";
     if (isTokenRefreshRoute) {
       req.user = null;
       req.authSession = null;
@@ -612,6 +634,7 @@ async function loadUserMiddleware(req, res, next) {
         clearAuthCookies(res);
       }
     }
+    req._authCtx = ctx;
     req.user = sanitizeUser(ctx.user);
     req.authSession = ctx.session || null;
     req.jwtUser = ctx.jwtPayload || null;
@@ -674,7 +697,7 @@ function jwtRequired(allowedRoles = null) {
   const allowed = allowedRoles ? new Set(allowedRoles) : null;
   return async (req, res, next) => {
     try {
-      const ctx = await resolveAuthenticatedContext(req, res);
+      const ctx = req._authCtx || (await resolveAuthenticatedContext(req, res));
       if (!ctx.user || !ctx.session) {
         return res.status(401).json({
           error: ctx.error || "Unauthorized: valid OAuth token and Session Key required.",
@@ -922,7 +945,6 @@ module.exports = {
   checkLoginEligibility,
   isValidEmail,
   normalizeEmail,
-  isDisposableEmail,
   validateRegistrationEmail,
   OTP_TTL_MS,
   OTP_RESEND_COOLDOWN_MS,
