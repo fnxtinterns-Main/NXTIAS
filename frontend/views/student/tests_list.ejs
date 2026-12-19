@@ -1,13 +1,5 @@
 <%- include('../partials/head', { pageTitle: 'CBT Tests | NXT IAS' }) %>
-<%- include('../partials/portal_start', { portalTitle: 'Student Portal', navItems: [
-  { href: '/student/dashboard', label: 'My Classes' },
-  { href: '/student/tests', label: 'Tests' },
-  { href: '/student/mistakes', label: 'Mistake Bank' },
-  { href: '/student/doubts', label: 'Doubts' },
-  { href: '/student/invoices', label: 'Invoices' },
-  { href: '/student/profile', label: 'Profile' },
-  { href: '/student/mains', label: 'Mains Evaluation' },
-] }) %>
+<%- include('../partials/portal_start') %>
 <h1 class="text-2xl font-extrabold text-highlight">Prelims CBT Mock Tests</h1>
 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
   <% for (const t of tests) { %>

@@ -1,13 +1,5 @@
 <%- include('../partials/head', { pageTitle: 'Watch Lecture | NXT IAS', extraJs: '/static/js/student/player.js' }) %>
-<%- include('../partials/portal_start', { portalTitle: 'Student Portal', navItems: [
-  { href: '/student/dashboard', label: 'My Classes' },
-  { href: '/student/tests', label: 'Tests' },
-  { href: '/student/mistakes', label: 'Mistake Bank' },
-  { href: '/student/doubts', label: 'Doubts' },
-  { href: '/student/invoices', label: 'Invoices' },
-  { href: '/student/profile', label: 'Profile' },
-  { href: '/student/mains', label: 'Mains Evaluation' },
-] }) %>
+<%- include('../partials/portal_start') %>
 <div class="flex flex-wrap items-center justify-between gap-3">
   <div><span class="text-xs font-bold text-highlight uppercase">Recorded Lecture Player</span><h1 class="text-xl font-extrabold text-highlight"><%= rec.session_title %></h1><p class="text-xs text-muted"><%= rec.course_title %> • <%= rec.faculty_name || 'Faculty' %></p></div>
   <div class="flex items-center gap-2"><span id="player-progress-label" class="px-3 py-1.5 rounded-lg bg-surface-hover border border-line text-xs font-bold text-highlight"><%= progressPercent %>% watched</span><a href="/student/dashboard" class="btn btn-outline text-xs">← Dashboard</a></div>

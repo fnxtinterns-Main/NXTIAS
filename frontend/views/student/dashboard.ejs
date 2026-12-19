@@ -1,13 +1,5 @@
 <%- include('../partials/head', { pageTitle: 'Student Dashboard | NXT IAS', extraJs: '/static/js/shared/charts.js' }) %>
-<%- include('../partials/portal_start', { portalTitle: 'Student Portal', navItems: [
-  { href: '/student/dashboard', label: 'My Classes' },
-  { href: '/student/tests', label: 'Tests' },
-  { href: '/student/mistakes', label: 'Mistake Bank' },
-  { href: '/student/doubts', label: 'Doubts' },
-  { href: '/student/invoices', label: 'Invoices' },
-  { href: '/student/profile', label: 'Profile' },
-  { href: '/student/mains', label: 'Mains Evaluation' },
-] }) %>
+<%- include('../partials/portal_start') %>
 <h1 class="text-2xl font-extrabold text-highlight">Welcome, <%= user.full_name || user.username %></h1>
 <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
   <div class="bg-background rounded-xl border border-line p-4"><div class="text-[11px] uppercase text-muted">Active Batches</div><div class="text-2xl font-bold text-highlight mt-1"><%= enrollments.length %></div></div>
